@@ -1,0 +1,53 @@
+#race{background:#a7d5ff}
+#sky{inset:-8% -24% auto;height:66%;background:url(art/alps.jpg) center 22% / cover no-repeat;will-change:transform}
+#sky.forest{background-image:url(art/les-arcs.jpg)}
+#hud{pointer-events:none;color:white;text-shadow:0 2px 6px #06234477}
+#stats{position:absolute;left:var(--pad);top:max(var(--pad),env(safe-area-inset-top));display:flex;gap:22px;align-items:center;padding:11px 26px;background:#082649ed;transform:skewX(-7deg);border-radius:5px;border-left:5px solid var(--red)}
+#stats>div{transform:skewX(7deg);min-width:76px}
+#stats small,#speedometer small,#sub{display:block;font:800 13px Barlow,sans-serif;letter-spacing:.14em;text-transform:uppercase}
+#stats b{font:400 25px var(--d);letter-spacing:.035em}
+#progress{position:absolute;inset:0 0 auto;height:6px;background:#08264959}
+#distance{background:#ff4925;height:100%}
+#messages{position:absolute;top:23%;text-align:center;left:0;right:0}
+#callout{font:400 clamp(2.6rem,6.1vw,6.4rem)/1.2 var(--d);letter-spacing:.018em;transform:skew(-9deg);display:block;text-transform:uppercase;color:var(--paper);text-shadow:0 .055em var(--ink),0 0 25px #0e2e5888}
+#sub{font-size:clamp(14px,1.3vw,20px);color:var(--paper);background:var(--ink);display:inline-block;padding:6px 15px;border-radius:3px;margin-top:8px}
+#sub:empty,#combo:empty{display:none}
+#messages.notice{top:29%}
+.notice #callout{font-size:clamp(1.7rem,3.8vw,4rem);text-shadow:0 .06em var(--ink),0 0 .25em #082649;background:none}
+#speedometer,#combo{position:absolute;bottom:var(--pad);left:var(--pad);color:var(--paper);background:#082649eb;padding:10px 24px;min-width:142px;transform:skew(-8deg);border-radius:4px;overflow:hidden}
+#speedometer strong{font:400 clamp(40px,4vw,70px)/1.2 var(--d)}
+#speedometer small{display:inline;padding-left:9px}
+#charge{position:absolute;left:0;bottom:0;height:6px;background:#ffca39}
+#combo{left:auto;right:var(--pad);font:400 1.6rem var(--d);min-width:0;background:var(--red)}
+#hints{position:absolute;bottom:var(--pad);left:50%;transform:translateX(-50%);white-space:nowrap;display:flex;gap:7px;align-items:center;padding:8px 18px 10px 7px;background:#082649df;border-radius:6px;transition:opacity .5s}
+#hints kbd{margin-left:10px;background:var(--paper);text-shadow:none}
+#hints kbd+ kbd{margin:0}
+#touch{display:none}
+@media (max-width:860px),(pointer:coarse){
+  #hints{display:none}
+  #touch{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;justify-content:center;left:4%;right:4%}
+  #touch button{width:clamp(50px,15vw,72px);aspect-ratio:1;border-radius:50%;background:#082649cb;color:white;font:800 clamp(14px,3vw,18px) Barlow,sans-serif;pointer-events:auto;touch-action:none;box-shadow:0 3px #082649}
+  #touch button.pressed{background:var(--red)}
+  #touch [data-key=Right]{margin-right:auto;transform:rotate(180deg);box-shadow:0 -3px #082649}
+  #touch [data-key=Space]{background:#e43818e8}
+  #touch button svg{width:60%;height:60%}
+  #speedometer,#combo{bottom:calc(110px + env(safe-area-inset-bottom));min-width:0;padding:5px 12px}
+  #speedometer strong{font-size:30px}
+  #stats{gap:12px;padding:8px 14px;left:15px}
+  #stats b{font-size:20px}
+  #stats>div{min-width:46px}
+  #stats small{font-size:12px}
+}
+@media(max-width:600px){
+  .playing #tools{display:grid;grid-template-columns:repeat(2,1fr)}
+  .playing #tools #full{display:none}
+  #stop{grid-area:1/2}
+  #messages{top:29%}
+  #stats{top:max(15px,env(safe-area-inset-top))}
+  #sky{background-position:52% 42%}
+}
+@media(max-height:500px){
+  #speedometer,#combo{bottom:94px}
+  #speedometer strong{font-size:22px}
+  #messages{top:25%}
+}

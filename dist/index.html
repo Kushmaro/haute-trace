@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#064a9c">
+  <title>Haute Trace · French Alps</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="art/skier.jpg" as="image">
+  <link rel="preload" href="vendor/anton.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="race.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="mountain" viewBox="0 0 48 32"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M1 29 15 9l4 5L27 2l20 27H1zm8-5 7-4 3 2 7-14-10 12-1-5zm18-12 3 9 3-2 7 6z"/></symbol>
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M11 4 5 9H2v6h3l6 5zM15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+    <symbol id="muted" viewBox="0 0 24 24"><path d="M11 4 5 9H2v6h3l6 5zM16 9l6 6m-6 0 6-6"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+    <symbol id="shrink" viewBox="0 0 24 24"><path d="M10 4v6H4m16 0h-6V4m0 16v-6h6M4 14h6v6"/></symbol>
+    <symbol id="trophy" viewBox="0 0 24 24"><path d="M7 3h10v6c0 8-10 8-10 0zM7 5H3c0 4 1 7 5 7m9-7h4c0 4-1 7-5 7m-4 3v5m-4 1h8"/></symbol>
+    <symbol id="gamepad" viewBox="0 0 24 24"><path d="M7 6h10c3 0 4 3 5 10 0 4-3 4-6-1H8c-3 5-6 5-6 1C3 9 4 6 7 6zM6 10.5h4M8 8.5v4M15 11.5h.2M18 9.5h.2"/></symbol>
+    <symbol id="ski" viewBox="0 0 36 32"><circle cx="23" cy="5" r="3.3" fill="currentColor" stroke="none"/><path stroke-width="3.4" d="m8 25 11-5-7-6 7-5 4 6 6 1"/><path d="m4 23 21 5q5 1 7-1M3 19l21 5q6 1 8-1M27 16 6 10m1-2-1 4"/></symbol>
+    <symbol id="snowboard" viewBox="0 0 36 32"><circle cx="19" cy="5" r="3.3" fill="currentColor" stroke="none"/><path stroke-width="3.4" d="m4 14 8-4 9 1 10 5m-13-5-4 6-4 2-1 5m5-7 9 2-1 7"/><path stroke-width="3" d="M3 22q1 3 5 3l18 3q5 .5 7-2"/></symbol>
+    <symbol id="map" viewBox="0 0 24 24"><path d="m2 5 7-2 6 3 7-2v15l-7 2-6-3-7 2zM9 3v15m6-12v15"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 3Q5 1 7 2l15 9q1 1 0 2L7 22q-2 1-2-1Z"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="5" stroke-linecap="butt" d="M8 4v16m8-16v16"/></symbol>
+    <symbol id="camera" viewBox="0 0 24 24"><path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/></symbol>
+    <symbol id="flag" viewBox="0 0 24 24"><path d="M5 21V3c6-3 9 4 15 1v10c-6 3-9-4-15-1"/></symbol>
+    <symbol id="turn" viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></symbol>
+  </svg>
+  <main>
+    <section id="home" aria-label="Main menu">
+      <div class="art"><img src="art/skier.jpg" alt=""><img src="art/board.jpg" alt="" id="board-art"></div>
+      <canvas id="flurry" aria-hidden="true"></canvas>
+      <div class="menu">
+        <div class="branding">
+          <div class="origin"><svg><use href="#mountain"/></svg>Alpes françaises<i></i></div>
+          <h1>Haute<br>Trace</h1>
+        </div>
+        <div class="choices">
+          <button id="trail" class="slant" aria-label="Choose resort and trail">
+            <svg class="peaks"><use href="#mountain"/></svg><span><b id="resort">Tignes</b><span id="route">Double M · 1.92 km</span></span>
+            <svg class="trail-map"><use href="#map"/></svg>
+          </button>
+          <div class="slant gear" role="group" aria-label="Choose rider">
+            <button id="skis" aria-pressed="true"><svg><use href="#ski"/></svg>Skier</button>
+            <button id="board" aria-pressed="false"><svg><use href="#snowboard"/></svg>Snowboarder</button>
+          </div>
+          <button id="start" class="slant action"><svg><use href="#play"/></svg>Start run</button>
+          <div class="links">
+            <button id="help"><svg><use href="#gamepad"/></svg>How to play</button>
+            <button id="records"><svg><use href="#trophy"/></svg>Records</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="race" aria-label="Slope" hidden>
+      <div id="sky"></div>
+      <canvas id="game"></canvas>
+      <div id="hud">
+        <div id="stats">
+          <div><small>Time</small><b id="clock">0:00.00</b></div>
+          <div><small>Gates</small><b id="gates"></b></div>
+          <div><small>Score</small><b id="score">0</b></div>
+        </div>
+        <div id="progress"><div id="distance"></div></div>
+        <div id="messages"><strong id="callout"></strong><small id="sub"></small></div>
+        <div id="speedometer"><strong id="speed">0</strong><small>km/h</small><div id="charge"></div></div>
+        <div id="combo"></div>
+        <div id="hints"><kbd>←</kbd><kbd>→</kbd> Carve <kbd>↑</kbd> Tuck <kbd>↓</kbd> Brake <kbd>Space</kbd> Jump</div>
+        <div id="touch">
+          <button data-key="Left" aria-label="Left"><svg><use href="#turn"/></svg></button>
+          <button data-key="Right" aria-label="Right"><svg><use href="#turn"/></svg></button>
+          <button data-key="Down">Brake</button><button data-key="Up">Tuck</button>
+          <button data-key="Space">Jump</button>
+        </div>
+      </div>
+    </section>
+    <div id="tools">
+      <button class="round onrun" id="view" aria-label="Change camera" title="Camera (C)"><svg><use href="#camera"/></svg></button>
+      <button class="round" id="volume" aria-label="Mute sound" title="Sound"><svg><use href="#sound"/></svg></button>
+      <button class="round" id="full" aria-label="Full screen" title="Full screen"><svg><use href="#expand"/></svg></button>
+      <button class="round onrun" id="stop" aria-label="Pause" title="Pause (Esc)"><svg><use href="#pause"/></svg></button>
+    </div>
+  </main>
+  <dialog id="panel" aria-labelledby="modal-title">
+    <button class="round" id="dismiss" aria-label="Close"><svg><use href="#close"/></svg></button>
+    <div id="content"></div>
+  </dialog>
+</body>
+</html>
