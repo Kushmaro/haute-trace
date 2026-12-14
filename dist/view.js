@@ -2,7 +2,8 @@ import { lens, paceAt, speedPass } from './speed.js';
 import { atmosphere } from './alpine.js';
 import { createTunnel } from './tunnel.js';
 import * as T from './vendor/three.module.js';
-import { createRider } from './rider.js';
+import { createRider, snowContact } from './rider.js';
+import { createTraffic } from './traffic.js';
 import { buildTerrain } from './terrain.js';
 import { buildMountain } from './mountain.js';
 import { rampHeight } from './course.js';
@@ -198,7 +199,7 @@ export class View {
       }
     });
     resources.forEach(r=>r.dispose());
-    this.scene=this.mountain=this.tunnel=null;
+    this.scene=this.mountain=this.tunnel=this.traffic=null;
   }
 
   load(c,board) {
@@ -220,6 +221,8 @@ export class View {
     scene.add(sun,sun.target,new T.HemisphereLight(c.forest?0xb9c9ff:0xc6deff,0xd3deff,1.66));
     this.rider=createRider(board,board?0x008698:0xff3914);
     this.rider.group.traverse(o=>{ if(o.isMesh) o.castShadow=true; });
+    this.contact=snowContact(board);
+    this.rider.group.add(this.contact);
     this.pivot=new T.Group();
     this.rider.group.position.y=-.83;
     this.pivot.add(this.rider.group);
@@ -268,6 +271,7 @@ export class View {
     for(const child of this.rider.group.children){
       child.visible=!helmet||(!run.spin&&!run.flip&&this.rider.equipment.includes(child));
     }
+    this.contact.visible=!air;
     const fast=ride?0:paceAt(speed);
     this.pace=init?fast:ease(this.pace,fast,4,dt);
     const strength=this.reduced?0:this.pace;
@@ -372,7 +376,7 @@ export class View {
         pivot.position.set(x,y+s.air+.82,z);
         pivot.rotation.set(pitch*(1-rise*.7)+s.flip*tau,-s.yaw-s.spin*tau,roll*(1-rise)+s.cork,'YXZ');
         if(!s.air){pivot.position.y=y;pivot.translateY(.83);}
-        rider.pose({time:run.time,turn:s.edge,tuck:s.tuck,brake:s.brake,air:s.air,grab:s.grip,
+        rider.pose({time:run.time,turn:s.edge,tuck:s.tuck,brake:s.brake,air:s.air,grab:s.grip,bank:roll,
           grabDir:s.gd,trickDir:s.td,crash:Math.min(1,s.crash*3),speed:s.speed});
       }
       const distance=Math.hypot(x-eye.x,z-eye.z);
@@ -450,6 +454,8 @@ export class View {
       pivot.translateY(.83);
     }
     this.pose(run);
+    if(run.riders.length && !this.traffic)this.traffic=createTraffic(c,this.scene);
+    this.traffic?.(run);
     this.drawCrew(run,this.others);
     this.drawGate(run);
     this.spray(run,y,dt);
@@ -462,7 +468,7 @@ export class View {
 
   pose(run){
     const {time,turn,brake,air,crash,speed,grip,grabDir,trickDir}=run;
-    this.rider.pose({time,turn:run.edge??turn,tuck:Math.max(run.tuck,run.charge*.83),brake:run.brakeAmount??+brake,air,
+    this.rider.pose({time,turn:run.edge??turn,tuck:Math.max(run.tuck,run.charge*.83),brake:run.brakeAmount??+brake,air,bank:this.tilt?.roll,
       grab:grip,grabDir,trickDir,crash:Math.min(1,crash*3),speed});
   }
 
