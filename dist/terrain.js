@@ -1,14 +1,14 @@
 import * as T from './vendor/three.module.js';
 import { makeScenery } from './scenery.js';
 import { alpineSnow, reliefShadows } from './alpine.js';
-import { createLandscape } from './landscape.js';
+import { createLandscape, phone } from './landscape.js';
 import { buildLifts } from './lifts.js';
 import { createVenues, labelSprite } from './venue-view.js';
 import { colors, residences } from './atlas.js';
 import { wallDistance } from './footprints.js';
 import { clamp } from './course.js';
 
-const size=400;
+const size=400, rings=phone?6:8;   // 20 m tiles out to 2.6 or 3.4 km, then horizon strips
 const {floor,cos,sin,hypot}=Math;
 
 // Near tiles subdivide the same 20 m height cells as distant tiles.
@@ -26,7 +26,7 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
     let x=left+i*step,z=top+j*step;
     if(horizon){
       // The four outer strips share the 20 m seam, then widen towards the horizon.
-      const depth=2600+j*90,side=(i-130)*depth/130;
+      const depth=(rings+.5)*size+j*90,side=(i-130)*depth/130;
       x=left+[side,depth,-side,-depth][edge];
       z=top+[depth,-side,-depth,side][edge];
     }
@@ -156,7 +156,7 @@ export function buildTerrain(world,scene,noise,light){
       const tile=new T.Mesh(geo,material);
       scene.add(tile);tiles.set(key,tile);keep.add(key);
     }
-    for(let j=-6;j<=6;j++)for(let i=-6;i<=6;i++){
+    for(let j=-rings;j<=rings;j++)for(let i=-rings;i<=rings;i++){
       const a=ix+i,b=iz+j, near=Math.max(Math.abs(i),Math.abs(j))<=1;
       const key=a+','+b+','+near;
       keep.add(key);
