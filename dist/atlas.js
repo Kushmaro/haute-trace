@@ -112,7 +112,7 @@ function rider(ctx,x,z,yaw) {
   ctx.restore();
 }
 
-export function drawRadar(canvas,world,run) {
+export function drawRadar(canvas,world,run,friends=[]) {
   const ctx=canvas.getContext('2d'), {x,z,yaw}=run, scale=80/260;
   const density=canvas.width/160;
   ctx.setTransform(density,0,0,density,canvas.width/2,canvas.height/2);
@@ -134,6 +134,13 @@ export function drawRadar(canvas,world,run) {
   }
   ctx.restore();
   rider(ctx,0,0,0);
+  // Friends sit on top of your own marker. Past the edge they are pinned to
+  // the rim, pointing the way to them.
+  const c=Math.cos(yaw), s=Math.sin(yaw);
+  for(const f of friends){
+    const dx=f.x-x, dz=f.z-z, d=Math.hypot(dx,dz), k=Math.min(1,245/Math.max(d,1))*scale;
+    dot(ctx,[(dx*c+dz*s)*k,(dz*c-dx*s)*k],d>245?5:7,'#'+f.color.toString(16).padStart(6,'0'),'white',2);
+  }
 }
 
 export function mountAtlas(element,world,run,go,close) {

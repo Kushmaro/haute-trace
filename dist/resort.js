@@ -22,7 +22,8 @@ export async function loadResort(id) {
   return loaded.get(id);
 }
 
-const {sin,cos,hypot,floor,atan2,abs}=Math;
+const {sin,cos,hypot,floor,atan2,abs,exp,min}=Math;
+const wrap=a=>atan2(sin(a),cos(a));
 const cell=(x,z)=>floor(x/80)+512*floor(z/80);
 
 function contains(points,x,z){
@@ -186,8 +187,8 @@ export class FreeRide extends RiderMotion {
   }
   place(x,z,yaw){
     this.clearMoves();
-    Object.assign(this,{x,z,yaw,speed:0,crash:0,immune:1,air:0,vy:0,grab:0,spin:0,flip:0,
-      turn:0,brake:false,tuck:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null});
+    Object.assign(this,{x,z,yaw,heading:yaw,speed:0,crash:0,immune:1,air:0,vy:0,grab:0,spin:0,flip:0,
+      turn:0,edge:0,slip:0,brake:false,brakeAmount:0,tuck:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null});
     this.locate();
   }
   locate(){
@@ -221,7 +222,7 @@ export class FreeRide extends RiderMotion {
     const r=this.ride;
     r.t=Math.min(1,r.t+dt/r.seconds);
     const {x,y,z,yaw}=r.lift.at(r.t);
-    Object.assign(this,{x,z,yaw,altitude:y});
+    Object.assign(this,{x,z,yaw,heading:yaw,altitude:y});
     if(r.t>=1)this.unload();
   }
   unload(){
@@ -241,20 +242,44 @@ export class FreeRide extends RiderMotion {
       if(!this.crash)this.recover();
       return;
     }
-    const surface=a=>c.ground(x+a*sin(this.yaw),z-a*cos(this.yaw));
+    // The skis point along yaw; the rider travels along heading. On a hard pivot
+    // the two split and the skis skid, scrubbing speed. A patient edge at speed
+    // keeps them together, which is a carve.
+    const surface=a=>c.ground(x+a*sin(this.heading),z-a*cos(this.heading));
     const grade=(surface(-5)-surface(5))/10;
     const flying=this.air>0;
     if(flying){
       const ds=this.flightSpeed*dt;
       this.inAir(dt,keys,steer,surface(ds)-surface(0));
+      this.edge*=exp(-dt*3);
     }
     else{
-      this.turn+=(steer-this.turn)*(1-Math.exp(-dt*(board?6:9)));
-      this.yaw+=this.turn*dt*(board?1.88:1.75)/(1+.031*this.speed);
+      // Edges bite in over a fraction of a second and let go a little faster.
+      const engage=steer && steer*this.turn>=0;
+      const rate=engage?(board?4.4:5.4):(board?7.5:9);
+      this.turn+=(steer-this.turn)*(1-exp(-dt*rate));
+      const yawRate=this.turn*(board?1.88:1.75)/(1+.031*this.speed);
+      this.yaw+=yawRate*dt;
+      if(this.speed<3)this.heading=this.yaw;
+      else{
+        // Without input the skis drift toward the fall line on a traverse.
+        const rx=cos(this.heading), rz=sin(this.heading);
+        const lateral=(c.ground(x-rx*5,z-rz*5)-c.ground(x+rx*5,z+rz*5))/10;
+        const drift=lateral*.22*Math.max(0,1-abs(this.turn)*3)*dt;
+        this.yaw+=drift; this.heading+=drift;
+        const grip=(board?5.6:6.6)*(1+this.speed/15)*(1.2-.45*abs(this.turn));
+        this.heading+=wrap(this.yaw-this.heading)*(1-exp(-dt*grip));
+      }
+      this.slip=wrap(this.yaw-this.heading);
+      const lateralG=this.speed*yawRate/9.81;
+      const lean=clamp(this.turn*.7+(lateralG*1.6-this.turn*.7)*min(1,this.speed/12),-1,1);
+      this.edge+=(lean-this.edge)*(1-exp(-dt*7));
       this.brake=!!keys.brake;
-      this.tuck+=((keys.tuck&&!keys.brake?1:0)-this.tuck)*(1-Math.exp(-dt*5));
+      this.brakeAmount+=((this.brake?1:0)-this.brakeAmount)*(1-exp(-dt*9));
+      this.tuck+=((keys.tuck&&!keys.brake?1:0)-this.tuck)*(1-exp(-dt*5));
       const resistance=this.powder?.8:this.piste.surface==='mogul'?1.1:0;
-      const drag=.32+resistance+abs(this.turn)*1.6+this.speed**2*(.009-.004*this.tuck);
+      const scrub=abs(sin(this.slip))*(2+this.speed*.35);
+      const drag=.32+resistance+abs(this.turn)*.5+scrub+this.speed**2*(.009-.004*this.tuck);
       // A push sustains a slow traverse over flats and small uphill DEM steps.
       const accel=10*grade/hypot(1,grade)-drag+(keys.tuck?1.6+Math.max(0,12-2*this.speed):0);
       if(this.brake)this.speed=Math.max(0,this.speed-dt*20);
@@ -264,8 +289,8 @@ export class FreeRide extends RiderMotion {
     this.topSpeed=Math.max(this.speed,this.topSpeed);
     if(!this.speed&&!this.air&&!flying)return;
     const ds=flying?this.flightSpeed*dt:this.speed*dt/hypot(1,grade);
-    this.x+=sin(this.yaw)*ds;
-    this.z-=cos(this.yaw)*ds;
+    this.x+=sin(this.heading)*ds;
+    this.z-=cos(this.heading)*ds;
     if(Math.max(abs(this.x),abs(this.z))>8900){
       this.recover();this.signal('click','Map edge','Back on piste');return;
     }

@@ -8,6 +8,7 @@ import { buildMountain } from './mountain.js';
 import { rampHeight } from './course.js';
 
 const tau=2*Math.PI;
+const aerialLift=type=>/chair|gondola|cable_car|mixed_lift/.test(type||'');
 const ease=(a,b,speed,dt)=>a+(b-a)*(1-Math.exp(-speed*dt));
 
 function powder(scene) {
@@ -28,7 +29,7 @@ function powder(scene) {
   let n=0;
   return (run,y,dt)=>{
     const {x,s,speed,turn,air,brake,crash}=run;
-    const intensity=Math.abs(turn)+(brake?.8:0)+crash+(run.powder?.27:0);
+    const intensity=Math.abs(turn)*(run.slip===undefined?1:.45)+Math.min(1,Math.abs(run.slip||0)*3.2)+(brake?.8:0)+crash+(run.powder?.27:0);
     const amount=air || speed<2 ? 0 : (100+speed*14+intensity*1200)*dt;
     for(let i=0;i<amount;i++){
       n=(n+1)%count;
@@ -55,6 +56,8 @@ function powder(scene) {
 export class View {
   constructor(canvas,sky) {
     this.sky=sky;
+    this.crew=new Map();
+    this.others=[];
     this.reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'high-performance'});
     this.renderer.shadowMap.enabled=true;
@@ -76,6 +79,7 @@ export class View {
     this.pass.dispose();
     this.noise?.dispose();
     this.ghost=null;
+    this.crew=new Map();
     const resources=new Set();
     for(const scene of [this.scene,this.tunnel?.scene])scene?.traverse(o=>{
       if(o.isInstancedMesh) o.dispose();
@@ -119,7 +123,7 @@ export class View {
 
   reset() {
     this.camYaw=0; this.lean=0; this.pace=0; this.camJump=0;
-    this.camPitch=0; this.camX=null;
+    this.camPitch=0; this.camX=null; this.tilt=null;
   }
 
   drawGhost(frame,run) {
@@ -141,7 +145,7 @@ export class View {
   }
 
   follow(run,dt,mode,y,refPitch,heading){
-    const {x,air,ride,speed,turn,course:c}=run;
+    const {x,air,ride,speed,course:c}=run, turn=run.edge??run.turn;
     const z=run.free?run.z:-run.s;
     const {camera}=this, {sin,cos,atan2,max,min}=Math;
     const init=this.camX===null||this.onLift!==!!ride||Math.hypot(x-this.camX,z-this.camZ)>12;
@@ -189,6 +193,87 @@ export class View {
     this.pass.render(this.scene,camera,strength,turn);
   }
 
+  // Friends in the same room. Each gets its own rider model and a name tag that
+  // stays readable at any distance and shows through terrain, so you can find them.
+  makeMate(o){
+    const rider=createRider(o.board,o.color);
+    rider.group.traverse(m=>{ if(m.isMesh) m.castShadow=true; });
+    rider.group.position.y=-.83;
+    const pivot=new T.Group();
+    pivot.add(rider.group);
+    const canvas=document.createElement('canvas');
+    canvas.width=256;canvas.height=64;
+    const map=new T.CanvasTexture(canvas);
+    map.colorSpace=T.SRGBColorSpace;
+    const tag=new T.Sprite(new T.SpriteMaterial({map,depthTest:false,depthWrite:false,transparent:true,sizeAttenuation:false}));
+    tag.renderOrder=10;
+    tag.center.set(.5,0);
+    this.scene.add(pivot,tag);
+    return {rider,pivot,tag,canvas,map,board:o.board,text:''};
+  }
+  dropMate(m){
+    for(const o of [m.pivot,m.tag]){
+      this.scene.remove(o);
+      o.traverse(n=>{n.geometry?.dispose();n.material?.map?.dispose();n.material?.dispose();});
+    }
+  }
+  label(m,o,distance){
+    const text=o.name+(distance>40?'  ·  '+(distance<1000?Math.round(distance/10)*10+' m':(distance/1000).toFixed(1)+' km'):'');
+    if(text===m.text)return;
+    m.text=text;
+    const ctx=m.canvas.getContext('2d');
+    ctx.clearRect(0,0,256,64);
+    ctx.font='800 30px Barlow, system-ui, sans-serif';
+    const w=Math.min(250,ctx.measureText(text).width+28);
+    ctx.fillStyle='#071323cc';
+    ctx.beginPath();ctx.roundRect((256-w)/2,10,w,44,22);ctx.fill();
+    ctx.fillStyle='#'+o.color.toString(16).padStart(6,'0');
+    ctx.beginPath();ctx.arc((256-w)/2+18,32,7,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#fffcf1';ctx.textBaseline='middle';ctx.textAlign='left';
+    ctx.fillText(text,(256-w)/2+32,33,w-40);
+    m.map.needsUpdate=true;
+  }
+  drawCrew(run,others=[]){
+    const c=run.course, seen=new Set(), {atan}=Math;
+    const eye=this.camera.position;
+    for(const o of others){
+      seen.add(o.id);
+      let m=this.crew.get(o.id);
+      if(m && m.board!==o.board){this.dropMate(m);m=null;}
+      if(!m){m=this.makeMate(o);this.crew.set(o.id,m);}
+      const s=o.state, {pivot,rider,tag}=m;
+      let x=s.x, z=s.z, y=c.ground(x,z)+.05, body=true;
+      if(s.l>=0){
+        const lift=c.lifts[s.l];
+        if(!lift || lift.underground){pivot.visible=tag.visible=false;continue;}
+        const p=lift.at(s.lt);
+        x=p.x;z=p.z;y=p.y-.96;
+        body=!aerialLift(lift.type) && lift.type!=='funicular';
+        pivot.position.set(x,y+.83,z);
+        pivot.rotation.set(0,-p.yaw,0,'YXZ');
+        rider.pose({time:run.time});
+        if(!body)y=p.y-2.4;
+      }else{
+        const fx=Math.sin(s.yaw), fz=-Math.cos(s.yaw);
+        const pitch=atan((c.ground(x+fx*3,z+fz*3)-c.ground(x-fx*3,z-fz*3))/6);
+        const roll=atan((c.ground(x-fz*3,z+fx*3)-c.ground(x+fz*3,z-fx*3))/6*Math.cos(pitch));
+        const rise=Math.min(1,s.air*2);
+        pivot.position.set(x,y+s.air+.82,z);
+        pivot.rotation.set(pitch*(1-rise*.7)+s.flip*tau,-s.yaw-s.spin*tau,roll*(1-rise)+s.cork,'YXZ');
+        if(!s.air){pivot.position.y=y;pivot.translateY(.83);}
+        rider.pose({time:run.time,turn:s.edge,tuck:s.tuck,brake:s.brake,air:s.air,grab:s.grip,
+          grabDir:s.gd,trickDir:s.td,crash:Math.min(1,s.crash*3),speed:s.speed});
+      }
+      const distance=Math.hypot(x-eye.x,z-eye.z);
+      pivot.visible=body && distance<1800;
+      tag.visible=distance<6000;
+      tag.position.set(x,y+s.air+2.15,z);
+      tag.scale.set(.2,.05,1);
+      this.label(m,o,distance);
+    }
+    for(const [id,m] of this.crew)if(!seen.has(id)){this.dropMate(m);this.crew.delete(id);}
+  }
+
   drawFree(run,dt,mode){
     const {x,z,yaw,ride,air,course:c}=run;
     if(ride?.lift.underground){
@@ -201,7 +286,12 @@ export class View {
     this.mountain(run);
     const y=c.ground(x,z), fx=sin(yaw), fz=-cos(yaw);
     const slope=d=>(c.ground(x+fx*d,z+fz*d)-c.ground(x-fx*d,z-fz*d))/(2*d);
-    const pitch=atan(slope(2)), roll=atan((c.ground(x-fz*2,z+fx*2)-c.ground(x+fz*2,z-fx*2))*.25*cos(pitch));
+    // The terrain is bilinear over a 20 m grid, so its slope jumps at cell edges.
+    // Sample wider and ease the board's tilt so the rider rolls over them.
+    const rawPitch=atan(slope(3)), rawRoll=atan((c.ground(x-fz*3,z+fx*3)-c.ground(x+fz*3,z-fx*3))/6*cos(rawPitch));
+    const snap=!this.tilt||Math.hypot(x-this.tilt.x,z-this.tilt.z)>12;
+    this.tilt=snap?{x,z,pitch:rawPitch,roll:rawRoll}:{x,z,pitch:ease(this.tilt.pitch,rawPitch,9,dt),roll:ease(this.tilt.roll,rawRoll,9,dt)};
+    const {pitch,roll}=this.tilt;
     const trickRise=Math.min(1,air*2);
     pivot.visible=!ride;
     pivot.position.set(x,y+air+.87,z);
@@ -211,15 +301,16 @@ export class View {
       pivot.translateY(.83);
     }
     this.pose(run);
+    this.drawCrew(run,this.others);
     this.spray(run,y,dt);
     sun.target.position.set(x+fx*10,run.altitude-3,z+fz*10);
     sun.position.copy(this.lightOffset).add(sun.target.position);
-    this.follow(run,dt,mode,y,atan(slope(10)),yaw);
+    this.follow(run,dt,mode,y,atan(slope(10)),run.heading??yaw);
   }
 
   pose(run){
     const {time,turn,brake,air,crash,speed,grip,grabDir,trickDir}=run;
-    this.rider.pose({time,turn,tuck:Math.max(run.tuck,run.charge*.83),brake:+brake,air,
+    this.rider.pose({time,turn:run.edge??turn,tuck:Math.max(run.tuck,run.charge*.83),brake:run.brakeAmount??+brake,air,
       grab:grip,grabDir,trickDir,crash:Math.min(1,crash*3),speed});
   }
 

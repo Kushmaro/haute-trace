@@ -6,6 +6,7 @@ import { trailMap } from './map.js';
 import { MountainAudio } from './audio.js';
 import { View } from './view.js';
 import { record, playback } from './ghost.js';
+import { Crew, roomCode, cleanCode, cleanName, inviteLink } from './net.js';
 
 const $ = id => document.getElementById(id);
 const audio = new MountainAudio();
@@ -167,11 +168,108 @@ function freeHud(){
   touch[3].textContent=standing?'Push':'Tuck';
   document.body.classList.toggle('on-lift',!!ride);
   if(run.time>=radarTime){
-    drawRadar($('radar'),course,run);
+    drawRadar($('radar'),course,run,view.others.map(o=>({x:o.state.x,z:o.state.z,color:o.color})));
     radarTime=run.time+.09;
   }
 }
 $('board-lift').onclick=rideLift;
+
+// Ride with friends: a shared room code puts everyone on the same mountain.
+const crew=new Crew({onChange:crewHud,onNotice:text=>{
+  if(state==='riding'&&run)signal('click',text,'Ride with friends');
+  crewHud();
+}});
+function crewHud(){
+  const chip=$('crew-chip'), live=crew.status!=='offline';
+  chip.hidden=!live;
+  chip.classList.toggle('alone',!crew.size);
+  $('crew-text').textContent=crew.status==='connecting'?'Connecting…':
+    crew.size?(crew.size+1)+' riding · '+crew.code:'Room '+crew.code+' · waiting';
+  const list=$('crew-list');
+  if(list)fillCrew(list);
+}
+function fillCrew(list){
+  list.replaceChildren();
+  for(const f of crew.list()){
+    const row=document.createElement('div'), dot=document.createElement('i'), text=document.createElement('span');
+    row.className='mate';
+    dot.style.background='#'+crew.color(f.id).toString(16).padStart(6,'0');
+    const where=f.resort?resorts[f.resort]?.name||f.resort:'In the menu';
+    text.append(f.name);
+    const small=document.createElement('small');
+    small.textContent=where+(f.state?.l>=0?' · on a lift':f.state?' · '+Math.round(f.state.alt)+' m':'');
+    text.append(small);
+    row.append(dot,text);
+    if(f.resort&&f.state){
+      const go=document.createElement('button');
+      go.textContent='Go to';
+      go.onclick=()=>goTo(f.id);
+      row.append(go);
+    }
+    list.append(row);
+  }
+  if(!list.children.length){
+    const empty=document.createElement('p');
+    empty.className='caption';
+    empty.textContent=crew.status==='online'?'Nobody else is here yet. Send them the invite link.':'';
+    list.append(empty);
+  }
+}
+function friends(){
+  const leave=paused()?pauseMenu:dismiss, live=crew.status!=='offline';
+  modal('Ride with friends','<p>Everyone with the same room code rides the same mountain and sees each other live. Free ride only.</p>'+
+    '<label class="field">Your name<input id="crew-name" maxlength="16" autocomplete="nickname" enterkeyhint="next"></label>'+
+    '<label class="field">Room code<input id="crew-code" maxlength="12" autocapitalize="characters" spellcheck="false" enterkeyhint="go"></label>'+
+    '<div id="crew-status" class="caption"></div><div id="crew-list"></div>'+
+    action('crew-join',live?'Switch room':'Join room')+
+    '<div class="actions"><button id="crew-copy" class="secondary">Copy invite link</button>'+
+    (live?'<button id="crew-leave" class="secondary">Leave room</button>':'<button id="crew-new" class="secondary">New code</button>')+'</div>',leave);
+  const name=$('crew-name'), code=$('crew-code'), status=$('crew-status');
+  name.value=prefs.name||'';
+  code.value=crew.code||prefs.room||roomCode();
+  fillCrew($('crew-list'));
+  const say=text=>{status.textContent=text;};
+  async function join(){
+    const n=cleanName(name.value), c=cleanCode(code.value);
+    if(!n){say('Add your name so friends know who you are.');name.focus();return;}
+    if(!c){say('Enter a room code.');code.focus();return;}
+    prefs.name=n;prefs.room=c;save();
+    say('Joining room '+c+'…');
+    try{await crew.join(c,n);friends();$('crew-status').textContent='In room '+c+'. Start a free ride to see each other.';}
+    catch{say('Could not connect. This browser may block peer-to-peer connections.');}
+  }
+  $('crew-join').onclick=join;
+  code.onkeydown=e=>{if(e.key==='Enter')join();};
+  name.onkeydown=e=>{if(e.key==='Enter')code.focus();};
+  $('crew-copy').onclick=async()=>{
+    const c=cleanCode(code.value)||roomCode(), link=inviteLink(c);
+    code.value=c;
+    try{
+      if(navigator.share&&matchMedia('(pointer:coarse)').matches)await navigator.share({title:'Haute Trace',text:'Ride with me in Haute Trace',url:link});
+      else{await navigator.clipboard.writeText(link);say('Invite link copied.');}
+    }catch{say(link);}
+  };
+  if(live)$('crew-leave').onclick=()=>{crew.leave();friends();};
+  else $('crew-new').onclick=()=>{code.value=roomCode();};
+}
+async function goTo(id){
+  const f=crew.list().find(r=>r.id===id);
+  if(!f?.resort||!f.state)return;
+  let world;
+  try{world=await loadResort(f.resort);}catch{return;}
+  if(!run?.free||course!==world)start(world);
+  const {x,z,heading}=f.state;
+  // Arrive a few metres behind them, facing the same way.
+  run.place(x-Math.sin(heading)*6,z+Math.cos(heading)*6,heading);
+  view.reset();
+  if(panel.open)resume();
+}
+$('friends').onclick=friends;
+$('crew-chip').onclick=()=>{if(active())pauseMenu();friends();};
+{
+  const invited=cleanCode(new URLSearchParams(location.search).get('ride'));
+  if(invited){prefs.room=invited;save();history.replaceState(null,'',location.pathname);friends();}
+}
 $('mini').onclick=map;
 $('push').onclick=()=>{if(state==='riding')run.speed=6;};
 
@@ -259,7 +357,7 @@ function pauseMenu(){
   if(!active()&&!paused())return;
   clearKeys(); state='paused'; audio.update({active:false});
   modal('Paused','<p>'+(run.free?course.name+' · Free ride':course.resort+' · '+course.name)+' · '+(board?'Snowboarder':'Skier')+'</p>'+
-    action('resume','Resume')+'<div class="actions"><button id="restart" class="secondary">Restart</button><button id="run-map" class="secondary">Open map</button><button id="controls" class="secondary">How to play</button><button id="quit" class="secondary">Main menu</button></div>'+
+    action('resume','Resume')+'<div class="actions">'+(run.free?'<button id="crew-open" class="secondary">'+(crew.status==='offline'?'Ride with friends':'Friends ('+crew.size+')')+'</button>':'')+'<button id="restart" class="secondary">Restart</button><button id="run-map" class="secondary">Open map</button><button id="controls" class="secondary">How to play</button><button id="quit" class="secondary">Main menu</button></div>'+
     (best?'<button id="toggle-ghost" class="record">Personal best ghost <b>'+(prefs.hideGhost?'Off':'On')+'</b></button>':''),resume);
   if(best) $('toggle-ghost').onclick=()=>{
     prefs.hideGhost=!prefs.hideGhost;
@@ -268,6 +366,7 @@ function pauseMenu(){
   };
   $('resume').onclick=resume; $('restart').onclick=()=>start(course,run.start); $('quit').onclick=home;
   $('run-map').onclick=map; $('controls').onclick=help;
+  if(run.free)$('crew-open').onclick=friends;
 }
 function map(){
   if(!paused()) pauseMenu();
@@ -421,6 +520,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt=Math.max(0,Math.min(.1,(now-previous)/1000));
   previous=now;
+  if(crew.room)crew.publish(run&&(active()||paused())?run:null,course?.id);
   if(state==='home'){if(!panel.open)flurry(now);return;}
   if(!active())return;
   const input=readControls(keys,pads);
@@ -436,6 +536,7 @@ function frame(now) {
     if(!run.free)record(samples,run);
     hud();
   }
+  view.others=run.free&&crew.room?crew.visible(course.id):[];
   const ghost=best && !prefs.hideGhost && playback(best,run.time,course);
   view.draw(run,dt,mode,ghost);
 }

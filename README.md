@@ -37,6 +37,16 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Recover on the piste | R |
 | Pause | Escape or P |
 
+## Carving
+
+Your skis point one way and you travel another. Ease into a turn and the edges hold, so you carve and keep your speed. Snap a hard turn and the skis skid, throwing snow and scrubbing speed. Let go of the keys on a traverse and you slowly drift toward the fall line. The rider leans into the turn in proportion to speed.
+
+## Ride with friends
+
+Choose **With friends** on the main menu, or **Ride with friends** in the pause menu during a free ride. Enter your name and a room code, then share the invite link. Everyone in the same room sees each other live on the same mountain, with name tags and distances on the slope and coloured dots on the small map. Friends off the edge of the map sit on its rim and point the way. **Go to** in the friends list puts you a few metres behind someone, even on the other resort.
+
+Browsers find each other through public Nostr relays ([Trystero](https://github.com/dmotz/trystero)) and then talk directly over WebRTC, so there is still no server to run. Very strict networks, such as some mobile carriers or office firewalls, can block direct connections.
+
 ## Tricks and grabs
 
 Hold Space to build height. While holding it, tap Z + ←, let go of those two keys, then tap X + ↑. Release Space to launch a left 360 with a nose grab. You can also pick moves in the air. Start early enough to land upright. The jump indicator shows your chosen moves and the charge or time in the air.
@@ -53,7 +63,7 @@ The browser stores records separately for each trail and rider. When you replay 
 
 ## Development
 
-Run `node --test tests/*.test.mjs` with Node.js 22.12 or later. The tests cover both mountain datasets, lift boarding and arrival, two descent and return trips, speed and camera scaling, trick inputs, grab poses, landings, arcade scoring, ghost playback and scene geometry.
+Run `node --test tests/*.test.mjs` with Node.js 22.12 or later. `dist/vendor/trystero.js` is Trystero 0.27.0 bundled into one file with `esbuild --bundle --format=esm --minify` from an entry that re-exports `joinRoom`. It loads only when you join a room. The tests cover both mountain datasets, lift boarding and arrival, two descent and return trips, speed and camera scaling, trick inputs, grab poses, landings, arcade scoring, ghost playback and scene geometry.
 
 ## Map accuracy
 
@@ -65,4 +75,4 @@ The data is a snapshot for play. For navigation and current conditions consult t
 
 ## Assets
 
-Original 3D models and animations use Three.js 0.170.0. Audio is synthesized in Web Audio. The menu and background paintings were made with the built-in image generator. See the [art briefs](ART.md). Three.js, Anton and Barlow licenses are bundled in [dist/vendor](dist/vendor).
+Original 3D models and animations use Three.js 0.170.0. Audio is synthesized in Web Audio. The menu and background paintings were made with the built-in image generator. See the [art briefs](ART.md). Three.js, Trystero, Anton and Barlow licenses are bundled in [dist/vendor](dist/vendor).
