@@ -8,7 +8,7 @@ export const COUNTDOWN=15;   // seconds from the call to the start
 export const FINISH=40;      // metres from the lift base: you can board the lift from 45 m
 export const TOP_SPEED=40;   // m/s, above the rider's 39 m/s cap: no real run beats the straight line at this speed
 export const ME='me';        // this device's key in the standings; peers are keyed by their stable user ID
-const {hypot,sin,cos,atan2,round,ceil}=Math;
+const {hypot,sin,cos,atan2,round}=Math;
 
 export const raceId=()=>Math.random().toString(36).slice(2,8);
 
@@ -26,11 +26,17 @@ export function finishOptions(world,x,z,altitude,limit=4){
 export const resumable=(state,run,course,world,scene)=>
   !!(scene && run?.free && course===world && (state==='riding'||state==='paused'));
 
-// Riders line up side by side behind the start, alternating left and right.
-export function slot(race,n=race.slot){
-  const side=n%2?1:-1, row=ceil(n/2);
-  const yaw=race.yaw, across=side*row*3.2, back=row*1.5;
-  return {x:race.x+cos(yaw)*across-sin(yaw)*back,z:race.z+sin(yaw)*across+cos(yaw)*back,yaw};
+// Every client counts the same clear spots. Fill another row when the
+// street is narrow and never put a rider on the far side of a wall.
+export function slot(race,n=race.slot,world){
+  const {x,z,yaw}=race, c=cos(yaw),s=sin(yaw);
+  for(let row=0;row<=9;row++)for(const col of row?[1,-1,0,2,-2,3,-3]:[0,1,-1,2,-2,3,-3]){
+    const dx=c*col*3.2-s*row*3, dz=s*col*3.2+c*row*3, d=hypot(dx,dz);
+    if(world && (world.houseAt(x+dx,z+dz,1) ||
+      d && world.clearDistance(x,z,dx/d,dz/d,d)<d))continue;
+    if(n--===0)return {x:x+dx,z:z+dz,yaw};
+  }
+  return null;
 }
 
 export const raceTime=t=>{

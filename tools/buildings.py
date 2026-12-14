@@ -1,4 +1,4 @@
-"""Fit oriented building boxes to IGN BD TOPO polygons. See BUILDINGS.md."""
+"""Keep IGN BD TOPO outlines near routes and fit boxes elsewhere. See BUILDINGS.md."""
 import json
 import math
 import sys
@@ -47,6 +47,53 @@ def box(ring):
     return result
 
 
+def area(ring):
+    return abs(sum(x*v - u*z for (x, z), (u, v) in zip(ring, ring[1:]))) / 2
+
+
+def clip(ring, nx, nz, limit):
+    # Keep the part of a closed ring where nx*x + nz*z <= limit.
+    result = []
+    for (x, z), (u, v) in zip(ring, ring[1:]):
+        a, b = nx*x + nz*z - limit, nx*u + nz*v - limit
+        if a <= 0:
+            result.append((x, z))
+        if (a < 0) != (b < 0) and a != b:
+            t = a / (a - b)
+            result.append((x + t*(u-x), z + t*(v-z)))
+    return result + result[:1]
+
+
+def pieces(ring, depth=0, detailed=False):
+    # Keep large blocks in sections so each wing follows its local ground height.
+    # In the distance also split sparse rectangles to approximate curved walls.
+    fitted = box(ring)
+    x, z, w, d, angle = fitted
+    if depth == 4 or w*d < 120 or (w <= 100 and (detailed or area(ring) >= .8*w*d)):
+        return [ring]
+    if w > 100:
+        nx, nz = math.cos(angle), -math.sin(angle)
+        limit = nx*x + nz*z
+        halves = [clip(ring, nx, nz, limit), clip(ring, -nx, -nz, -limit)]
+        return [p for part in halves if area(part) > 1 for p in pieces(part, depth+1, detailed)]
+    best, parts = w*d, None
+    for nx, nz in [(math.cos(angle), -math.sin(angle)), (math.sin(angle), math.cos(angle))]:
+        projections = [nx*a + nz*b for a, b in ring]
+        low, high = min(projections), max(projections)
+        for t in (.2, .3, .4, .5, .6, .7, .8):
+            limit = low + t*(high-low)
+            split = [clip(ring, nx, nz, limit), clip(ring, -nx, -nz, -limit)]
+            split = [part for part in split if len(part) > 3 and area(part) > 1]
+            if len(split) < 2:
+                continue
+            total = sum(b[2]*b[3] for b in map(box, split))
+            if total < .92*best:
+                best, parts = total, split
+    if not parts:
+        return [ring]
+    return [p for part in parts for p in pieces(part, depth+1, detailed)]
+
+
 def extract(name, cache):
     lon, lat = RESORTS[name]
     scale = 111320 * math.cos(math.radians(lat))
@@ -68,14 +115,27 @@ def extract(name, cache):
         if not 2.5 <= h <= 70:
             continue
         for polygon in feature['geometry']['coordinates']:
-            ring = [((a-lon)*scale, (lat-b)*111320) for a, b, *_ in polygon[0]]
-            x, z, w, d, angle = box(ring)
-            if d < 3.5 or w*d < 30 or w > 155 or d > 90:
-                continue
-            if any((u-x)**2 + (v-z)**2 <= 650**2 for i in (-1, 0, 1) for j in (-1, 0, 1)
-                   for u, v in grid.get((x//650+i, z//650+j), [])):
-                result.append([round(x, 1), round(z, 1), round(w, 1), round(d, 1),
-                               round(angle, 4), round(h, 1)])
+            rings = [[(round((a-lon)*scale, 2), round((lat-b)*111320, 2))
+                      for a, b, *_ in ring] for ring in polygon]
+            ring = rings[0]
+            x, z, w, d, _ = box(ring)
+            # A route sample is at most 40 m along the line from its closest
+            # point. Keep the surveyed outline throughout the playable corridor.
+            radius = math.hypot(w, d)/2 + 40 + 32
+            detailed = any((u-x)**2 + (v-z)**2 <= radius**2
+                           for i in (-1, 0, 1) for j in (-1, 0, 1)
+                           for u, v in grid.get((x//650+i, z//650+j), []))
+            for part in ([ring] if len(rings) > 1 else pieces(ring, detailed=detailed)):
+                x, z, w, d, angle = box(part)
+                if d < 3.5 or w*d < 30:
+                    continue
+                if any((u-x)**2 + (v-z)**2 <= 650**2 for i in (-1, 0, 1) for j in (-1, 0, 1)
+                       for u, v in grid.get((x//650+i, z//650+j), [])):
+                    row = [round(x, 1), round(z, 1), round(w, 1), round(d, 1),
+                           round(angle, 4), round(h, 1)]
+                    if detailed:
+                        row.append([r[:-1] for r in [part, *rings[1:]]])
+                    result.append(row)
     return sorted(result)
 
 

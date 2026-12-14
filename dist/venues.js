@@ -1,3 +1,5 @@
+import { wallDistance } from './footprints.js';
+export { wallDistance };
 // Mountain restaurants and après-ski bars from OpenStreetMap (VENUES.md).
 // Most sit in a building IGN already maps; the few without one get a chalet.
 // Each gets a sign, and a terrace on the side facing down the slope when that
@@ -27,12 +29,6 @@ export function chalets(world,venues,blocked){
     }
   }
   return out;
-}
-
-// Distance from a point to a house's walls, in the frame world.houseAt uses.
-export function wallDistance(h,x,z){
-  const u=(x-h.x)*h.c-(z-h.z)*h.s, v=(x-h.x)*h.s+(z-h.z)*h.c;
-  return hypot(max(0,abs(u)-h.w),max(0,abs(v)-h.d));
 }
 
 export function placeVenues(world,rows=[]){

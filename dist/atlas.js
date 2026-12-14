@@ -3,14 +3,17 @@ export const colors = { novice:'#14835c', easy:'#056bd9', intermediate:'#df331e'
   advanced:'#111923', expert:'#632c83', extreme:'#b20966', freeride:'#db7105', lift:ink };
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 
-// Labels follow the village-side lift terminals. Tap a village to find its lift.
+// Labels follow the village-side lift terminals unless a place gives its own
+// position. Tap a village or residence to find its lift.
 const villages={
   tignes:[['Val Claret','Lanches'],['Le Lac','Palafour'],['Tignes 1800','Boisses'],
     ['Les Brévières','Brévières'],['Le Lavachet','Lavachet']],
   'les-arcs':[['Arc 1600','Cachette'],['Arc 1800','Transarc I'],['Arc 2000','Cabriolet',-1],
-    ['Arc 1950','Cabriolet'],['Villaroger','Villaroger'],['Vallandry','Vallandry'],['Plan Peisey','Peisey'],
+    ['Arc 1950','Cabriolet',[1353,-870]],['Villaroger','Villaroger'],['Vallandry','Vallandry'],['Plan Peisey','Peisey'],
     ['Bourg-Saint-Maurice',"Funiculaire Les Arcs' Express"]]
 };
+// OpenStreetMap way 963433193, at the foot of the Marmottes and Bois de l'Ours chairlifts.
+export const residences={'les-arcs':[['Le Hameau des Oursons','Marmottes',[1226,-908]]]};
 
 // Light from the northwest. Cache the relief separately so dragging only redraws the linework.
 function relief(world,cx,cz,spanX,spanZ) {
@@ -53,7 +56,15 @@ function drawLandmarks(ctx,world){
       for(const p of points)water.lineTo(...p);
       water.closePath();
     }
-    for(const [x,z,width,depth,angle] of world.buildings){
+    for(const [x,z,width,depth,angle,,rings] of world.buildings){
+      if(rings){
+        for(const ring of rings){
+          town.moveTo(...ring[0]);
+          for(const point of ring.slice(1))town.lineTo(...point);
+          town.closePath();
+        }
+        continue;
+      }
       const box=new Path2D();
       box.rect(-width/2,-depth/2,width,depth);
       town.addPath(box,new DOMMatrix().translate(x,z).rotate(-angle*180/Math.PI));
@@ -158,10 +169,12 @@ export function mountAtlas(element,world,run,go,close) {
     if(r.name && !named.has(r.key)) named.set(r.key,r);
   }
   const labels = [...named.values()].sort((a,b)=>b.length-a.length);
-  const places=villages[world.id].map(([name,lift,end=0])=>{
+  const place=residence=>([name,lift,at=0])=>{
     const route=labels.find(r=>r.lift && r.name===lift);
-    return route && {name,route,point:route.feature.points.at(end)};
-  }).filter(Boolean);
+    return route && {name,route,residence,point:Array.isArray(at)?at:route.feature.points.at(at)};
+  };
+  const places=[...villages[world.id].map(place(false)),...(residences[world.id]||[]).map(place(true))]
+    .filter(Boolean);
   const cx=(west+east)/2, cz=(north+south)/2;
   const levels=Object.keys(colors).filter(level=>level==='lift'||world.pistes.some(p=>p.level===level));
   element.innerHTML=`
@@ -240,13 +253,20 @@ export function mountAtlas(element,world,run,go,close) {
     ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.lineJoin='round';
     function label(route,[a,b],active,place) {
       if(a<0||b<0||a>width||b>height||(!place && boxes.some(box=>box[4]?.name===route.name))) return;
-      const text=place?.toUpperCase()||route.name, pad=Math.min(ctx.measureText(text).width/2+7,width/2-5);
-      a=clamp(a,pad+4,width-pad-4);
-      for(const y of active?[b-21,b+21,b-42,b+42]:[b-13,b+13]) {
-        if(y<13||y>height-13||boxes.some(([l,t,r,d])=>a+pad>l && a-pad<r && y+19>t && y-19<d)) continue;
+      const text=place?(place.residence?place.name:place.name.toUpperCase()):route.name;
+      const pad=Math.min(ctx.measureText(text).width/2+7,width/2-5);
+      // A residence marker sits among village and lift labels, so its label packs
+      // more tightly and may also sit beside the marker.
+      const residence=place?.residence, gap=residence?12:19;
+      const spots=(active?[b-21,b+21,b-42,b+42]:residence?[b+18,b-18,b+30,b-30]:[b-13,b+13]).map(y=>[a,y]);
+      if(residence) spots.push([a+pad+16,b],[a-pad-16,b]);
+      for(let [x,y] of spots) {
+        x=clamp(x,pad+4,width-pad-4);
+        if(y<13||y>height-13||boxes.some(([l,t,r,d])=>x+pad>l && x-pad<r && y+gap>t && y-gap<d)) continue;
+        a=x;
         boxes.push([a-pad,y-12,a+pad,y+12,route]);
         if(active||place) {
-          ctx.fillStyle=place?'#fff5d5':ink; ctx.fillRect(a-pad,y-11,pad*2,22);
+          ctx.fillStyle=place?(place.residence?'white':'#fff5d5'):ink; ctx.fillRect(a-pad,y-11,pad*2,22);
           if(place){ctx.strokeStyle=ink;ctx.lineWidth=1.3;ctx.strokeRect(a-pad,y-11,pad*2,22);}
         } else {
           ctx.strokeStyle='#fffffc'; ctx.lineWidth=4; ctx.strokeText(text,a,y);
@@ -258,7 +278,14 @@ export function mountAtlas(element,world,run,go,close) {
     }
     label(selected,startPoint,true);
     ctx.font='800 12px Barlow, sans-serif';
-    for(const place of places)label(place.route,project(place.point),false,place.name);
+    for(const place of places.filter(p=>p.residence)) {
+      const [a,b]=project(place.point);
+      dot(ctx,[a,b],6,'#d6336c');
+      boxes.unshift([a-7,b-7,a+7,b+7,place.route]);
+    }
+    // Zoomed in, a residence label takes precedence over its village label.
+    const order=scale>.15?[...places].sort((p,q)=>q.residence-p.residence):places;
+    for(const place of order)label(place.route,project(place.point),false,place);
     ctx.font='800 14px Barlow, sans-serif';
     for(const route of labels.filter(r=>r.lift===selected.lift)) {
       const p=route.feature.points, i=Math.floor((p.length-1)/2);

@@ -47,16 +47,16 @@ function signTexture(venue){
   return texture;
 }
 
-function labelSprite(venue){
+export function labelSprite(venue){
   const canvas=document.createElement('canvas');
   canvas.width=512;canvas.height=96;
   const ctx=canvas.getContext('2d'), party=venue.kind==='party';
-  const text=(party?'🎉 ':'🍴 ')+venue.name;
+  const text=(venue.kind==='hotel'?'':party?'🎉 ':'🍴 ')+venue.name;
   ctx.font='700 40px system-ui,sans-serif';
   const w=Math.min(500,ctx.measureText(text).width+44);
   ctx.fillStyle=party?'rgba(20,33,61,.86)':'rgba(255,250,240,.9)';
   ctx.beginPath();ctx.roundRect((512-w)/2,14,w,64,32);ctx.fill();
-  ctx.fillStyle=party?'#ffd23f':'#5a3a20';
+  ctx.fillStyle=venue.kind==='hotel'?'#b52053':party?'#ffd23f':'#5a3a20';
   ctx.textAlign='center';ctx.textBaseline='middle';
   ctx.fillText(text,256,47,480);
   const texture=new T.CanvasTexture(canvas);

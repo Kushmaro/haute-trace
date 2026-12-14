@@ -185,6 +185,55 @@ function residence({box,quad},level){
   }
 }
 
+// The map, collision walls and snow-covered roofs share the same IGN rings.
+// Batch a neighbourhood together so individual windows do not add draw calls.
+export function footprintGeometry(world,houses){
+  return model(({tri,quad})=>{
+    for(const h of houses){
+      const rings=h.rings.map((ring,i)=>{
+        const points=ring.map(([x,z])=>new THREE.Vector2(x,z));
+        if(THREE.ShapeUtils.isClockWise(points)!==(i>0))points.reverse();
+        return points;
+      });
+      const faces=THREE.ShapeUtils.triangulateShape(rings[0],rings.slice(1));
+      const points=rings.flat(), heights=points.map(p=>world.ground(p.x,p.y));
+      const base=Math.min(...heights)-2;
+      const roof=Math.max(world.ground(h.x,h.z)+h.height,Math.max(...heights)+2);
+      const top=points.map(p=>[p.x,roof,p.y]);
+      for(const [a,b,c] of faces)tri(top[a],top[c],top[b],snow);
+      const tone=[0xc4b49f,0xdecfbb,0xbca18a,0xd4c9b9][Math.abs(Math.floor(h.x))%4];
+      for(const ring of rings)for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+        const a=ring[j], b=ring[i], len=a.distanceTo(b);
+        if(!len)continue;
+        const dx=(b.x-a.x)/len,dz=(b.y-a.y)/len;
+        const point=(u,y,out)=>[a.x+dx*u+dz*out,y,a.y+dz*u-dx*out];
+        const panel=(l,r,y,t,out,color)=>quad(point(l,y,out),point(l,t,out),point(r,t,out),point(r,y,out),color);
+        const stone=Math.min(roof-.66,world.ground(h.x,h.z)+2.7);
+        panel(0,len,base,stone,0,0x897e73);
+        panel(0,len,stone,roof-.32,0,tone);
+        panel(0,len,roof-.32,roof,0,snow);
+        panel(0,len,roof-.66,roof-.32,.05,trim);
+        const cols=Math.floor(len/2.65);
+        if(!cols)continue;
+        for(let y=roof-3.1;y>base;y-=3){
+          panel(0,len,y-.16,y+.14,.06,timber);
+          panel(0,len,y+.14,y+.22,.08,snow);
+          for(let k=0;k<cols;k++){
+            const mid=len*(k+.5)/cols;
+            panel(mid-.96,mid+.96,y+.22,y+2.06,.02,trim);
+            panel(mid-.85,mid+.85,y+.25,y+1.94,.04,(i+k+Math.floor(y))%9?0x28455a:0xffcc88);
+            panel(mid-.04,mid+.04,y+.25,y+1.94,.06,timber);
+          }
+          if(y>stone && len>5){
+            panel(0,len,y+.36,y+.84,.28,trim);
+            panel(0,len,y+.84,y+.93,.29,snow);
+          }
+        }
+      }
+    }
+  });
+}
+
 export function landscapeModels(near) {
   const rock=model(draw=>outcrop(draw,false,1));
   return {

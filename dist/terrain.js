@@ -3,8 +3,9 @@ import { makeScenery } from './scenery.js';
 import { alpineSnow, reliefShadows } from './alpine.js';
 import { createLandscape } from './landscape.js';
 import { buildLifts } from './lifts.js';
-import { createVenues } from './venue-view.js';
-import { colors } from './atlas.js';
+import { createVenues, labelSprite } from './venue-view.js';
+import { colors, residences } from './atlas.js';
+import { wallDistance } from './footprints.js';
 import { clamp } from './course.js';
 
 const size=400;
@@ -40,12 +41,13 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
     if(!horizon && step<20){
       const path=world.nearest(x,z,24);
       if(path){
-        powder*=clamp((path.distance-path.piste.width+3)/5,.08,1);
+        const width=world.pisteWidth(path,x,z);
+        powder*=clamp((path.distance-width+3)/5,.08,1);
         piste[4*k]=(x-path.x)*cos(path.yaw)+(z-path.z)*sin(path.yaw);
         piste[4*k+1]=path.along;
         const surface=path.piste.surface;
         const texture=surface==='mogul'?-1:surface==='backcountry'?0:1;
-        piste[4*k+2]=texture*clamp((path.piste.width-path.distance+1)/4,0,1);
+        piste[4*k+2]=texture*clamp((width-path.distance+1)/4,0,1);
       }
       if(powder>.2 && world.area(x,z))powder=.10;
     }
@@ -68,6 +70,15 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
 
 function markers(world,scene){
   const points=[];
+  const hotels=[];
+  for(const [name,,[x,z]] of residences[world.id]||[]){
+    const house=world.houses.find(h=>wallDistance(h,x,z)===0);
+    if(!house)continue;
+    const tag=labelSprite({name,kind:'hotel'});
+    tag.position.set(x,world.ground(house.x,house.z)+house.height+4,z);
+    hotels.push(tag);
+    scene.add(tag);
+  }
   for(const piste of world.pistes){
     const {points:line,width}=piste;
     let s=0,next=23;
@@ -76,8 +87,11 @@ function markers(world,scene){
       for(;next<s+len;next+=31){
         const t=(next-s)/len, yaw=Math.atan2(a-x,z-b);
         for(const side of [-1,1]){
-          const u=x+(a-x)*t+side*width*cos(yaw),v=z+(b-z)*t+side*width*sin(yaw);
-          points.push({x:u,z:v,y:world.ground(u,v),piste,yaw,sign:side===1&&piste.name&&(next-23)%248===0});
+          const px=x+(a-x)*t,pz=z+(b-z)*t,dx=side*cos(yaw),dz=side*sin(yaw);
+          const edge=world.clearDistance(px,pz,dx,dz,width,.75);
+          if(edge<2)continue;
+          const u=px+dx*edge,v=pz+dz*edge;
+          points.push({x:u,z:v,y:world.ground(u,v),piste,yaw,sign:edge===width&&side===1&&piste.name&&(next-23)%248===0});
         }
       }
       s+=len;
@@ -108,6 +122,7 @@ function markers(world,scene){
   return ({x,z})=>{
     if((x-cx)**2+(z-cz)**2<18**2)return;
     cx=x;cz=z;
+    for(const tag of hotels)tag.visible=hypot(tag.position.x-x,tag.position.z-z)<450;
     let n=0;
     for(const mesh of labels.values())mesh.visible=false;
     for(const p of points){
