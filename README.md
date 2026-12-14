@@ -44,7 +44,7 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 
 ## Carving
 
-Your skis point one way and you travel another. Ease into a turn and the edges hold, so you carve and keep your speed. Snap a hard turn and the skis skid, throwing snow and scrubbing speed. Hold V to lock the edges: the turn can't get tighter than the sidecut allows at your speed, but it costs almost no speed. Shift skates, a hard push that fades out by about 115 km/h. Let go of the keys on a traverse and you slowly drift toward the fall line. The rider leans into the turn in proportion to speed.
+Your skis point one way and you travel another. Ease into a turn and the edges hold, so you carve and keep your speed. Snap a hard turn and the skis skid, throwing snow and scrubbing speed. Hold V to lock the edges: the turn can't get tighter than the sidecut allows at your speed, but it costs almost no speed. Shift skates: strong strides that get you off the flat faster than a push and stop helping by about 30 km/h, as real skating does. Faster than that, Shift is a tuck. Let go of the keys on a traverse and you slowly drift toward the fall line. The rider leans into the turn in proportion to speed.
 
 ## Ride with friends
 

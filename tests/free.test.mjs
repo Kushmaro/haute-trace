@@ -219,15 +219,19 @@ for(const board of [false,true]) {
     assert.ok(Math.abs(run.z+150)<.001);
   });
 
-  test(sport+' · Shift skates up to speed on the flat, and fades out at about 115 km/h', () => {
+  test(sport+' · Shift skates you off the flat faster than a push, then only tucks above about 30 km/h', () => {
     const push=new FreeRide(flat,board), skate=new FreeRide(flat,board);
     for(const r of [push,skate])r.place(0,-150,Math.PI/2);
     advance(push,4,{tuck:true});
     advance(skate,4,{boost:true});
-    assert.ok(skate.speed>push.speed+3,'skating '+skate.speed.toFixed(1)+' beats pushing '+push.speed.toFixed(1));
-    skate.speed=33;
-    advance(skate,2,{boost:true});
-    assert.ok(skate.speed<33,'no endless boost at top speed');
+    assert.ok(skate.speed>push.speed+1.5,'skating '+skate.speed.toFixed(1)+' beats pushing '+push.speed.toFixed(1));
+    assert.ok(skate.speed<9.2,'skating alone tops out near 30 km/h: '+(skate.speed*3.6).toFixed(0));
+    // At speed Shift is a tuck and nothing more.
+    const tucked=new FreeRide(flat,board), shifted=new FreeRide(flat,board);
+    for(const r of [tucked,shifted]){r.place(0,-150,Math.PI/2);r.speed=15;}
+    advance(tucked,2,{tuck:true});
+    advance(shifted,2,{boost:true});
+    assert.ok(shifted.speed<=tucked.speed+1e-9,'no boost at 54 km/h');
   });
 
   test(sport+' · holding the carve key keeps speed through the same turns that skid', () => {

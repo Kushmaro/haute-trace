@@ -361,10 +361,11 @@ export class FreeRide extends RiderMotion {
       const scrub=abs(sin(this.slip))*(2+this.speed*.35);
       const drag=.32+resistance+abs(this.turn)*(lock>1?.22:.5)+scrub+this.speed**2*(.009-.004*this.tuck);
       // A push sustains a slow traverse over flats and small uphill DEM steps.
-      // Shift skates: a hard push that fades out by about 115 km/h.
-      const skate=keys.boost&&!keys.brake?Math.max(0,9-.28*this.speed)*(this.powder?.5:1):0;
+      // Shift skates: strong strides from a standstill that stop helping by about
+      // 30 km/h, as real skating does. Faster than that, Shift is the same as a tuck.
+      const skate=keys.boost&&!keys.brake?Math.max(0,14-1.6*this.speed)*(this.powder?.5:1):0;
       this.skating=skate>0;
-      const accel=10*grade/hypot(1,grade)-drag+(keys.tuck?1.6+Math.max(0,12-2*this.speed):0)+skate;
+      const accel=10*grade/hypot(1,grade)-drag+(keys.tuck||keys.boost?1.6:0)+(keys.tuck?Math.max(0,12-2*this.speed):0)+skate;
       // Braking builds over about a quarter second and fades as you let go,
       // up to 20 m/s². Gravity and tuck don't push while the key is held.
       const braking=20*this.brakeAmount;
