@@ -267,7 +267,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
       [.048,.044,.044,ink],[.063,.044,.044,ink],[.067,.012,.012,ice],
       [.56,.014,.014,orange],[.68,.015,.015,navy],[.91,.014,.014,ink],
       [.93,.024,.024,ink],[1.08,.024,.024]], 6));
-    return {side, gear, thigh, shin, sleeve, glove, pole};
+    return {side, gear, boot, thigh, shin, sleeve, glove, pole};
   });
 
   const ankle = new THREE.Vector3(), hip = new THREE.Vector3(), knee = new THREE.Vector3();
@@ -275,7 +275,12 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
   const shoulder = new THREE.Vector3(), elbow = new THREE.Vector3(), hand = new THREE.Vector3();
   const target = new THREE.Vector3();
   function pose({time=0, turn=0, tuck=0, brake=0, air=0, grab=0, crash=0, speed=0,
-    grabDir, trickDir, bank=0, fallSide=1}) {
+    grabDir, trickDir, bank=0, fallSide=1, gait='', stride=0, cadence=0}) {
+    // Getting yourself moving: a V-skate or a herringbone climb on skis; on a
+    // board the back foot leaves its binding to scoot, or to step uphill.
+    const g = Math.min(1, stride)*(1-Math.min(1, air*2.7)), w = Math.sin(cadence);
+    const skate = !board && gait==='skate' ? g : 0, climb = !board && gait==='walk' ? g : 0;
+    const scoot = board && (gait==='scoot' || gait==='walk') ? g : 0, trudge = board && gait==='walk' ? g : 0;
     const jump = Math.min(1, air*2.7), glide = Math.min(speed/35,1);
     const edge = turn*(1-jump), carve = Math.abs(edge);
     const tuckIn = tuck*(1-jump)*(1-.56*carve);
@@ -291,13 +296,14 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     const bounce = (.006*Math.sin(3*time) + (.012*Math.sin(11*time)+.008*Math.sin(17*time))*glide)*motion;
     const plant=board?0:motion*(1-tuckIn)*Math.min(1,speed/3)*(1-glide);
     const crouch = (board ? .17 : .215)*tuckIn + .095*brake + ((board ? .035 : .105)+.08*glide)*carve
-      + .13*jump + .055*glide + .10*trick;
-    const yaw = mix((board ? -1.02+.18*tuckIn : 0) + edge*.38 - spin*.44,
+      + .13*jump + .055*glide + .10*trick + skate*(.07+.04*Math.abs(w)) + .04*climb + .05*scoot;
+    const yaw = mix((board ? mix(-1.02+.18*tuckIn,-.38,scoot) : 0) + edge*.38 - spin*.44,
       board ? -1.26+twist*.42 : side*(mute ? .32 : -.22),grab);
-    const lean = mix(-(.27+.24*glide)*edge + fallSide*crash*1.52, -side*(board ? .41 : .26),grab);
-    const pitch = mix(-.14 - (board ? .5 : .72)*tuckIn - .16*glide - .14*jump + flip*.20,
+    const lean = mix(-(.27+.24*glide)*edge + fallSide*crash*1.52 + .13*skate*w + .05*climb*w, -side*(board ? .41 : .26),grab);
+    const pitch = mix(-.14 - (board ? .5 : .72)*tuckIn - .16*glide - .14*jump + flip*.20 - .16*climb - .12*trudge - .1*skate,
       board ? .52*end : end<0 ? -.51 : end>0 ? .15 : -.46,grab);
-    const shift = board ? edge*(.17+.16*glide)-.084*tuckIn : edge*(.26+.19*glide);
+    // Skating, the body rides over the gliding ski while the other pushes out.
+    const shift = board ? edge*(.17+.16*glide)-.084*tuckIn : edge*(.26+.19*glide) - .11*skate*w - .04*climb*w;
     // Let the legs absorb the cross-slope angle while the shoulders stay level.
     const balance=THREE.MathUtils.clamp(bank,-.45,.45)*motion*(1-.5*carve);
     torso.position.set(mix(shift - fallSide*crash*.51,side*.08,grab)+.36*balance,
@@ -313,18 +319,28 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
         mix(-.45*brake+.34*spin,twist,grab),bank,'YXZ');
       const raise = !end || key==='down-left' ? .32 : side ? .22 : .17;
       snowboard.position.y = mix(.16*Math.abs(Math.sin(bank))+.10*jump,raise,grab);
+      // The back boot: in its binding, or out on the snow beside the toe edge.
+      // Scooting it plants by the binding and drives back; uphill it steps ahead.
+      const {boot} = limbs[1], u = (1-Math.cos(cadence))/2;
+      const reach = trudge ? .27-.62*u : .06+.5*u, lift = .1*Math.max(0, trudge ? w : -w);
+      boot.position.set(mix(0,.3,scoot), mix(0,-.03+lift,scoot), mix(.29,reach,scoot));
+      boot.rotation.y = mix(-Math.PI/2-.24, 0, scoot);
     } else for (const {side:s,gear} of limbs) {
       const held = mute ? s!==side : !side || s===side;
       const lift = end ? (mute ? .26 : .17) : .35;
       const angle = end<0 ? (mute ? .45 : .69) : end>0 ? -.95 : .04;
-      gear.position.set(s*mix(.19+.094*brake+.23*crash-.06*trick, mute?.15:.235,grab),
-        mix(.035*carve+.09*jump,held?lift:.04,grab), mix(s*edge*.155,end*.046,grab));
+      // The pushing ski (this side, while sin(cadence) leans its way) drives out on its inside edge.
+      const push = skate*Math.max(0, s*w), step = climb*Math.max(0, s*w);
+      gear.position.set(s*mix(.19+.094*brake+.23*crash-.06*trick+.17*push+.17*climb, mute?.15:.235,grab),
+        mix(.035*carve+.09*jump+.07*push*push+.1*step,held?lift:.04,grab), mix(s*edge*.155-.14*climb*s*w,end*.046,grab));
       gear.rotation.set(mix(.13*jump-.15*flip,held?angle:-angle*.2,grab),
-        mix(s*(.025+.26*brake+.42*crash)+spin*.26, mute?s*.61:-s*.13,grab),
-        mix(-.46*edge,s*(end ? .19 : .68),grab),'YXZ');
+        mix(s*(.025+.26*brake+.42*crash)+spin*.26-s*(.3*skate+.5*climb), mute?s*.61:-s*.13,grab),
+        mix(-.46*edge-s*(.32*push+.24*climb),s*(end ? .19 : .68),grab),'YXZ');
     }
-    for (const {side:s,gear,thigh,shin,sleeve,glove,pole} of limbs) {
-      ankle.set(0,.175,board ? s*.29 : .026).applyQuaternion(gear.quaternion).add(gear.position);
+    for (const {side:s,gear,boot,thigh,shin,sleeve,glove,pole} of limbs) {
+      if (board) ankle.set(0,.175,0).add(boot.position);
+      else ankle.set(0,.175,.026);
+      ankle.applyQuaternion(gear.quaternion).add(gear.position);
       hip.set(.109*s,0,0).applyQuaternion(torso.quaternion).add(torso.position);
       // Bend two equal leg segments toward the corresponding boot's toe.
       axis.subVectors(hip,ankle);

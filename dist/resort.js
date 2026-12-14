@@ -32,7 +32,7 @@ export function withDetails(lifts,details){
   return lifts.map(lift=>Object.assign({},...(lift.sources||[]).map(s=>details[s]||{}),lift));
 }
 
-const {sin,cos,hypot,floor,atan2,abs,exp,min}=Math;
+const {sin,cos,hypot,floor,atan2,abs,exp,min,PI}=Math;
 const wrap=a=>atan2(sin(a),cos(a));
 const cell=(x,z)=>floor(x/80)+512*floor(z/80);
 // Riders join a lift a few metres behind and beside its base.
@@ -249,7 +249,7 @@ export class FreeRide extends RiderMotion {
   place(x,z,yaw){
     this.clearMoves();
     Object.assign(this,{x,z,yaw,heading:yaw,speed:0,crash:0,immune:1,air:0,vy:0,grab:0,spin:0,flip:0,
-      turn:0,edge:0,slip:0,brake:false,brakeAmount:0,tuck:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null,
+      turn:0,edge:0,slip:0,brake:false,brakeAmount:0,tuck:0,gait:'',stride:0,cadence:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null,
       natural:false,lift:0,liftV:0,wasGround:undefined,gv:undefined});
     this.locate();
   }
@@ -361,20 +361,41 @@ export class FreeRide extends RiderMotion {
       this.edge+=(lean-this.edge)*(1-exp(-dt*7));
       this.brake=!!keys.brake;
       this.brakeAmount+=((this.brake?1:0)-this.brakeAmount)*(1-exp(-dt*9));
-      this.tuck+=(((keys.tuck||keys.boost)&&!keys.brake?1:0)-this.tuck)*(1-exp(-dt*5));
+      // Shift is how each sport gets itself moving. On skis it skates: strong
+      // V-strides from a standstill that stop helping by about 30 km/h. A board
+      // can't skate, so the back foot comes out of its binding and scoots, the
+      // same push as ↑. Faster than that, Shift is the same as a tuck. Facing
+      // uphill from a near stop, it walks: a herringbone on skis, a trudge with
+      // the board on one foot.
+      const shift=keys.boost&&!keys.brake;
+      // Facing uphill Shift never pushes harder than a walk: carried up a rise
+      // faster than walking pace, you coast until you slow to it.
+      // Judge the climb on the mountain, not the snow on it: the step up from a
+      // groomed piste into powder is not a hill.
+      const rise=(c.ground(x+5*sin(this.heading),z-5*cos(this.heading))-c.ground(x-5*sin(this.heading),z+5*cos(this.heading)))/10;
+      const climb=rise>.04&&!this.powder, pace=(board?1:1.5)*clamp(1.35-rise,.3,1);
+      this.uphill=climb&&this.speed<pace+.3;
+      const walk=shift&&this.uphill?pace:0;
+      const push=keys.tuck||board&&shift&&!climb;
+      const skate=shift&&!climb&&!board?Math.max(0,14-1.6*this.speed)*(this.powder?.5:1):0;
+      this.gait=walk?'walk':skate>.5?'skate':board&&push&&!keys.brake&&this.speed<5.5?'scoot':'';
+      // Strides set their own rhythm: quick on skis, choppier on the board, slow uphill.
+      this.stride+=((this.gait?1:0)-this.stride)*(1-exp(-dt*6));
+      this.cadence=(this.cadence+dt*2*PI*(walk?1.1:board?1.5:1.25))%(2*PI);
+      // A scoot or a climb stands you up; a tuck, a skate or Shift at speed folds you down.
+      const glide=(keys.tuck||keys.boost&&!climb)&&!walk;
+      const folding=glide&&!keys.brake&&this.gait!=='scoot';
+      this.tuck+=((folding?1:0)-this.tuck)*(1-exp(-dt*5));
       const resistance=this.powder?.8:this.piste.surface==='mogul'?1.1:0;
       const scrub=abs(sin(this.slip))*(3+this.speed*.5);
       const drag=.32+resistance+abs(this.turn)*(lock>1?.12:.5)+scrub+this.speed**2*(.009-.004*this.tuck);
       // A push sustains a slow traverse over flats and small uphill DEM steps.
-      // Shift skates: strong strides from a standstill that stop helping by about
-      // 30 km/h, as real skating does. Faster than that, Shift is the same as a tuck.
-      const skate=keys.boost&&!keys.brake?Math.max(0,14-1.6*this.speed)*(this.powder?.5:1):0;
-      this.skating=skate>0;
-      const accel=10*grade/hypot(1,grade)-drag+(keys.tuck||keys.boost?1.6:0)+(keys.tuck?Math.max(0,12-2*this.speed):0)+skate;
+      const accel=10*grade/hypot(1,grade)-drag+(glide?1.6:0)+(push?Math.max(0,12-2*this.speed):0)+skate;
       // Braking builds over about a quarter second and fades as you let go,
       // up to 20 m/s². Gravity and tuck don't push while the key is held.
       const braking=20*this.brakeAmount;
-      if(this.speed||keys.tuck||skate)this.speed=clamp(this.speed+dt*((this.brake?0:accel)-braking),0,39);
+      if(walk)this.speed+=(walk-this.speed)*(1-exp(-dt*4));
+      else if(this.speed||push||skate)this.speed=clamp(this.speed+dt*((this.brake?0:accel)-braking),0,39);
       this.jumpInput(dt,keys,grade);
     }
     this.topSpeed=Math.max(this.speed,this.topSpeed);

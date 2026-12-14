@@ -433,7 +433,8 @@ export class View {
         const deep=c.snow&&!s.air?Math.min(1,Math.max(0,(c.snow(x,z)-.15)/.25)):0;
         if(!s.air){pivot.position.y=y-deep*(.3-.18*Math.min(1,(s.speed||0)/22));pivot.translateY(.83);}
         rider.pose({time:run.time,turn:s.edge,tuck:s.tuck,brake:s.brake,air:s.air,grab:s.grip,bank:roll,
-          grabDir:s.gd,trickDir:s.td,crash:Math.min(1,s.crash*3),speed:s.speed});
+          grabDir:s.gd,trickDir:s.td,crash:Math.min(1,s.crash*3),speed:s.speed,
+          gait:s.ga,stride:s.stride,cadence:run.time*2*Math.PI*(s.ga==='walk'?1.1:o.board?1.5:1.25)});
       }
       const distance=Math.hypot(x-eye.x,z-eye.z);
       pivot.visible=body && distance<1800;
@@ -529,7 +530,7 @@ export class View {
   pose(run){
     const {time,turn,brake,air,crash,speed,grip,grabDir,trickDir}=run;
     this.rider.pose({time,turn:run.edge??turn,tuck:Math.max(run.tuck,run.charge*.83),brake:run.brakeAmount??+brake,air,bank:this.tilt?.roll,
-      grab:grip,grabDir,trickDir,crash:Math.min(1,crash*3),speed});
+      grab:grip,grabDir,trickDir,crash:Math.min(1,crash*3),speed,gait:run.gait,stride:run.stride,cadence:run.cadence});
   }
 
   draw(run,dt,mode=0,ghost){

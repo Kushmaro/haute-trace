@@ -29,7 +29,7 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Start from the menu | Enter |
 | Carve left or right | A / D or left / right |
 | Push, tuck or brake | W / S or up / down |
-| Skate to pick up speed | Shift (Skate on a phone) |
+| Skate (skis), scoot (board) or walk uphill | Shift (Skate, Scoot or Walk on a phone) |
 | Lock the edges for a clean carve | Hold V (Carve on a phone) |
 | Board or skip a lift | E on the ground |
 | Jump higher | Hold Space, then release |
@@ -44,7 +44,7 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 
 ## Carving
 
-Your skis point one way and you travel another. Ease into a turn and the edges hold, so you carve and keep your speed. Snap a hard turn and the skis skid, throwing snow and scrubbing speed. Hold V to lock the edges: the turn can't get tighter than the sidecut allows at your speed, but it costs almost no speed. You see and hear the difference: a carve lays the rider over on high edges, cuts thin sharp lines and hisses cleanly, while a skid stays upright, smears a wide groove, sprays snow and chatters. Shift skates: strong strides that get you off the flat faster than a push and stop helping by about 30 km/h, as real skating does. Faster than that, Shift is a tuck. Let go of the keys on a traverse and you slowly drift toward the fall line. The rider leans into the turn in proportion to speed.
+Your skis point one way and you travel another. Ease into a turn and the edges hold, so you carve and keep your speed. Snap a hard turn and the skis skid, throwing snow and scrubbing speed. Hold V to lock the edges: the turn can't get tighter than the sidecut allows at your speed, but it costs almost no speed. You see and hear the difference: a carve lays the rider over on high edges, cuts thin sharp lines and hisses cleanly, while a skid stays upright, smears a wide groove, sprays snow and chatters. Shift moves you the way your sport does. On skis it skates: strong V-strides that get you off the flat faster than a push and stop helping by about 30 km/h, as real skating does. A board can't skate, so your back foot comes out of its binding and scoots beside the toe edge, the same push as ↑ but upright. Faster than that, Shift is a tuck. Stopped and facing uphill, Shift walks you up at walking pace: a herringbone on skis, a step-and-drag with the board on your front foot. Friends see your strides too. Let go of the keys on a traverse and you slowly drift toward the fall line. The rider leans into the turn in proportion to speed.
 
 ## Ride with friends
 

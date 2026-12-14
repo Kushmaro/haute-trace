@@ -260,3 +260,25 @@ test('your look reaches friends, and nothing off the lists can paint a rider', a
   run.look=undefined;
   assert.equal(snapshot(run,'tignes','Dana').j,-1);
 });
+
+test('friends see you skate, scoot or walk, and an unknown gait from a peer is dropped', () => {
+  const run=new FreeRide(flat,true);
+  run.place(0,-150,Math.PI/2);
+  for(let i=0;i<30;i++)run.step(1/60,{boost:true});
+  const sent=snapshot(run,'tignes','Dana');
+  assert.equal(sent.ga,'scoot');
+  assert.ok(sent.stride>.8);
+  const crew=new Crew();
+  crew.receive('peer',{...sent,x:0},10);
+  crew.receive('peer',{...sent,x:1},10.08);
+  const [rider]=crew.visible('tignes',10.1);
+  assert.equal(rider.state.ga,'scoot');
+  crew.receive('peer',{...sent,x:2,ga:'moonwalk',stride:1},10.16);
+  assert.equal(crew.visible('tignes',10.5)[0].state.ga,'');
+  // Each gait poses both sports without throwing, mid-stride and in the air.
+  for(const board of [false,true])for(const gait of ['skate','scoot','walk','']){
+    const {pose}=createRider(board);
+    assert.doesNotThrow(()=>pose({speed:2,gait,stride:1,cadence:2}));
+    assert.doesNotThrow(()=>pose({speed:2,air:1,gait,stride:1,cadence:5}));
+  }
+});

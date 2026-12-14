@@ -29,7 +29,9 @@ const round=(v,d=100)=>Math.round(v*d)/d;
 const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 const lerp=(a,b,t)=>a+(b-a)*t;
 const angle=(a,b,t)=>a+wrap(b-a)*t;
-const numeric=['x','z','alt','speed','edge','tuck','brake','air','spin','flip','cork','grip','crash','lt'];
+const numeric=['x','z','alt','speed','edge','tuck','brake','air','spin','flip','cork','grip','crash','lt','stride'];
+// How a rider is moving themselves along: skating, a board's scoot, or walking uphill.
+const GAITS=['skate','scoot','walk'];
 const angular=['yaw','heading'];
 
 // One message describes the rider fully, so a late joiner never waits for a
@@ -43,7 +45,7 @@ export function snapshot(run,resort,name,said=null){
     x:round(run.x),z:round(run.z),alt:round(run.altitude),yaw:round(run.yaw,1000),heading:round(run.heading??run.yaw,1000),
     speed:round(run.speed),edge:round(run.edge??run.turn),tuck:round(run.tuck),brake:round(run.brakeAmount??+run.brake),
     air:round(run.air),spin:round(run.spin,1000),flip:round(run.flip,1000),cork:round(run.cork||0,1000),grip:round(run.grip||0),
-    crash:round(run.crash),gd:run.grabDir||'',td:run.trickDir||'',l:lift,lt:round(run.ride?.t||0,10000),...shout};
+    crash:round(run.crash),stride:round(run.stride||0),ga:run.gait||'',gd:run.grabDir||'',td:run.trickDir||'',l:lift,lt:round(run.ride?.t||0,10000),...shout};
 }
 
 // Where a friend is on the map: a lift rider is where their chair is, not where they boarded.
@@ -191,6 +193,7 @@ export class Crew {
       // Only directions the rider model can pose. Anything else is neutral.
       sample.gd=direction(data.gd);
       sample.td=direction(data.td);
+      sample.ga=GAITS.includes(data.ga)?data.ga:'';
       const last=rider.samples.at(-1);
       if(last && last.l!==sample.l)rider.samples=[];
       rider.samples.push(sample);

@@ -160,12 +160,14 @@ let radarTime=-1;
 // The hint bar shows the few keys that matter right now.
 const k=(...keys)=>keys.map(x=>'<kbd>'+x+'</kbd>').join('');
 let hintHtml='';
+// What Shift does right now: skate on skis, scoot on a board, walk when facing uphill.
+const shiftName=()=>run.uphill?'Walk':run.board?'Scoot':'Skate';
 function hints(standing,available){
   const html=run.crash?k('R')+' Back to the piste':
     available?k('E')+' Ride the lift'+k('←','→')+' Carve':
-    standing?k('↑')+' Push off'+k('Shift')+' Skate'+k('←','→')+' Turn'+k('M')+' Map':
+    standing?k('↑')+' Push off'+k('Shift')+' '+shiftName()+k('←','→')+' Turn'+k('M')+' Map':
     !run.piste?k('←','→')+' Carve'+k('Space')+' Jump'+k('R')+' Back to piste':
-    run.time<40?k('←','→')+' Turn'+k('V')+' Hold to carve'+k('Shift')+' Skate'+k('↓')+' Brake':
+    run.time<40?k('←','→')+' Turn'+k('V')+' Hold to carve'+k('Shift')+' '+shiftName()+k('↓')+' Brake':
     k('←','→')+' Carve'+k('↓')+' Brake'+k('Space')+' Jump'+k('Esc')+' Menu';
   if(html!==hintHtml){hintHtml=html;$('hints').innerHTML=html;}
   $('hints').style.opacity=run.time<45||standing||available||!run.piste?1:.7;
@@ -174,7 +176,8 @@ function hints(standing,available){
 // First rides: short tips, one at a time, each shown once (Show the tips again resets them).
 const touchUI=()=>matchMedia('(max-width:860px),(pointer:coarse)').matches;
 const tips=[
-  {id:'push',when:()=>!run.speed&&!run.ride&&run.time>1.5,keys:'Press ↑ to push off, or hold Shift to skate and pick up speed fast.',touch:'Tap Push to get going. Hold Skate to pick up speed fast.'},
+  {id:'push',when:()=>!run.speed&&!run.ride&&run.time>1.5,keys:()=>run.board?'Press ↑ or hold Shift to scoot: your back foot comes out and pushes. Facing uphill, Shift walks.':'Press ↑ to push off, or hold Shift to skate and pick up speed fast. Facing uphill, Shift walks.',
+    touch:()=>run.board?'Tap Push or hold Scoot to get going: your back foot pushes. Facing uphill it becomes Walk.':'Tap Push to get going. Hold Skate to pick up speed fast. Facing uphill it becomes Walk.'},
   {id:'carve',when:()=>run.speed>8&&run.time>4,keys:'← → to turn. Hard turns skid and slow you down. Hold V to lock your edges and carve clean, keeping your speed.',touch:'Hold ‹ › to turn. Hard turns skid and slow you down. Hold Carve while you turn to lock your edges and keep your speed.'},
   {id:'brake',when:()=>run.speed>24,keys:'Going fast? Hold ↓ to brake.',touch:'Going fast? Hold Brake.'},
   {id:'lift',when:()=>!!run.station&&!run.ride,keys:'You are at a lift. Press E to ride it to the top.',touch:'You are at a lift. Tap Ride to go up.'},
@@ -208,7 +211,8 @@ function coach(){
   const tip=tips.find(t=>!seen.includes(t.id)&&t.when());
   if(!tip)return;
   seen.push(tip.id);save();
-  $('coach-text').textContent=tip.text?tip.text():touchUI()?tip.touch:tip.keys;
+  const line=tip.text||(touchUI()?tip.touch:tip.keys);
+  $('coach-text').textContent=typeof line==='function'?line():line;
   box.hidden=false;
   tipUntil=now+7;tipNext=now+13;
 }
@@ -255,6 +259,8 @@ function freeHud(){
   hints(standing,available);
   coach();
   touch[3].textContent=standing?'Push':'Tuck';
+  const shiftKey=$('touch').querySelector('[data-key="Boost"]'), gait=shiftName();
+  if(shiftKey.textContent!==gait){shiftKey.textContent=gait;shiftKey.setAttribute('aria-label','Hold to '+gait.toLowerCase());}
   document.body.classList.toggle('on-lift',!!ride);
   if(run.time>=radarTime){
     const marks=view.others.map(o=>({...placeOf(course,o.state),color:o.color}));
@@ -631,7 +637,7 @@ $('push').onclick=()=>{if(state==='riding')run.speed=6;};
 
 
 function help(){
-  const controls=[['Turn','← →','A D'],['Hold for a clean carve','V'],['Push or tuck','↑','W'],['Skate to speed up','Shift'],['Brake','↓','S'],['Charge, release to jump','Space'],['Trick + arrows','Z'],['Grab + arrows','X'],['Board lift or skip ride','E'],['Camera or map','C','M'],['Back to the piste or pause','R','Esc'],['Ride with friends or race them','F','J'],['Shout to friends','1–4'],['This guide','H']];
+  const controls=[['Turn','← →','A D'],['Hold for a clean carve','V'],['Push or tuck','↑','W'],[board?'Scoot with the back foot, or walk uphill':'Skate to speed up, or walk uphill','Shift'],['Brake','↓','S'],['Charge, release to jump','Space'],['Trick + arrows','Z'],['Grab + arrows','X'],['Board lift or skip ride','E'],['Camera or map','C','M'],['Back to the piste or pause','R','Esc'],['Ride with friends or race them','F','J'],['Shout to friends','1–4'],['This guide','H']];
   const guide=controls.map(([name,...buttons])=>'<div class="control">'+name+'<span>'+buttons.map(s=>'<kbd>'+s+'</kbd>').join('')+'</span></div>').join('');
   const table=Object.values(moves).map(([arrow,trick,deck,skis])=>
     '<tr><td>'+arrow+'</td><td>'+trick+'</td><td>'+(board?deck:skis)+'</td></tr>').join('');

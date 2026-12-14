@@ -197,6 +197,13 @@ const flat = makeResort('tignes', {
   lifts:[{name:'Chair',type:'chair_lift',points:[[0,0],[0,-500]]}], areas:[]
 }, new Int16Array(901*901).fill(2100));
 
+// A steady 12% slope down to the south, so facing north (yaw 0) is uphill.
+const rising = new Int16Array(901*901);
+for(let j=0;j<901;j++)rising.fill(2400-Math.round((j-450)*20*.12),j*901,j*901+901);
+const hill = makeResort('tignes', {
+  pistes: [{name:'Double M',points:[[0,-400],[0,400]]}], lifts:[], areas:[]
+}, rising);
+
 for(const board of [false,true]) {
   const sport = board ? 'Snowboard' : 'Skis';
 
@@ -219,19 +226,57 @@ for(const board of [false,true]) {
     assert.ok(Math.abs(run.z+150)<.001);
   });
 
-  test(sport+' · Shift skates you off the flat faster than a push, then only tucks above about 30 km/h', () => {
+  test(sport+(board?' · Shift scoots with the back foot as hard as a push, standing up':' · Shift skates you off the flat faster than a push')+', then only tucks above about 30 km/h', () => {
     const push=new FreeRide(flat,board), skate=new FreeRide(flat,board);
     for(const r of [push,skate])r.place(0,-150,Math.PI/2);
     advance(push,4,{tuck:true});
     advance(skate,4,{boost:true});
-    assert.ok(skate.speed>push.speed+1.5,'skating '+skate.speed.toFixed(1)+' beats pushing '+push.speed.toFixed(1));
-    assert.ok(skate.speed<9.2,'skating alone tops out near 30 km/h: '+(skate.speed*3.6).toFixed(0));
+    if(board){
+      // A board can't skate: the scoot is the push, but you ride it upright.
+      assert.ok(Math.abs(skate.speed-push.speed)<.05,'scoot '+skate.speed.toFixed(1)+' = push '+push.speed.toFixed(1));
+      const scoot=new FreeRide(flat,board);scoot.place(0,-150,Math.PI/2);
+      advance(scoot,.5,{boost:true});
+      assert.equal(scoot.gait,'scoot');
+      assert.ok(scoot.tuck<.1&&scoot.stride>.8,'upright, striding');
+    }else{
+      assert.ok(skate.speed>push.speed+1.5,'skating '+skate.speed.toFixed(1)+' beats pushing '+push.speed.toFixed(1));
+      assert.ok(skate.speed<9.2,'skating alone tops out near 30 km/h: '+(skate.speed*3.6).toFixed(0));
+      assert.equal(skate.gait,'','past 30 km/h the strides stop');
+      const early=new FreeRide(flat,board);early.place(0,-150,Math.PI/2);
+      advance(early,.5,{boost:true});
+      assert.equal(early.gait,'skate');
+    }
     // At speed Shift is a tuck and nothing more.
     const tucked=new FreeRide(flat,board), shifted=new FreeRide(flat,board);
     for(const r of [tucked,shifted]){r.place(0,-150,Math.PI/2);r.speed=15;}
     advance(tucked,2,{tuck:true});
     advance(shifted,2,{boost:true});
     assert.ok(shifted.speed<=tucked.speed+1e-9,'no boost at 54 km/h');
+    assert.equal(shifted.gait,'');
+  });
+
+  test(sport+' · stopped facing uphill, Shift walks you up at walking pace', () => {
+    const run=new FreeRide(hill,board);
+    run.place(0,-150,0);
+    const start=run.z;
+    advance(run,1,{});
+    assert.equal(run.speed,0,'gravity alone does not roll you uphill');
+    advance(run,4,{boost:true});
+    assert.equal(run.gait,'walk');
+    const climbed=start-run.z, pace=climbed/4;
+    assert.ok(pace>(board?.6:.9)&&pace<(board?1.1:1.6),'climbs at '+pace.toFixed(2)+' m/s');
+    assert.ok(run.tuck<.1,'walks upright');
+    // Carried up the rise faster than a walk, Shift adds nothing: you coast down to walking pace.
+    const coast=new FreeRide(hill,board), still=new FreeRide(hill,board);
+    for(const r of [coast,still]){r.place(0,-150,0);r.speed=6;}
+    advance(coast,.4,{boost:true});advance(still,.4,{});
+    assert.ok(coast.speed<=still.speed+1e-9&&coast.speed<6,'no push uphill: '+coast.speed.toFixed(2));
+    // Let go and you stop where you are; turn downhill and Shift skates or scoots again.
+    advance(run,2,{});
+    assert.equal(run.speed,0);
+    run.place(run.x,run.z,Math.PI);
+    advance(run,.5,{boost:true});
+    assert.equal(run.gait,board?'scoot':'skate');
   });
 
   test(sport+' · holding the carve key keeps speed through the same turns that skid', () => {
