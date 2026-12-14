@@ -2,7 +2,7 @@ import { lens, paceAt, speedPass } from './speed.js';
 import { atmosphere } from './alpine.js';
 import { createTunnel } from './tunnel.js';
 import * as T from './vendor/three.module.js';
-import { createRider, snowContact } from './rider.js';
+import { createRider, snowContact, jacketColor } from './rider.js';
 import { createTraffic } from './traffic.js';
 import { buildTerrain } from './terrain.js';
 import { phone } from './landscape.js';
@@ -205,7 +205,7 @@ export class View {
     this.scene=this.mountain=this.tunnel=this.traffic=null;
   }
 
-  load(c,board) {
+  load(c,board,jacket=jacketColor(board)) {
     this.dispose();
     const scene=this.scene=new T.Scene();
     scene.fog=new T.FogExp2(c.forest?0xe0c3cd:0xbad7f6,c.free?(phone?.000185:.000138):.0068);
@@ -222,13 +222,9 @@ export class View {
     sun.shadow.normalBias=.035;
     sun.shadow.bias=-.00015;
     scene.add(sun,sun.target,new T.HemisphereLight(c.forest?0xb9c9ff:0xc6deff,0xd3deff,1.66));
-    this.rider=createRider(board,board?0x008698:0xff3914);
-    this.rider.group.traverse(o=>{ if(o.isMesh) o.castShadow=true; });
-    this.contact=snowContact(board);
-    this.rider.group.add(this.contact);
     this.pivot=new T.Group();
-    this.rider.group.position.y=-.83;
-    this.pivot.add(this.rider.group);
+    this.rider=null;   // a new scene gets a new rider
+    this.dress(board,jacket);
     scene.add(this.pivot);
     this.spray=powder(scene);
     this.trail=c.free?tracks(scene):null;
@@ -318,6 +314,23 @@ export class View {
 
   // Friends in the same room. Each gets its own rider model and a name tag that
   // stays readable at any distance and shows through terrain, so you can find them.
+  // Put a rider on the pivot, replacing the one there: switching sport or
+  // jacket mid-ride swaps the model and keeps everything else.
+  dress(board,jacket){
+    const key=board+':'+jacket;
+    if(this.rider && this.dressed===key)return;
+    if(this.rider){
+      this.pivot.remove(this.rider.group);
+      this.rider.group.traverse(n=>n.geometry?.dispose());
+    }
+    this.rider=createRider(board,jacket);
+    this.rider.group.traverse(o=>{ if(o.isMesh) o.castShadow=true; });
+    this.contact=snowContact(board);
+    this.rider.group.add(this.contact);
+    this.rider.group.position.y=-.83;
+    this.pivot.add(this.rider.group);
+    this.dressed=key;
+  }
   makeMate(o){
     const rider=createRider(o.board,o.color);
     rider.group.traverse(m=>{ if(m.isMesh) m.castShadow=true; });
@@ -332,7 +345,7 @@ export class View {
     tag.renderOrder=10;
     tag.center.set(.5,0);
     this.scene.add(pivot,tag);
-    return {rider,pivot,tag,canvas,map,board:o.board,text:''};
+    return {rider,pivot,tag,canvas,map,board:o.board,color:o.color,text:''};
   }
   dropMate(m){
     for(const o of [m.pivot,m.tag]){
@@ -362,7 +375,7 @@ export class View {
     for(const o of others){
       seen.add(o.id);
       let m=this.crew.get(o.id);
-      if(m && m.board!==o.board){this.dropMate(m);m=null;}
+      if(m && (m.board!==o.board||m.color!==o.color)){this.dropMate(m);m=null;}
       if(!m){m=this.makeMate(o);this.crew.set(o.id,m);}
       const s=o.state, {pivot,rider,tag}=m;
       let x=s.x, z=s.z, y=h(x,z)+.012, body=true;

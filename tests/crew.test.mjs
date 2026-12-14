@@ -238,3 +238,21 @@ test('the chip tells waiting, live, reconnecting and no internet apart, and a qu
   finally{ online?Object.defineProperty(globalThis,'navigator',online):delete globalThis.navigator; }
   crew.leave();
 });
+
+test('your jacket reaches friends, and nothing off the list can paint a rider', async () => {
+  const { JACKETS } = await import('../dist/rider.js');
+  const run=new FreeRide(flat,true);
+  run.jacket=4;
+  const sent=snapshot(run,'tignes','Dana');
+  assert.equal(sent.j,4);
+  const crew=new Crew();
+  crew.receive('peer',sent,0);
+  assert.equal(crew.visible('tignes',.2)[0].color,JACKETS[4]);
+  assert.equal(crew.list(.2)[0].color,JACKETS[4]);
+  for(const j of [99,-1,'#ff00ff',1.5]){
+    crew.receive('peer',{...sent,j},.3);
+    assert.equal(crew.list(.3)[0].color,crew.color('peer'),'refused '+j);
+  }
+  run.jacket=undefined;
+  assert.equal(snapshot(run,'tignes','Dana').j,-1);
+});

@@ -7,6 +7,7 @@ import { trailMap } from './map.js';
 import { MountainAudio } from './audio.js';
 import { View } from './view.js';
 import { maxRiders } from './traffic.js';
+import { JACKETS, jacketColor } from './rider.js';
 import { record, playback } from './ghost.js';
 import { Crew, roomCode, cleanCode, cleanName, inviteLink, placeOf, SHOUTS } from './net.js';
 import { partyLevel } from './venues.js';
@@ -553,6 +554,34 @@ async function meet(){
     await new Promise(r=>setTimeout(r,250));
   }
 }
+// Your rider: skis or a board (mid-ride in a free ride) and a jacket colour.
+// Everything applies at once, and friends see the new rider with the next message.
+function riderMenu(){
+  const free=!run||run.free, swap=free;
+  const hex=c=>'#'+c.toString(16).padStart(6,'0');
+  modal('Your rider',
+    (swap?'<div class="sport"><button id="rider-skis" class="secondary">Skier</button><button id="rider-board" class="secondary">Snowboarder</button></div>':
+      '<p class="caption">You can switch between skis and a board in a free ride.</p>')+
+    '<p class="caption">Jacket</p><div class="swatches">'+JACKETS.map((c,i)=>'<button class="swatch" data-jacket="'+i+'" aria-label="Jacket '+(i+1)+'" style="background:'+hex(c)+'"></button>').join('')+'</div>'+
+    action('rider-done',paused()?'Back to riding':'Done'),paused()?pauseMenu:dismiss);
+  const mark=()=>{
+    const pick=jacketColor(board,prefs.jacket);
+    for(const b of panel.querySelectorAll('[data-jacket]'))b.setAttribute('aria-pressed',JACKETS[+b.dataset.jacket]===pick);
+    if(swap){$('rider-skis').setAttribute('aria-pressed',!board);$('rider-board').setAttribute('aria-pressed',board);}
+  };
+  const apply=()=>{
+    if(run){ if(run.free)run.board=board; run.jacket=prefs.jacket; }
+    if(view?.scene&&run)view.dress(run.board,jacketColor(run.board,prefs.jacket));
+    save();mark();
+  };
+  if(swap)for(const [id,b] of [['rider-skis',false],['rider-board',true]])$(id).onclick=()=>{
+    // A default jacket follows the sport; a picked one stays.
+    choose(index,b);apply();
+  };
+  for(const b of panel.querySelectorAll('[data-jacket]'))b.onclick=()=>{prefs.jacket=+b.dataset.jacket;apply();};
+  $('rider-done').onclick=paused()?resume:dismiss;
+  mark();
+}
 async function goTo(id){
   const f=crew.list().find(r=>r.id===id);
   if(!f?.resort||!f.state)return;
@@ -667,10 +696,12 @@ function start(selected,feature) {
       return;
     }
   }
-  if(!view.scene || run.course!==course || run.board!==board) view.load(course,board);
+  if(!view.scene || run.course!==course || run.board!==board) view.load(course,board,jacketColor(board,prefs.jacket));
   else view.reset();
+  view.dress(board,jacketColor(board,prefs.jacket));
   run=course.free?new FreeRide(course,board,signal,feature):new Run(course,board,signal);
   if(run.free)run.setRiders(riderCount);
+  run.jacket=prefs.jacket;
   samples=[];
   best=!run.free && prefs[recordKey(index,board)]?.samples;
   if(run.free){
@@ -703,7 +734,7 @@ function pauseMenu(){
     action('resume','Resume','Esc')+'<div class="actions">'+(run.free?'<button id="crew-open" class="secondary" data-hotkey="F">'+(crew.status==='offline'?'Ride with friends':'Friends ('+crew.size+')')+'</button>'+
       (race&&!race.joined&&race.open(clock())?'<button id="race-join" class="secondary" data-hotkey="J">Join race</button>':
        race&&!race.dismissed&&(race.joined||race.withdrawn)?'<button id="race-view" class="secondary" data-hotkey="J">'+(race.finished===null&&!race.withdrawn?'Race standings':'Race results')+'</button>':
-       '<button id="race-call" class="secondary" data-hotkey="J">Race friends</button>'):'')+'<button id="restart" class="secondary" data-hotkey="R">Restart</button><button id="run-map" class="secondary" data-hotkey="M">Open map</button><button id="controls" class="secondary" data-hotkey="H">How to play</button><button id="quit" class="secondary" data-hotkey="Q">Main menu</button></div>'+
+       '<button id="race-call" class="secondary" data-hotkey="J">Race friends</button>'):'')+'<button id="restart" class="secondary" data-hotkey="R">Restart</button><button id="run-map" class="secondary" data-hotkey="M">Open map</button><button id="controls" class="secondary" data-hotkey="H">How to play</button><button id="rider-open" class="secondary" data-hotkey="K">Your rider</button><button id="quit" class="secondary" data-hotkey="Q">Main menu</button></div>'+
     (run.free?'<button id="run-settings" class="record"><span>Settings</span><b>Nearby riders · '+(riderCount||'Off')+'</b></button>':'')+
     (best?'<button id="toggle-ghost" class="record" data-hotkey="G">Personal best ghost <b>'+(prefs.hideGhost?'Off':'On')+'</b></button>':''),resume);
   if(best) $('toggle-ghost').onclick=()=>{
@@ -712,7 +743,7 @@ function pauseMenu(){
     save();
   };
   $('resume').onclick=resume; $('restart').onclick=()=>start(course,run.start); $('quit').onclick=home;
-  $('run-map').onclick=map; $('controls').onclick=help;
+  $('run-map').onclick=map; $('controls').onclick=help; $('rider-open').onclick=riderMenu;
   if(run.free){
     $('crew-open').onclick=friends;
     $('run-settings').onclick=settings;

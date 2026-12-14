@@ -64,6 +64,10 @@ The lifts are the real models. Tommeuses is an eight-seat chair, Lanches a four-
 
 Your skis or board leave tracks in the snow, deeper in powder. Powder off the piste throws up a cloud on every turn and landing, and the snow crystals sparkle as you move.
 
+### Your rider
+
+**Your rider** in the pause menu (K) switches between skis and a snowboard in the middle of a free ride and picks one of nine jacket colours. It applies at once, is saved for next time, and friends see your jacket and sport with your next message.
+
 ### Parks, snow and rocks
 
 The terrain parks are the real ones from OpenStreetMap (`piste:type=snow_park`), drawn on their real lines: the Snow Park in Tignes and Apocalypse Park and the Snow Park in Les Arcs get table-top kickers (small, medium and large in turn), and the boardercross runs (Boarder Cross and Easy Border in Tignes, the two Boardercross runs in Les Arcs) get rollers, banked turns on their bends and a step-up. Their shapes throw you without pressing jump. Elsewhere you follow the mountain as before.

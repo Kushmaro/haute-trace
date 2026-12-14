@@ -5,6 +5,11 @@ const ice = 0xa2c8e3, cyan = 0x29cbd5, orange = 0xff5b22;
 const up = new THREE.Vector3(0, 1, 0);
 const mix = THREE.MathUtils.lerp;
 
+// Jacket colours a rider can pick. Only the index travels to friends, so a
+// peer can never paint someone with anything off this list.
+export const JACKETS = [0xff3914, 0x008698, 0xf2b705, 0x1f6fff, 0x7d3cff, 0x00a86b, 0xe83e8c, 0x1c2433, 0xf1ede2];
+export const jacketColor = (board, pick) => JACKETS[pick] ?? (board ? 0x008698 : 0xff3914);
+
 // Deck pitch, yaw, edge roll, and the glove contact point in board coordinates.
 const boardGrabs = {
   up:           [.84, .37, -.16, 0, .13, -.86],

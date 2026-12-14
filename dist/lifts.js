@@ -1,5 +1,5 @@
 import * as T from './vendor/three.module.js';
-import { createRider } from './rider.js';
+import { createRider, jacketColor } from './rider.js';
 
 const chair = type => type === 'chair_lift' || type === 'chairlift';
 const aerial = type => chair(type) || type === 'gondola' || type === 'cable_car';
@@ -283,7 +283,7 @@ export function buildLifts(world, scene, models) {
     box(orange,0,0,.18,.84,.11,.13);
     box(steel,0,.03,.095,.055,.05,.22);
   }));
-  const standing=[];
+  const standing=new Map();   // one standing rider per sport and jacket, made on first use
   const routes=world.lifts.map(lift=>{
     const {type,length}=lift, rail=type==='funicular', carpet=type==='magic_carpet';
     const sky=aerial(type);
@@ -332,10 +332,10 @@ export function buildLifts(world, scene, models) {
   scene.add(cables);
 
   return run=>{
-    const {x,z,time,ride}=run, kit=run.board?1:0;
+    const {x,z,time,ride}=run, kit=run.board?1:0, look=kit+':'+run.jacket;
     const near=(p,r)=>(p.x-x)**2+(p.z-z)**2<r*r;
     for(const mesh of batches) mesh.count=0;
-    for(const rider of standing) if(rider) rider.group.visible=false;
+    for(const rider of standing.values()) rider.group.visible=false;
     let vertices=0;
     for(const {lift,cable,bounds,ends,poles,vehicle,scale,count,sky,rail,carpet,set,kind,tram} of routes){
       const on=ride?.lift===lift;
@@ -386,12 +386,12 @@ export function buildLifts(world, scene, models) {
       }
       if(on && !sky && !rail){
         const p=lift.at(ride.t);
-        if(!standing[kit]){
-          const rider=createRider(run.board,run.board?0x008698:orange);
-          standing[kit]=rider;
+        if(!standing.has(look)){
+          const rider=createRider(run.board,jacketColor(run.board,run.jacket));
+          standing.set(look,rider);
           scene.add(rider.group);
         }
-        const rider=standing[kit];
+        const rider=standing.get(look);
         rider.group.visible=true;
         rider.group.position.set(p.x,p.y-.96,p.z);
         rider.group.rotation.set(grade(lift,ride.t),-p.yaw,0,'YXZ');
