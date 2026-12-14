@@ -17,6 +17,10 @@ Village labels are anchored to nearby lift terminals. Arc 1950 is labelled at it
 
 The source's `operating` flag describes a facility's general status. The game has no live opening, snow or hazard feed. Coverage, grooming and difficulty tags can be incomplete. Use the resort maps for real-world trip planning.
 
+## Fun slopes
+
+Tignes has two free fun slopes that OpenStreetMap does not map: « Animaux super-héros » (bends, whoops and tunnels, from the top of the Bollin chairlift) and the Kästle race track (a parallel slalom, then tunnels and bells, at the foot of the Palafour chairlift at the bottom of the Anémone piste). The descriptions are from the resort's [fun areas page](https://en.tignes.net/skiing/ski-for-all/fun-areas), read on 14 December 2026. The resort publishes no plan of either, so [the game](dist/funslopes.js) draws each beside the real piste it runs along, from the real lift; the features' order and spacing are ours. They are added when the resort loads and are not part of `tignes.json`.
+
 ## Rebuild the extracts
 
 This checkout uses OpenSkiData format `16.0.0` from the build completed on 13 December 2026 at 23:51 UTC. Its OpenStreetMap snapshot is from 01:00 UTC that day. For identical output, use that build's original `runs.geojson` and `lifts.geojson`. The [published metadata](https://tiles.openskimap.org/metadata.json) and files change daily.
@@ -32,3 +36,21 @@ python3 tools/trails.py "$export_dir"
 ```
 
 [The extractor](tools/trails.py) uses the Python standard library. It expects one complete feature per line in the original GeoJSON layout. It uses endpoint elevations to orient pistes downhill and lifts uphill, keeps polygon exteriors, defaults missing difficulties to `easy`, shortens lift names and preserves upstream source IDs. Coordinates are local metres east and south of each file's `origin` longitude and latitude, rounded to two decimals. Check the printed counts against the table and review the network changes before replacing a snapshot.
+
+## Lift details
+
+Seat counts, bubbles and grips come from the OpenStreetMap ways behind each lift line. They were retrieved through the [Overpass API](https://overpass-api.de/) on 14 December 2026, © OpenStreetMap contributors (ODbL).
+
+| Extract | Lifts with details | With seat counts |
+| --- | ---: | ---: |
+| [Tignes](dist/data/tignes-lift-details.json) | 27 | 25 |
+| [Les Arcs](dist/data/les-arcs-lift-details.json) | 44 | 41 |
+
+Each file maps a lift's source way (`way/…`, as in `sources`) to the `aerialway:occupancy`, `bubble`, `detachable`, `heating` and `capacity` tags it carries, as `seats`, `bubble`, `detachable`, `heating` and `capacity`. In the game a chair gets its real number of seats, a bubble when it has one and a smaller station and closer chairs when it is fixed-grip. A tram's cabin grows with its capacity. The station signs use the French codes: TSD for a detachable chair, TSF for a fixed-grip one, TC for a gondola, TPH for a tram and TK for a drag lift. A chair with no tags is drawn as a detachable quad, and a gondola as an eight-seat cabin.
+
+```sh
+cache="$(mktemp -d)"
+(cd tools && python3 -B lift_details.py "$cache")
+```
+
+The script reads the lift sources from the extracts above, makes one Overpass request per resort, caches each response in the supplied directory and retries when Overpass sheds load.

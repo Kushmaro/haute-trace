@@ -66,3 +66,35 @@ for (const board of [false,true]) {
     }
   });
 }
+
+test('Snowboard · riding straight, the board points along the track; braking turns it across', () => {
+  const {pose,equipment:[deck]} = createRider(true);
+  pose({speed:20,time:1});
+  assert.ok(Math.abs(deck.rotation.y)<1e-9,'straight board, not '+deck.rotation.y);
+  pose({speed:20,time:1,brake:1});
+  assert.ok(deck.rotation.y<-.4);
+});
+
+test('picked pants, helmet and deck colours are painted on the model, defaults otherwise', async () => {
+  const { LOOKS, outfit } = await import('../dist/rider.js');
+  const { Color } = await import('../dist/vendor/three.module.js');
+  const has=(rider,hex)=>{
+    const want=new Color(hex);
+    let found=false;
+    rider.group.traverse(m=>{
+      const c=m.geometry?.attributes.color;
+      if(!c)return;
+      for(let i=0;i<c.count&&!found;i++)
+        found=Math.abs(c.getX(i)-want.r)<1e-3&&Math.abs(c.getY(i)-want.g)<1e-3&&Math.abs(c.getZ(i)-want.b)<1e-3;
+    });
+    return found;
+  };
+  for(const board of [false,true]){
+    const look=outfit(board,{pants:4,helmet:3,deck:5});
+    const rider=createRider(board,look.jacket,look);
+    for(const part of ['pants','helmet','deck'])assert.ok(has(rider,look[part]),part+' on '+(board?'board':'skis'));
+    const plain=createRider(board);
+    assert.ok(!has(plain,LOOKS.pants[4])&&!has(plain,LOOKS.deck[5]),'defaults when nothing is picked');
+  }
+  assert.deepEqual(outfit(true,{pants:42,helmet:'x'}),outfit(true));
+});

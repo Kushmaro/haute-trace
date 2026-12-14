@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Crew, blend, snapshot, cleanCode, cleanName } from '../dist/net.js';
+import { Crew, blend, snapshot, cleanCode, cleanName, placeOf, SHOUTS } from '../dist/net.js';
 import { createRider } from '../dist/rider.js';
 import { makeResort, FreeRide } from '../dist/resort.js';
 
@@ -173,4 +173,112 @@ test('the list, count, map and Go to agree on who is here, and redraw only on re
   assert.equal(crew.visible('tignes',9).length,0);
   crew.receive('peer',{n:'Dany',r:'tignes',x:2,z:0,l:-1},9.5);  // back
   assert.equal(crew.list(9.5).length,1);
+});
+
+test('a shout shows once over the rider, survives repeats of the same message and never replays for a newcomer', () => {
+  const heard=[];
+  const crew=new Crew({onShout:(name,text)=>heard.push(name+': '+text),load:async()=>({})});
+  const msg=(sq,sh)=>({n:'Dana',r:'tignes',x:0,z:0,l:-1,sq,sh});
+  crew.receive('a',msg(4,1),0);          // joined mid-shout: no replay
+  assert.deepEqual(heard,[]);
+  crew.receive('a',msg(5,2),.1);
+  crew.receive('a',msg(5,2),.2);         // same shout repeated in the next message
+  assert.deepEqual(heard,['Dana: '+SHOUTS[2]]);
+  assert.equal(crew.visible('tignes',.3)[0].say,SHOUTS[2]);
+  assert.equal(crew.visible('tignes',4.5)[0]?.say||'',''); // fades after a few seconds (rider is stale by then too)
+  crew.receive('a',{...msg(6,'<b>x</b>')},.4);
+  assert.equal(heard.length,1,'only known shouts are shown');
+  const me=new Crew({load:async()=>({})});
+  assert.equal(me.shout(0,1),false,'no shouting outside a room');
+  me.room={};
+  assert.ok(me.shout(0,1)); assert.equal(me.shout(1,1.5),false,'one shout a second');
+  assert.deepEqual([snapshot(null,'tignes','K',me.said).sq,snapshot(null,'tignes','K',me.said).sh],[1,0]);
+});
+
+test('on the map a lift rider is where their chair is', () => {
+  const s={x:0,z:0,heading:0,l:0,lt:.5};
+  assert.deepEqual(placeOf({lifts:[]},{...s,l:-1,x:3,z:4,heading:1}),{x:3,z:4,yaw:1,lift:null});
+  const lift={name:'Chair',at:t=>({x:0,z:-500*t,yaw:0})};
+  assert.equal(placeOf({lifts:[lift]},s).z,-250);
+});
+
+test('a room asks for 8 relays and the first 5 are the ones older clients use', async () => {
+  const net=fakeNetwork(), configs=[];
+  const crew=new Crew({load:async()=>({joinRoom:(config,name)=>{configs.push(config);return net.joinRoom(config,name);}})});
+  await crew.join('HTQA7','Dana');
+  assert.equal(configs[0].relayConfig.redundancy,8);
+  assert.equal(configs[0].appId,'haute-trace.free-ride');   // same shuffle, so old and new share relays
+  crew.leave();
+});
+
+test('the chip tells waiting, live, reconnecting and no internet apart, and a quiet friend is marked', async () => {
+  const net=fakeNetwork();
+  let changes=0;
+  const crew=new Crew({load:async()=>net,onChange:()=>changes++});
+  assert.equal(crew.health(0),'offline');
+  await crew.join('HTQA7','Dana');
+  assert.equal(crew.health(0),'waiting');
+  crew.receive('peer',{n:'Idan',r:'tignes',x:0,z:0,l:-1},10);
+  assert.equal(crew.health(10.5),'live');
+  assert.equal(crew.visible('tignes',10.5)[0].lost,false);
+  // Two quiet seconds: still on the slope and in the list, marked as reconnecting.
+  assert.equal(crew.health(12),'lost');
+  assert.equal(crew.visible('tignes',12)[0].lost,true);
+  assert.equal(crew.list(12)[0].lost,true);
+  const before=changes;
+  crew.publish(null,'tignes',12);
+  assert.equal(changes,before+1);                          // the sweep redraws the chip once
+  crew.publish(null,'tignes',13.2);
+  assert.equal(changes,before+1);
+  crew.receive('peer',{n:'Idan',r:'tignes',x:1,z:0,l:-1},13.5);
+  assert.equal(crew.health(13.6),'live');
+  const online=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{value:{onLine:false},configurable:true});
+  try{ assert.equal(crew.health(13.6),'no-internet'); }
+  finally{ online?Object.defineProperty(globalThis,'navigator',online):delete globalThis.navigator; }
+  crew.leave();
+});
+
+test('your look reaches friends, and nothing off the lists can paint a rider', async () => {
+  const { LOOKS } = await import('../dist/rider.js');
+  const run=new FreeRide(flat,true);
+  run.look={jacket:4,pants:2,helmet:5,deck:3};
+  const sent=snapshot(run,'tignes','Dana');
+  assert.deepEqual([sent.j,sent.p,sent.h,sent.d],[4,2,5,3]);
+  const crew=new Crew();
+  crew.receive('peer',sent,0);
+  const seen=crew.visible('tignes',.2)[0];
+  assert.equal(seen.color,LOOKS.jacket[4]);
+  assert.deepEqual(seen.outfit,{jacket:LOOKS.jacket[4],pants:LOOKS.pants[2],helmet:LOOKS.helmet[5],deck:LOOKS.deck[3]});
+  assert.equal(crew.list(.2)[0].color,LOOKS.jacket[4]);
+  for(const bad of [99,-1,'#ff00ff',1.5,null]){
+    crew.receive('peer',{...sent,j:bad,p:bad,h:bad,d:bad},.3);
+    const r=crew.visible('tignes',.4)[0];
+    assert.equal(r.color,crew.color('peer'),'refused '+bad);
+    assert.deepEqual([r.outfit.pants,r.outfit.helmet,r.outfit.deck],[LOOKS.pants[0],LOOKS.helmet[0],LOOKS.deck[0]]);
+  }
+  run.look=undefined;
+  assert.equal(snapshot(run,'tignes','Dana').j,-1);
+});
+
+test('friends see you skate, scoot or walk, and an unknown gait from a peer is dropped', () => {
+  const run=new FreeRide(flat,true);
+  run.place(0,-150,Math.PI/2);
+  for(let i=0;i<30;i++)run.step(1/60,{boost:true});
+  const sent=snapshot(run,'tignes','Dana');
+  assert.equal(sent.ga,'scoot');
+  assert.ok(sent.stride>.8);
+  const crew=new Crew();
+  crew.receive('peer',{...sent,x:0},10);
+  crew.receive('peer',{...sent,x:1},10.08);
+  const [rider]=crew.visible('tignes',10.1);
+  assert.equal(rider.state.ga,'scoot');
+  crew.receive('peer',{...sent,x:2,ga:'moonwalk',stride:1},10.16);
+  assert.equal(crew.visible('tignes',10.5)[0].state.ga,'');
+  // Each gait poses both sports without throwing, mid-stride and in the air.
+  for(const board of [false,true])for(const gait of ['skate','scoot','walk','']){
+    const {pose}=createRider(board);
+    assert.doesNotThrow(()=>pose({speed:2,gait,stride:1,cadence:2}));
+    assert.doesNotThrow(()=>pose({speed:2,air:1,gait,stride:1,cadence:5}));
+  }
 });

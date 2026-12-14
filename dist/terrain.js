@@ -1,14 +1,14 @@
 import * as T from './vendor/three.module.js';
 import { makeScenery } from './scenery.js';
 import { alpineSnow, reliefShadows } from './alpine.js';
-import { createLandscape } from './landscape.js';
+import { createLandscape, phone } from './landscape.js';
 import { buildLifts } from './lifts.js';
 import { createVenues, labelSprite } from './venue-view.js';
 import { colors, residences } from './atlas.js';
 import { wallDistance } from './footprints.js';
 import { clamp } from './course.js';
 
-const size=400;
+const size=400, rings=phone?6:8;   // 20 m tiles out to 2.6 or 3.4 km, then horizon strips
 const {floor,cos,sin,hypot}=Math;
 
 // Near tiles subdivide the same 20 m height cells as distant tiles.
@@ -21,19 +21,36 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
   const piste=new Float32Array(n*rows*4);
   const faces=new Uint16Array((n-1)*(rows-1)*6);
   const snow=new T.Color(0xf8fbff), shade=new T.Color(0x92b5d7), blue=new T.Color(0x6a8ebb);
-  const tint=new T.Color(), height=world.ground;
+  const tint=new T.Color(), height=world.ground, near=!horizon&&step<20;
+  // Loose snow above the elevation model (groomed pistes sit lower). Far tiles
+  // sample it at their 20 m vertices; near tiles everywhere, except along their
+  // edges, which follow the same 20 m samples so neighbouring tiles always meet.
+  const loose=new Float32Array(n*rows), at20=(x,z)=>world.snow?.(x,z)||0;
+  if(!horizon||world.snow)for(let j=0,k=0;j<(horizon?1:rows);j++)for(let i=0;i<n;i++,k++){
+    if(horizon){
+      const depth=(rings+.5)*size,side=(i-130)*depth/130;
+      loose[k]=at20(left+[side,depth,-side,-depth][edge],top+[depth,-side,-depth,side][edge]);
+      continue;
+    }
+    const x=left+i*step,z=top+j*step;
+    if(!near||(i&&j&&i<n-1&&j<rows-1)){loose[k]=at20(x,z);continue;}
+    const along=j===0||j===rows-1?x:z, a=floor(along/20)*20, t=(along-a)/20;
+    const p=j===0||j===rows-1?[a,z,a+20,z]:[x,a,x,a+20];
+    loose[k]=t?at20(p[0],p[1])*(1-t)+at20(p[2],p[3])*t:at20(p[0],p[1]);
+  }
   for(let j=0,k=0,f=0;j<rows;j++)for(let i=0;i<n;i++,k++){
     let x=left+i*step,z=top+j*step;
     if(horizon){
       // The four outer strips share the 20 m seam, then widen towards the horizon.
-      const depth=2600+j*90,side=(i-130)*depth/130;
+      const depth=(rings+.5)*size+j*90,side=(i-130)*depth/130;
       x=left+[side,depth,-side,-depth][edge];
       z=top+[depth,-side,-depth,side][edge];
     }
-    const y=height(x,z);
+    const y=height(x,z)+loose[k];
     verts[k*3]=x;verts[k*3+1]=y;verts[k*3+2]=z;
     uv[k*2]=x/13;uv[k*2+1]=z/13;
-    const dx=(height(x-6,z)-height(x+6,z))/12,dz=(height(x,z-6)-height(x,z+6))/12;
+    let dx=(height(x-6,z)-height(x+6,z))/12,dz=(height(x,z-6)-height(x,z+6))/12;
+    if(near){dx+=(i>0&&i<n-1?loose[k-1]-loose[k+1]:0)/(2*step);dz+=(j>0&&j<rows-1?loose[k-n]-loose[k+n]:0)/(2*step);}
     const inv=1/Math.sqrt(1+dx*dx+dz*dz);
     normals[k*3]=dx*inv;normals[k*3+1]=inv;normals[k*3+2]=dz*inv;
     const noise=sin(x*.23+z*.044)*.07+cos(z*.14+x*.056)*.064+sin(x*.67+z*.4)*.06;
@@ -91,7 +108,7 @@ function markers(world,scene){
           const edge=world.clearDistance(px,pz,dx,dz,width,.75);
           if(edge<2)continue;
           const u=px+dx*edge,v=pz+dz*edge;
-          points.push({x:u,z:v,y:world.ground(u,v),piste,yaw,sign:edge===width&&side===1&&piste.name&&(next-23)%248===0});
+          points.push({x:u,z:v,y:world.ground(u,v),piste,yaw,right:side===1,sign:edge===width&&side===1&&piste.name&&(next-23)%248===0});
         }
       }
       s+=len;
@@ -99,9 +116,11 @@ function markers(world,scene){
   }
   const poles=new T.InstancedMesh(new T.CylinderGeometry(.065,.065,2.4,6),new T.MeshBasicMaterial(),points.length);
   const bands=new T.InstancedMesh(new T.CylinderGeometry(.069,.069,.22,6),new T.MeshBasicMaterial({color:0xffffff}),points.length);
-  poles.frustumCulled=bands.frustumCulled=false;
+  // French marking: the poles on the right-hand edge, looking downhill, have an orange top.
+  const caps=new T.InstancedMesh(new T.CylinderGeometry(.071,.071,.32,6),new T.MeshBasicMaterial({color:0xff6a00}),points.length);
+  poles.frustumCulled=bands.frustumCulled=caps.frustumCulled=false;
   poles.castShadow=true;
-  scene.add(poles,bands);
+  scene.add(poles,bands,caps);
   const labels=new Map(), matrix=new T.Matrix4(), tint=new T.Color();
   function label(piste){
     if(labels.has(piste))return labels.get(piste);
@@ -123,30 +142,69 @@ function markers(world,scene){
     if((x-cx)**2+(z-cz)**2<18**2)return;
     cx=x;cz=z;
     for(const tag of hotels)tag.visible=hypot(tag.position.x-x,tag.position.z-z)<450;
-    let n=0;
+    let n=0, m=0;
     for(const mesh of labels.values())mesh.visible=false;
     for(const p of points){
       const d=(p.x-x)**2+(p.z-z)**2;
       if(d>390**2)continue;
       poles.setMatrixAt(n,matrix.makeTranslation(p.x,p.y+.95,p.z));
       poles.setColorAt(n,tint.set(colors[p.piste.level]));
-      bands.setMatrixAt(n++,matrix.makeTranslation(p.x,p.y+1.66,p.z));
+      bands.setMatrixAt(n++,matrix.makeTranslation(p.x,p.y+1.5,p.z));
+      if(p.right)caps.setMatrixAt(m++,matrix.makeTranslation(p.x,p.y+1.99,p.z));
       if(p.sign && d<135**2){
         const mesh=label(p.piste);
         mesh.position.set(p.x,p.y+2.35,p.z);
         mesh.rotation.y=-p.yaw;mesh.visible=true;
       }
     }
-    poles.count=bands.count=n;
+    poles.count=bands.count=n;caps.count=m;
     if(n)poles.instanceColor.needsUpdate=true;
-    poles.instanceMatrix.needsUpdate=bands.instanceMatrix.needsUpdate=true;
+    poles.instanceMatrix.needsUpdate=bands.instanceMatrix.needsUpdate=caps.instanceMatrix.needsUpdate=true;
   };
+}
+
+// The real terrain parks, drawn at 1 m along and 1.5 m across so kickers,
+// rollers and banked turns keep their shape. One mesh per park.
+function parks(world,scene,noise){
+  const surface=alpineSnow(noise);
+  surface.polygonOffset=true;surface.polygonOffsetFactor=-1;surface.polygonOffsetUnits=-2;
+  for(const piste of world.parks||[]){
+    const {points:p,at,length,width}=piste, w=width+2, cols=Math.ceil(2*w/1.5)+1, rows=Math.floor(length)+1;
+    const verts=new Float32Array(rows*cols*3), uv=new Float32Array(rows*cols*2), tints=new Float32Array(rows*cols*3);
+    const marks=new Float32Array(rows*cols*4), faces=new Uint32Array((rows-1)*(cols-1)*6);
+    let seg=1;
+    for(let r=0,k=0,f=0;r<rows;r++){
+      const s=Math.min(length,r);
+      while(seg<p.length-1&&at[seg]<s)seg++;
+      const [x0,z0]=p[seg-1],[x1,z1]=p[seg], t=(s-at[seg-1])/Math.max(1e-6,at[seg]-at[seg-1]);
+      const yaw=Math.atan2(x1-x0,z0-z1), cx=x0+(x1-x0)*t, cz=z0+(z1-z0)*t;
+      for(let c=0;c<cols;c++,k++){
+        const across=-w+c*2*w/(cols-1), x=cx+across*cos(yaw), z=cz+across*sin(yaw);
+        verts.set([x,world.surface(x,z)+.04,z],k*3);
+        uv.set([x/13,z/13],k*2);
+        tints.set([.97,.98,1],k*3);
+        marks.set([across,s,clamp((width-Math.abs(across)+1)/4,0,1),0],k*4);
+        if(r<rows-1&&c<cols-1)faces.set([k,k+cols,k+1,k+1,k+cols,k+cols+1],(f++)*6);
+      }
+    }
+    const geo=new T.BufferGeometry();
+    geo.setAttribute('piste',new T.BufferAttribute(marks,4));
+    geo.setAttribute('position',new T.BufferAttribute(verts,3));
+    geo.setAttribute('color',new T.BufferAttribute(tints,3));
+    geo.setAttribute('uv',new T.BufferAttribute(uv,2));
+    geo.setIndex(new T.BufferAttribute(faces,1));
+    geo.computeVertexNormals();
+    const mesh=new T.Mesh(geo,surface);
+    mesh.receiveShadow=true;
+    scene.add(mesh);
+  }
 }
 
 export function buildTerrain(world,scene,noise,light){
   const models=makeScenery(),land=createLandscape(world,scene,models);
   const lifts=buildLifts(world,scene,models), posts=markers(world,scene), venues=createVenues(world,scene);
   const tiles=new Map(), material=alpineSnow(noise), shadeAt=reliefShadows(world,light);
+  parks(world,scene,noise);
   let ix,iz;
   function refresh(){
     const keep=new Set();
@@ -156,7 +214,7 @@ export function buildTerrain(world,scene,noise,light){
       const tile=new T.Mesh(geo,material);
       scene.add(tile);tiles.set(key,tile);keep.add(key);
     }
-    for(let j=-6;j<=6;j++)for(let i=-6;i<=6;i++){
+    for(let j=-rings;j<=rings;j++)for(let i=-rings;i<=rings;i++){
       const a=ix+i,b=iz+j, near=Math.max(Math.abs(i),Math.abs(j))<=1;
       const key=a+','+b+','+near;
       keep.add(key);

@@ -34,6 +34,7 @@
  <symbol id="crew" viewBox="0 0 24 24"><circle cx="8" cy="7" r="3.2"/><circle cx="17" cy="9" r="2.6"/><path d="M2 20c0-4 3-7 6-7s6 3 6 7m1-6c3 0 7 2 7 6"/></symbol>
     <symbol id="turn" viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></symbol>
     <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 5h3m5 0h10M3 12h10m5 0h3M3 19h5m5 0h8"/><circle cx="8.5" cy="5" r="2.5"/><circle cx="15.5" cy="12" r="2.5"/><circle cx="10.5" cy="19" r="2.5"/></symbol>
+    <symbol id="helmet" viewBox="0 0 24 24"><path d="M3 16a9 9 0 0 1 18 0v2H3zm0-1h7m4-6 2 6"/></symbol>
   </svg>
   <main>
     <section id="home" aria-label="Main menu">
@@ -53,12 +54,14 @@
             <button id="skis" aria-pressed="true"><svg><use href="#ski"/></svg>Skier</button>
             <button id="board" aria-pressed="false"><svg><use href="#snowboard"/></svg>Snowboarder</button>
           </div>
-          <button id="start" class="slant action"><svg><use href="#play"/></svg>Free ride</button>
+          <button id="start" class="slant action" data-hotkey="Enter"><svg><use href="#play"/></svg>Free ride</button>
           <div class="links">
-            <button id="help"><svg><use href="#gamepad"/></svg>How to play</button>
-            <button id="friends"><svg><use href="#crew"/></svg>With friends</button>
-            <button id="arcade"><svg><use href="#trophy"/></svg>Arcade</button>
+            <button id="help" data-hotkey="H"><svg><use href="#gamepad"/></svg>How to play</button>
+            <button id="friends" data-hotkey="F"><svg><use href="#crew"/></svg>With friends</button>
+            <button id="arcade" data-hotkey="A"><svg><use href="#trophy"/></svg>Arcade</button>
+            <button id="rider" data-hotkey="K"><svg><use href="#helmet"/></svg>Your rider</button>
           </div>
+          <p class="keys-line">Keyboard: <kbd>←</kbd><kbd>→</kbd> skier or board · <kbd>M</kbd> map · <kbd>Enter</kbd> ride</p>
         </div>
       </div>
     </section>
@@ -66,12 +69,15 @@
       <div id="sky"></div>
       <canvas id="game"></canvas>
       <div id="hud">
+        <div id="mates" aria-hidden="true"></div>
         <div id="where">
           <div><small id="area"></small><b id="location"></b></div>
           <div><small>Altitude</small><b id="elevation"></b></div>
         </div>
         <button id="race-chip" hidden><span id="race-text"></span></button>
+        <button id="coach" hidden aria-live="polite"><b>Tip</b><span id="coach-text"></span></button>
         <button id="crew-chip" hidden><svg><use href="#crew"/></svg><span id="crew-text"></span></button>
+        <div id="shout-bar" hidden><button id="shout-open" aria-label="Shout to friends">Shout</button></div>
         <button id="mini" aria-label="Mountain map" title="Mountain map (M)">
           <canvas width="320" height="320" id="radar"></canvas>
           <span><svg><use href="#map"/></svg> Map</span>
@@ -96,6 +102,8 @@
           <button data-key="Right" aria-label="Right"><svg><use href="#turn"/></svg></button>
           <button data-key="Down">Brake</button><button data-key="Up">Tuck</button>
           <button data-key="Space">Jump</button>
+          <button data-key="Boost" aria-label="Hold to skate">Skate</button>
+          <button data-key="Carve" aria-label="Hold to carve">Carve</button>
           <button data-key="Trick" aria-label="Drag to choose a trick">Trick</button>
           <button data-key="Grab" aria-label="Drag to choose a grab">Grab</button>
         </div>
