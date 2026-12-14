@@ -485,7 +485,7 @@ function friends(){
     '<label class="field">Your name<input id="crew-name" maxlength="16" autocomplete="nickname" enterkeyhint="next"></label>'+
     '<label class="field">Room code<input id="crew-code" maxlength="12" autocapitalize="characters" spellcheck="false" enterkeyhint="go"></label>'+
     '<div id="crew-status" class="caption"></div><div id="crew-list"></div>'+
-    action('crew-join',live?'Switch room':'Join room')+
+    action('crew-join','Join and ride')+
     '<div class="actions"><button id="crew-copy" class="secondary" data-hotkey="C">Copy invite link</button>'+
     (live?'<button id="crew-leave" class="secondary" data-hotkey="L">Leave room</button>':'<button id="crew-new" class="secondary" data-hotkey="N">New code</button>')+'</div>'+
     (live&&crew.size&&paused()?'<div class="shouts">'+SHOUTS.map((t,i)=>'<button class="secondary" data-shout="'+i+'" data-hotkey="'+(i+1)+'">'+t+'</button>').join('')+'</div>':''),leave);
@@ -493,23 +493,34 @@ function friends(){
   const name=$('crew-name'), code=$('crew-code'), status=$('crew-status');
   name.value=prefs.name||'';
   code.value=crew.code||prefs.room||roomCode();
+  if(!name.value)name.focus();
   fillCrew($('crew-list'));
   const say=text=>{status.textContent=text;};
+  // One button does the obvious thing: join and go riding, back to riding if
+  // you are already in this room, or switch when you typed another code.
+  const button=$('crew-join'), label=()=>{
+    const here=crew.status!=='offline'&&cleanCode(code.value)===crew.code;
+    button.textContent=here?(paused()?'Back to riding':'Ride with them'):crew.status!=='offline'?'Switch room':'Join and ride';
+  };
+  label();
+  code.oninput=label;
   async function join(){
     const n=cleanName(name.value), c=cleanCode(code.value);
     if(!n){say('Add your name so friends know who you are.');name.focus();return;}
     if(!c){say('Enter a room code.');code.focus();return;}
     prefs.name=n;prefs.room=c;save();
+    if(crew.status==='online'&&crew.code===c&&crew.name===n){ride(false);return;}
     say('Joining room '+c+'…');
+    button.disabled=true;
     let joined;
     try{joined=await crew.join(c,n);}
     catch{ if(status.isConnected)say('Could not connect. Check your connection and try again.'); return; }
+    finally{button.disabled=false;}
     // A Leave or another join while this one loaded cancels it quietly.
     if(!joined||crew.code!==c||crew.status!=='online'||!status.isConnected)return;
-    friends();
-    $('crew-status').textContent='In room '+c+'. Start a free ride to see each other.';
+    ride(true);
   }
-  $('crew-join').onclick=join;
+  button.onclick=join;
   code.onkeydown=e=>{if(e.key==='Enter')join();};
   name.onkeydown=e=>{if(e.key==='Enter')code.focus();};
   $('crew-copy').onclick=async()=>{
@@ -522,6 +533,25 @@ function friends(){
   };
   if(live)$('crew-leave').onclick=()=>{crew.leave();if($('crew-name'))friends();};
   else $('crew-new').onclick=()=>{code.value=roomCode();};
+}
+// Out of the dialog and onto the slope. Someone who just joined lands next to
+// a friend who is already riding, so an invite link puts you side by side.
+function ride(arriving){
+  if(paused()){resume();if(arriving)meet();return;}
+  dismiss();
+  startFree().then(meet);
+}
+async function meet(){
+  for(let i=0;i<16;i++){
+    const f=crew.list().find(r=>r.resort&&r.state);
+    if(f){
+      if(!active()&&!paused())return;
+      await goTo(f.id);
+      notice('Riding with '+f.name,'Shout with 1 to 4');
+      return;
+    }
+    await new Promise(r=>setTimeout(r,250));
+  }
 }
 async function goTo(id){
   const f=crew.list().find(r=>r.id===id);
@@ -552,7 +582,8 @@ $('crew-chip').onclick=()=>{if(active())pauseMenu();friends();};
 }
 {
   const invited=cleanCode(new URLSearchParams(location.search).get('ride'));
-  if(invited){prefs.room=invited;save();history.replaceState(null,'',location.pathname);friends();}
+  // An invite link with your name already saved joins straight away.
+  if(invited){prefs.room=invited;save();history.replaceState(null,'',location.pathname);friends();if(prefs.name)$('crew-join').click();}
 }
 $('mini').onclick=map;
 $('push').onclick=()=>{if(state==='riding')run.speed=6;};
