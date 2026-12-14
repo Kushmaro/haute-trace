@@ -242,8 +242,12 @@ for(const board of [false,true]) {
       return r;
     };
     const skid=ride({}), carve=ride({carve:true});
-    assert.ok(carve.speed>skid.speed+1,'carve '+carve.speed.toFixed(1)+' vs skid '+skid.speed.toFixed(1));
+    assert.ok(carve.speed>skid.speed+2.5,'carve '+carve.speed.toFixed(1)+' vs skid '+skid.speed.toFixed(1));
     assert.ok(Math.abs(carve.slip)<Math.abs(skid.slip)+1e-9);
+    // You can see it: a carve lays the rider over further than a skid ever does.
+    const lean=keys=>{const r=new FreeRide(flat,board);r.place(0,-150,Math.PI/2);r.speed=18;let most=0;
+      for(let i=0;i<60;i++){r.step(1/60,{...keys,steer:1});most=Math.max(most,Math.abs(r.edge));}return most;};
+    assert.ok(lean({carve:true})>lean({})+.3,'carve lean '+lean({carve:true}).toFixed(2)+' vs skid '+lean({}).toFixed(2));
   });
 
   test(sport+' · braking builds up, holds the rider and fades out on release', () => {

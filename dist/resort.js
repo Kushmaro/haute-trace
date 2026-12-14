@@ -347,19 +347,22 @@ export class FreeRide extends RiderMotion {
         this.yaw+=drift; this.heading+=drift;
         // Holding the carve key locks the edges: the skis follow their own line,
       // so the turn costs almost no speed, but you can't pivot hard.
-      const grip=(board?5.6:6.6)*(1+this.speed/15)*(1.2-.45*abs(this.turn))*lock;
+      // Without it a hard turn at speed lets the tails wash out into a skid.
+      const grip=(board?5.6:6.6)*(1+this.speed/15)*(lock>1?1.2-.45*abs(this.turn):1.2-.78*abs(this.turn))*lock;
         this.heading+=wrap(this.yaw-this.heading)*(1-exp(-dt*grip));
       }
       this.slip=wrap(this.yaw-this.heading);
       const lateralG=this.speed*yawRate/9.81;
-      const lean=clamp(this.turn*.7+(lateralG*1.6-this.turn*.7)*min(1,this.speed/12),-1,1);
+      // A carve lays the rider over on high edges; a skid stays flatter and upright.
+      const tilt=this.carving?1.3:.85;
+      const lean=clamp((this.turn*.7+(lateralG*1.6-this.turn*.7)*min(1,this.speed/12))*tilt,-tilt,tilt);
       this.edge+=(lean-this.edge)*(1-exp(-dt*7));
       this.brake=!!keys.brake;
       this.brakeAmount+=((this.brake?1:0)-this.brakeAmount)*(1-exp(-dt*9));
       this.tuck+=(((keys.tuck||keys.boost)&&!keys.brake?1:0)-this.tuck)*(1-exp(-dt*5));
       const resistance=this.powder?.8:this.piste.surface==='mogul'?1.1:0;
-      const scrub=abs(sin(this.slip))*(2+this.speed*.35);
-      const drag=.32+resistance+abs(this.turn)*(lock>1?.22:.5)+scrub+this.speed**2*(.009-.004*this.tuck);
+      const scrub=abs(sin(this.slip))*(3+this.speed*.5);
+      const drag=.32+resistance+abs(this.turn)*(lock>1?.12:.5)+scrub+this.speed**2*(.009-.004*this.tuck);
       // A push sustains a slow traverse over flats and small uphill DEM steps.
       // Shift skates: strong strides from a standstill that stop helping by about
       // 30 km/h, as real skating does. Faster than that, Shift is the same as a tuck.

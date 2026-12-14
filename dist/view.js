@@ -81,8 +81,10 @@ export function tracks(scene){
     if(d<TRACK.step)return;
     if(d>TRACK.gap){last={x,z};return;}
     const nx=-(z-last.z)/d, nz=(x-last.x)/d, deep=run.powder;
-    const lines=run.board?[[0,deep?.3:.16]]:[[-.13,deep?.09:.05],[.13,deep?.09:.05]];
-    const shade=deep?[.55,.66,.82]:[.72,.8,.9];
+    // A skid smears the groove wide; a carve cuts thin, sharp lines.
+    const smear=run.carving?.7:1+Math.min(2.5,Math.abs(run.slip||0)*7);
+    const lines=run.board?[[0,(deep?.3:.16)*Math.min(smear,2)]]:[[-.13,(deep?.09:.05)*smear],[.13,(deep?.09:.05)*smear]];
+    const shade=deep?[.55,.66,.82]:run.carving?[.62,.72,.86]:[.72,.8,.9];
     for(let l=0;l<2;l++){
       const q=next*2+l, line=lines[l];
       if(!line){positions.fill(0,q*12,q*12+12);continue;}
