@@ -13,7 +13,9 @@ Network data comes from [OpenSkiData](https://www.openskidata.org/) and [OpenSki
 
 A single named piste may have several segments, branches and an area outline. Counts include connectors, snow parks, unnamed features and small lifts. The extractor selects the Tignes side of Tignes – Val d’Isère and the Les Arcs sector of Paradiski, including Peisey-Vallandry. It skips selected rail passing loops and the Vanoise Express connection to La Plagne.
 
-The source's `operating` flag describes a facility's general status. The game has no live opening, snow or hazard feed. Coverage and difficulty tags can be incomplete. Use the resort maps for real-world trip planning.
+Village labels are anchored to nearby lift terminals. Zoom in to separate close labels. The extractor preserves `mogul` and `backcountry` grooming tags as `surface` on individual lines and polygons. These tags affect the snow texture and resistance. A piste can have several surfaces along its length.
+
+The source's `operating` flag describes a facility's general status. The game has no live opening, snow or hazard feed. Coverage, grooming and difficulty tags can be incomplete. Use the resort maps for real-world trip planning.
 
 ## Rebuild the extracts
 

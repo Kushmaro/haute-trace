@@ -1,6 +1,6 @@
 import * as T from './vendor/three.module.js';
 import { makeScenery } from './scenery.js';
-import { snowMaterial } from './mountain.js';
+import { alpineSnow, reliefShadows } from './alpine.js';
 import { createLandscape } from './landscape.js';
 import { buildLifts } from './lifts.js';
 import { colors } from './atlas.js';
@@ -11,20 +11,22 @@ const {floor,cos,sin,hypot}=Math;
 
 // Near tiles subdivide the same 20 m height cells as distant tiles.
 // Both resolutions meet at every edge without skirts or vertical seams.
-function terrainTile(world,left,top,step,horizon=false){
+function terrainTile(world,shadeAt,left,top,step,edge=-1){
+  const horizon=edge>=0;
   const n=horizon?261:size/step+1, rows=horizon?65:n;
   const verts=new Float32Array(n*rows*3), uv=new Float32Array(n*rows*2);
   const tints=new Float32Array(n*rows*3), normals=new Float32Array(n*rows*3);
+  const piste=new Float32Array(n*rows*4);
   const faces=new Uint16Array((n-1)*(rows-1)*6);
-  const snow=new T.Color(0xf1f7ff), shade=new T.Color(0x94b6da), rock=new T.Color(0x465573);
+  const snow=new T.Color(0xf8fbff), shade=new T.Color(0x92b5d7), blue=new T.Color(0x6a8ebb);
   const tint=new T.Color(), height=world.ground;
   for(let j=0,k=0,f=0;j<rows;j++)for(let i=0;i<n;i++,k++){
     let x=left+i*step,z=top+j*step;
     if(horizon){
       // The four outer strips share the 20 m seam, then widen towards the horizon.
       const depth=2600+j*90,side=(i-130)*depth/130;
-      x=left+[side,depth,-side,-depth][step];
-      z=top+[depth,-side,-depth,side][step];
+      x=left+[side,depth,-side,-depth][edge];
+      z=top+[depth,-side,-depth,side][edge];
     }
     const y=height(x,z);
     verts[k*3]=x;verts[k*3+1]=y;verts[k*3+2]=z;
@@ -36,17 +38,25 @@ function terrainTile(world,left,top,step,horizon=false){
     let powder=.66+noise;
     if(!horizon && step<20){
       const path=world.nearest(x,z,24);
-      if(path)powder*=clamp((path.distance-path.piste.width+3)/5,.08,1);
+      if(path){
+        powder*=clamp((path.distance-path.piste.width+3)/5,.08,1);
+        piste[4*k]=(x-path.x)*cos(path.yaw)+(z-path.z)*sin(path.yaw);
+        piste[4*k+1]=path.along;
+        const surface=path.piste.surface;
+        const texture=surface==='mogul'?-1:surface==='backcountry'?0:1;
+        piste[4*k+2]=texture*clamp((path.piste.width-path.distance+1)/4,0,1);
+      }
       if(powder>.2 && world.area(x,z))powder=.10;
     }
-    const steep=clamp((.83-inv)*6+noise,0,1);
-    tint.copy(snow).lerp(shade,powder).lerp(rock,steep*powder*1.35).toArray(tints,k*3);
+    piste[4*k+3]=world.water(x,z)?-1:clamp((.89-inv)*3.1+noise*.34,0,1)*powder*1.4;
+    tint.copy(snow).lerp(shade,powder*.83).lerp(blue,shadeAt(x,z,y)*.72).toArray(tints,k*3);
     if(i<n-1 && j<rows-1){
       faces[f++]=k;faces[f++]=k+n;faces[f++]=k+1;
       faces[f++]=k+1;faces[f++]=k+n;faces[f++]=k+n+1;
     }
   }
   const geo=new T.BufferGeometry();
+  geo.setAttribute('piste',new T.BufferAttribute(piste,4));
   geo.setAttribute('position',new T.BufferAttribute(verts,3));
   geo.setAttribute('normal',new T.BufferAttribute(normals,3));
   geo.setAttribute('color',new T.BufferAttribute(tints,3));
@@ -62,11 +72,11 @@ function markers(world,scene){
     let s=0,next=23;
     for(let i=1;i<line.length;i++){
       const [x,z]=line[i-1],[a,b]=line[i], len=hypot(a-x,b-z);
-      for(;next<s+len;next+=38){
+      for(;next<s+len;next+=31){
         const t=(next-s)/len, yaw=Math.atan2(a-x,z-b);
         for(const side of [-1,1]){
           const u=x+(a-x)*t+side*width*cos(yaw),v=z+(b-z)*t+side*width*sin(yaw);
-          points.push({x:u,z:v,y:world.ground(u,v),piste,yaw,sign:side===1&&piste.name&&(next-23)%304===0});
+          points.push({x:u,z:v,y:world.ground(u,v),piste,yaw,sign:side===1&&piste.name&&(next-23)%248===0});
         }
       }
       s+=len;
@@ -75,6 +85,7 @@ function markers(world,scene){
   const poles=new T.InstancedMesh(new T.CylinderGeometry(.065,.065,2.4,6),new T.MeshBasicMaterial(),points.length);
   const bands=new T.InstancedMesh(new T.CylinderGeometry(.069,.069,.22,6),new T.MeshBasicMaterial({color:0xffffff}),points.length);
   poles.frustumCulled=bands.frustumCulled=false;
+  poles.castShadow=true;
   scene.add(poles,bands);
   const labels=new Map(), matrix=new T.Matrix4(), tint=new T.Color();
   function label(piste){
@@ -116,16 +127,16 @@ function markers(world,scene){
   };
 }
 
-export function buildTerrain(world,scene){
+export function buildTerrain(world,scene,noise,light){
   const models=makeScenery(),land=createLandscape(world,scene,models);
   const lifts=buildLifts(world,scene,models), posts=markers(world,scene);
-  const tiles=new Map(), material=snowMaterial();
+  const tiles=new Map(), material=alpineSnow(noise), shadeAt=reliefShadows(world,light);
   let ix,iz;
   function refresh(){
     const keep=new Set();
     for(let edge=0;edge<4;edge++){
       const key='sky'+ix+','+iz+','+edge;
-      const geo=terrainTile(world,(ix+.5)*size,(iz+.5)*size,edge,true);
+      const geo=terrainTile(world,shadeAt,(ix+.5)*size,(iz+.5)*size,20,edge);
       const tile=new T.Mesh(geo,material);
       scene.add(tile);tiles.set(key,tile);keep.add(key);
     }
@@ -134,7 +145,7 @@ export function buildTerrain(world,scene){
       const key=a+','+b+','+near;
       keep.add(key);
       if(tiles.has(key))continue;
-      const tile=new T.Mesh(terrainTile(world,a*size,b*size,near?4:20),material);
+      const tile=new T.Mesh(terrainTile(world,shadeAt,a*size,b*size,near?4:20),material);
       tile.receiveShadow=near;
       scene.add(tile);
       tiles.set(key,tile);

@@ -18,6 +18,18 @@ test('lift travel uses horizontal distance through each bend and duplicate verte
   assert.equal(lift.at(1).yaw, Math.PI/2);
 });
 
+test('only Perce-Neige passes below the ridge between the two stations', () => {
+  const [tunnel, surface] = ['Funiculaire Perce-Neige', "Funiculaire Les Arcs' Express"]
+    .map(name => ({type:'funicular', name, points:[[0,0],[1000,0]]}));
+  const ground = x => 2100 + .25*x + 80*Math.sin(Math.PI*x/1000);
+  prepareLifts({ground, lifts:[tunnel, surface]});
+  for (const t of [0,1]) assert.deepEqual(tunnel.at(t), surface.at(t));
+  assert.equal(tunnel.underground, true);
+  assert.equal(surface.underground, false);
+  assert.ok(tunnel.at(.5).y < ground(500)-70);
+  assert.ok(surface.at(.5).y > ground(500));
+});
+
 test('both ends stay at boarding height and aerial spans clear convex terrain', () => {
   const ground = x => 1800 + .4*x + 24*Math.exp(-((x-130)**2)/400);
   const lift = {type:'gondola', points:[[0,0],[360,0]]};

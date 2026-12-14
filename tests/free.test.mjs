@@ -12,7 +12,31 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
   const read = suffix => readFileSync(new URL('../dist/data/'+id+suffix,import.meta.url));
   const grid = read('-elevation.bin');
   const heights = new Int16Array(grid.buffer, grid.byteOffset, grid.byteLength/2);
-  const world = makeResort(id, JSON.parse(read('.json')), heights);
+  const buildings=JSON.parse(read('-buildings.json'));
+  const lakes=JSON.parse(readFileSync(new URL('../dist/data/lakes.json',import.meta.url)))[id];
+  const world = makeResort(id, {...JSON.parse(read('.json')),buildings,lakes}, heights);
+
+  test(id+' · rendered buildings leave the piste network clear',()=>{
+    assert.ok(world.houses.length>400);
+    for(const house of world.houses)assert.ok(world.houseAt(house.x,house.z));
+    for(const {points,name} of world.pistes)for(let i=1;i<points.length;i++){
+      const [x,z]=points[i-1],[u,v]=points[i];
+      const steps=Math.ceil(Math.hypot(u-x,v-z)/4);
+      for(let j=0;j<=steps;j++){
+        const t=steps?j/steps:0;
+        assert.ok(!world.houseAt(x+t*(u-x),z+t*(v-z)),name);
+      }
+    }
+  });
+
+  test(id+' · lake outlines agree with local terrain heights',()=>{
+    const coverage=new Map();
+    for(let i=0;i<heights.length;i++){
+      if(!world.water((i%901-450)*20,(Math.floor(i/901)-450)*20))continue;
+      coverage.set(heights[i],(coverage.get(heights[i])||0)+1);
+    }
+    for(const lake of lakes.slice(0,2))assert.ok(coverage.get(lake.height)>20,lake.name);
+  });
 
   test(id+' · real piste starts align with the east/south elevation grid', () => {
     const run = new FreeRide(world,false);
@@ -35,6 +59,7 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
     for(const lift of world.lifts) for(const skip of [false,true]) {
       const events=[];
       const run = new FreeRide(world,skip,(...args)=>events.push(args),lift);
+      assert.ok(!world.houseAt(run.x,run.z));
       run.boardLift();
       assert.equal(run.ride.lift,lift);
       assert.equal(run.ride.t,0);
@@ -45,6 +70,7 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
       else run.step(run.ride.seconds/2,{});
       const [x,z] = lift.points.at(-1);
       assert.equal(run.ride,null);
+      assert.ok(!world.houseAt(run.x,run.z));
       const offset=Math.hypot(run.x-x,run.z-z);
       assert.ok(offset>=11 && offset<=70, liftName(world,lift));
       assert.equal(run.altitude,world.ground(run.x,run.z));

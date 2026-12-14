@@ -4,6 +4,12 @@ const chimes = {
   trick: [659, 988, 1319], finish: [523, 659, 784, 1047, 1568],
 };
 
+// Fade each new band in over 6 m/s so speed changes never retrigger a cue.
+function rush(speed, center) {
+  const u = Math.max(0, Math.min(1, (speed - center + 3) / 6));
+  return u * u * (3 - 2 * u);
+}
+
 export class MountainAudio {
   unlock() {
     if (!this.ctx) {
@@ -14,25 +20,34 @@ export class MountainAudio {
       this.master.gain.value = this.muted ? 0 : 0.6;
       this.master.connect(ctx.destination);
 
-      this.noise = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate);
+      this.voices = new Set();
+      this.noise = ctx.createBuffer(1, ctx.sampleRate * 7, ctx.sampleRate);
       const samples = this.noise.getChannelData(0);
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
       this.pan = ctx.createStereoPanner();
       this.pan.connect(this.master);
       this.wind = this.layer(this.master);
+      this.gusts = [-0.75, 0.75].map(side => {
+        const pan = ctx.createStereoPanner();
+        pan.pan.value = side;
+        pan.connect(this.master);
+        return this.layer(pan);
+      });
+      this.snow = this.layer(this.pan);
       this.edge = this.layer(this.pan);
-      const gust = ctx.createOscillator(), depth = ctx.createGain();
-      gust.frequency.value = 0.34;
-      depth.gain.value = 95;
-      gust.connect(depth).connect(this.wind.filter.frequency);
-      gust.start();
     }
     if (this.ctx.state === 'suspended') this.ctx.resume();
   }
 
   mute(muted) {
     this.muted = muted;
-    if (this.ctx) this.master.gain.setTargetAtTime(muted ? 0 : 0.6, this.ctx.currentTime, 0.015);
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.master.gain.setTargetAtTime(muted ? 0 : 0.6, t, 0.009);
+    if (muted) {
+      this.update({ active: false });
+      for (const source of this.voices) source.stop(t + 0.04);
+    }
   }
 
   layer(output) {
@@ -48,19 +63,48 @@ export class MountainAudio {
     return { source, filter, gain: gain.gain };
   }
 
-  update({ speed, turn = 0, air, brake, board, active }) {
+  update({ speed, turn = 0, air = 0, brake, board, active, ride, powder }) {
     if (!this.ctx) return;
-    if (!active && !this.active) return;
-    this.active = active;
     const t = this.ctx.currentTime;
-    const v = active ? Math.min(1, Math.abs(speed) / 40) : 0;
-    const cut = Math.abs(turn) + (brake ? 0.8 : 0);
-    const pressure = air > 0 ? 0 : Math.min(1, v * 3) * (0.055 + cut * 0.15);
-    this.wind.filter.frequency.setTargetAtTime(240 + v * 580, t, 0.25);
-    this.wind.gain.setTargetAtTime(v * 0.34, t, active ? 0.14 : 0.04);
-    this.edge.filter.frequency.setTargetAtTime((board ? 970 : 1450) + v * 850 + cut * 700, t, 0.09);
-    this.edge.gain.setTargetAtTime(pressure, t, 0.04);
-    this.pan.pan.setTargetAtTime(-turn * 0.4, t, 0.08);
+    if (!active || this.muted) {
+      if (this.active) {
+        for (const layer of [this.wind, ...this.gusts, this.snow, this.edge]) {
+          layer.gain.setTargetAtTime(0, t, 0.03);
+        }
+      }
+      this.active = false;
+      this.peak = 0;
+      return;
+    }
+    this.active = true;
+    this.ride = ride;
+    this.peak = air > 0 ? Math.max(this.peak || 0, air) : 0;
+    const v = ride ? 6 : Math.min(40, Math.abs(speed));
+    const fast = rush(v, 22), gale = rush(v, 28);
+    const lift = Math.min(air, 1);
+    const gust = 0.57*Math.sin(t*2.7) + 0.28*Math.sin(t*5.9) + 0.15*Math.sin(t*9.1);
+    this.wind.filter.frequency.setTargetAtTime(155 + 8*v + 68*gust, t, 0.16);
+    this.wind.gain.setTargetAtTime((0.009*v + 0.06*fast) * (1 + 0.17*gust), t, 0.12);
+
+    // Independent noise on each side widens as the slipstream gets louder.
+    const hiss = 0.001*v + 0.085*fast + 0.075*gale + 0.04*lift;
+    for (let i = 0; i < 2; i++) {
+      const layer = this.gusts[i];
+      const pulse = gust*0.2 + (i ? 1 : -1)*Math.sin(t*3.4)*0.12;
+      layer.filter.frequency.setTargetAtTime(650 + 450*fast + 920*gale + 350*lift + 520*pulse, t, 0.08);
+      layer.gain.setTargetAtTime(hiss * (1 + pulse), t, 0.07);
+    }
+
+    // Separate the broad wash of displaced snow from the sharper loaded edge.
+    const contact = air > 0 || ride ? 0 : Math.min(1, v / 9);
+    const cut = Math.min(1, Math.abs(turn) + (brake ? 0.9 : 0));
+    const chatter = 1 + cut * (0.1*Math.sin(t*47) + 0.08*Math.sin(t*71));
+    const scrape = (board ? 1050 : 1700) + 25*v + 950*cut;
+    this.snow.filter.frequency.setTargetAtTime((powder ? 370 : 610) + 14*v, t, 0.06);
+    this.snow.gain.setTargetAtTime(contact * (0.07 + 0.17*cut) * (powder ? 1.4 : 1), t, 0.025);
+    this.edge.filter.frequency.setTargetAtTime(scrape * (powder ? 0.62 : 1), t, 0.05);
+    this.edge.gain.setTargetAtTime(contact * (0.045 + 0.21*cut) * chatter * (powder ? 0.38 : 1), t, 0.018);
+    this.pan.pan.setTargetAtTime(-turn * 0.52, t, 0.06);
   }
 
   play(name) {
@@ -86,14 +130,21 @@ export class MountainAudio {
       gain.setValueAtTime(0, t);
       gain.linearRampToValueAtTime(volume, t + 0.008);
       gain.exponentialRampToValueAtTime(0.0001, t + duration);
+      this.voices.add(source);
+      source.onended = () => this.voices.delete(source);
       source.stop(t + duration);
     };
-    if (name === 'jump') voice(950, 4100, 0.32, 0.32, 0, true);
+    if (name === 'jump') {
+      voice(420, 120, 0.38, 0.15, 0, true);
+      voice(1650, 4800, 0.31, 0.42, 0, true);
+    }
     if (name === 'miss') voice(330, 165, 0.12, 0.26);
-    if (name === 'land' || name === 'crash') {
+    if ((name === 'land' && !this.ride) || name === 'crash' || name === 'trick') {
       const crash = name === 'crash';
-      voice(125, 43, crash ? 0.35 : 0.19, 0.22);
-      voice(crash ? 2600 : 1650, 300, crash ? 0.7 : 0.43, crash ? 1.25 : 0.36, 0, true);
+      const impact = crash ? 1.45 : 0.62 + 0.16*Math.min(3, this.peak || 0);
+      voice(125, 43, 0.21*impact, 0.22);
+      voice(740, 175, 0.38*impact, 0.28, 0, true);
+      voice(crash ? 2900 : 2100, 370, 0.39*impact, crash ? 1.25 : 0.47, 0, true);
     }
     chimes[name]?.forEach((hz, i) => {
       const short = name === 'click' || name === 'count';

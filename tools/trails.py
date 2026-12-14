@@ -49,6 +49,8 @@ def network(resort, source):
                     continue
                 kind = 'areas' if polygon else 'pistes'
                 obj = dict(level=props['difficulty'] or 'easy')
+                if props.get('grooming') in ('backcountry', 'mogul'):
+                    obj['surface'] = props['grooming']
             if not polygon and (coords[-1][2] > h) != (kind == 'lifts'):
                 coords.reverse()
             points = [[round((u-lon)*111320*math.cos(math.radians(lat)), 2),

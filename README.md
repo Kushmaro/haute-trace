@@ -6,9 +6,11 @@ Explore Tignes and Les Arcs in a browser on skis or a snowboard. Free ride start
 
 Push off, steer through intersections and take any line across the snow. The small map turns with the rider. Coloured lines follow pistes, dashed lines show lifts and yellow dots mark lift bases. Ski within 45 m of a base and press E or tap Ride. Lifts run at an accelerated speed and unload automatically. Press E again to go straight to the top.
 
-Open the map with M or tap the small map. Zoom, pan or choose a route by name. Lifts highlights the nearest base during a run. Choose Go to lift to relocate there, or Resume to keep skiing from your current position.
+Open the map with M or tap the small map. Zoom, pan or choose a route by name. Tap a village label to select a nearby lift. During a run, the Lifts tab highlights the nearest base. Choose Go to lift to relocate there, or Resume to keep skiing from your current position.
 
 Try a full loop on Bollin in Tignes or Combettes in Les Arcs. Ride down to the chairlift with the same name, then take it back up. You can stop, turn in place and push over a rise. There is no finish line.
+
+Press C once for a helmet view. As you accelerate the camera lowers, the field of view widens and the wind builds. The speed display turns yellow at 80 km/h and red at 100 km/h. The system setting for reduced motion disables camera shake, speed-dependent zoom and peripheral blur.
 
 ## Play locally
 
@@ -27,15 +29,21 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Push, tuck or brake | W / S or up / down |
 | Board or skip a lift | E on the ground |
 | Jump higher | Hold Space, then release |
-| Spin | Start a new turn in the air |
+| Trick | Z + one or two arrows |
+| Grab | X + one or two arrows |
 | Backflip or frontflip | Q / E while airborne |
-| Safety grab or Indy | X while airborne |
-| Switch camera | C |
+| Cycle chase, helmet, close and wide views | C |
 | Trail map | M |
 | Recover on the piste | R |
 | Pause | Escape or P |
 
-On touch devices, hold Push to get going. Release Jump to take off. Tap a direction in the air to spin or hold Grab. Use the round map button or the pause menu for the mountain map.
+## Tricks and grabs
+
+Hold Space to build height. While holding it, tap Z + ←, let go of those two keys, then tap X + ↑. Release Space to launch a left 360 with a nose grab. You can also pick moves in the air. Start early enough to land upright. The jump indicator shows your chosen moves and the charge or time in the air.
+
+Use two arrows together for a diagonal. For example, Z + ↑ + → selects a right cork 360. Open **How to play** to see all eight directions for the selected equipment. You can steer and tuck with WASD while choosing moves.
+
+On touch devices, hold Push to get going. Hold Jump and drag Trick or Grab in any direction, then release Jump to take off. Use the round map button or the pause menu for the mountain map.
 
 ## Arcade
 
@@ -45,11 +53,13 @@ The browser stores records separately for each trail and rider. When you replay 
 
 ## Development
 
-Run `node --test tests/*.test.mjs` with Node.js 22.12 or later. The tests include both complete mountain datasets, lift boarding and arrival, two descent and return trips, rider motion, arcade scoring, ghost playback and scene geometry.
+Run `node --test tests/*.test.mjs` with Node.js 22.12 or later. The tests cover both mountain datasets, lift boarding and arrival, two descent and return trips, speed and camera scaling, trick inputs, grab poses, landings, arcade scoring, ghost playback and scene geometry.
 
 ## Map accuracy
 
-Free ride uses [OpenSkiData piste and lift coordinates](MAPS.md) at real scale over [IGN terrain sampled every 20 m](ELEVATION.md). Both the interactive map and the 3D world use the same coordinates. Some paths have mapped area outlines. Where widths are missing, the game estimates them by difficulty. Snow cover, buildings, vegetation, lift equipment, vehicle heights and travel times are simulated. Funiculars follow their map paths above ground. Some mapped routes have small uphill stretches. Hold W to traverse them.
+Free ride uses [OpenSkiData piste and lift coordinates](MAPS.md) at real scale over [IGN terrain sampled every 20 m](ELEVATION.md). Both the interactive map and the 3D world use the same coordinates. Some paths have mapped area outlines. Where widths are missing, the game estimates them by difficulty. Some mapped routes have small uphill stretches. Hold W to traverse them.
+
+The map uses [building footprints](BUILDINGS.md) and [lake outlines](LAKES.md) from IGN BD TOPO®. The 3D view fits chalet and apartment models to those footprints, omitting buildings that would obstruct pistes or lifts. Snow cover, forests, rock formations, façades, lift equipment and travel times are simulated. The [Perce-Neige funicular in Tignes runs in a tunnel](https://etf.fr/mobilite-ferroviaire/a-2-800-metres-daltitude-etf-est-intervenue-dans-le-tunnel-du-funiculaire-perce-neige-de-tignes/). Its cab view uses a modelled interior and interpolates altitude between the stations.
 
 The data is a snapshot for play. For navigation and current conditions consult the official [Tignes](https://www.tignes.net/ski/domaine-skiable/plan-des-pistes) and [Les Arcs](https://www.lesarcs.com/fr/guide-pratique-les-arcs/domaines-et-remontees-mecaniques) maps.
 

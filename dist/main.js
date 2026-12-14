@@ -1,3 +1,4 @@
+import { moves, padDirection, readControls } from './freestyle.js';
 import { FreeRide, loadResort, resorts, liftName } from './resort.js';
 import { mountAtlas, drawRadar, colors } from './atlas.js';
 import { makeCourse, Run, trails } from './course.js';
@@ -9,7 +10,7 @@ import { record, playback } from './ghost.js';
 const $ = id => document.getElementById(id);
 const audio = new MountainAudio();
 const panel = $('panel');
-const keys = new Set();
+const keys = new Set(), pads={Trick:'',Grab:''};
 const touch = [...document.querySelectorAll('#touch button')];
 const timeText = t => {
   const cs=Math.round(t*100);
@@ -31,7 +32,6 @@ let resortId=prefs.resort||'tignes';
 const paused=()=>state==='paused';
 const active=()=>state==='countdown'||state==='riding';
 function choose(i,b) {
-
   index=prefs.index=i;
   board=prefs.board=b;
   document.body.classList.toggle('board',board);
@@ -103,6 +103,7 @@ function mapCredits(id){
     <a href="https://openskimap.org/" target="_blank" rel="noopener">OpenSkiMap.org</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL),
     <a href="https://skimap.org/" target="_blank" rel="noopener">Skimap.org</a>, <a href="https://whosonfirst.org/" target="_blank" rel="noopener">Who’s On First</a>, © <a href="https://mapterhorn.com/" target="_blank" rel="noopener">Mapterhorn</a> ·
     Terrain © <a href="https://www.data.gouv.fr/datasets/rge-alti-r" target="_blank" rel="noopener">IGN RGE ALTI®</a> ·
+    Buildings and lakes © <a href="https://www.data.gouv.fr/datasets/bd-topo-r" target="_blank" rel="noopener">IGN BD TOPO®</a> ·
     Download <a href="./data/tignes.json" download>Tignes</a> / <a href="./data/les-arcs.json" download>Les Arcs</a> data.
     For gameplay only. Routes and elevation are approximate.</div>`;
 }
@@ -149,7 +150,7 @@ let radarTime=-1;
 function freeHud(){
   const {piste,station,ride,altitude}=run;
   const lift=ride?.lift||station;
-  const standing=!run.speed&&!ride&&!run.crash;
+  const standing=!run.speed&&!ride&&!run.crash&&!run.air&&!run.charge;
   const available=!!lift&&!run.air&&!run.crash;
   const name=ride?liftName(course,ride.lift):piste?piste.name||'On piste':'Off piste';
   $('location').textContent=name;
@@ -175,16 +176,24 @@ $('mini').onclick=map;
 $('push').onclick=()=>{if(state==='riding')run.speed=6;};
 
 
-function help() {
-  const controls=[['Carve','← →','A D'],['Push / brake','↑ ↓','W S'],['Board lift / skip ride','E'],['Charge, release to jump','Space'],['Spin in the air','← →'],['Backflip / frontflip','Q E'],[board?'Indy grab':'Safety grab','X'],['Camera / map','C M'],['Recover / pause','R Esc']];
-  const touchHint=matchMedia('(pointer:coarse)').matches || innerWidth<=860;
+function help(){
+  const controls=[['Carve','← →','A D'],['Push or tuck','↑','W'],['Brake','↓','S'],['Charge, release to jump','Space'],['Trick + arrows','Z'],['Grab + arrows','X'],['Board lift or skip ride','E'],['Camera or map','C','M'],['Recover or pause','R','Esc']];
   const guide=controls.map(([name,...buttons])=>'<div class="control">'+name+'<span>'+buttons.map(s=>'<kbd>'+s+'</kbd>').join('')+'</span></div>').join('');
+  const table=Object.values(moves).map(([arrow,trick,deck,skis])=>
+    '<tr><td>'+arrow+'</td><td>'+trick+'</td><td>'+(board?deck:skis)+'</td></tr>').join('');
   const leave=paused()?pauseMenu:dismiss;
-  modal('How to play','<p>Push off and steer anywhere. Hold ↑ to skate across flat sections. Brake to a stop and turn in place. Tap the map to find another piste or lift.</p>'+
-    (touchHint?'<p>Hold a side button to turn. Hold Jump to charge, then release. Tap a direction in the air to spin or hold Jump for a grab.</p>':'')+
-    guide+'<h3>In the air</h3><p>Release a charged jump at speed. Start a new turn to spin. Combine tricks and finish rotating before landing to score.</p><h3>Lifts</h3><p>Yellow dots on the small map are lift bases. Get within 45 m and tap Ride or press E. Exit automatically at the top or skip ahead.</p><h3>Arcade</h3><p>Race through pairs of flags on four fictional courses. Chain gates for up to 5× points and race your personal best ghost.</p>'+action('okay','Got it'),leave);
+  modal('How to play',`<div class="play-guide">
+    <div><p>Push off and steer across the slopes. Hold W over flat ground. Yellow dots on your map mark lift bases. Get within 45 m to board.</p>
+    ${guide}<p>Press C for a helmet view. Keep pressing to cycle through close, wide and chase views.</p></div>
+    <div><h3>In the air</h3>
+    <p>Hold Space to build height. Pick a move while charging or in the air. Release Space to launch. Charge fully for diagonal tricks.</p>
+    <table><thead><tr><th>Arrows</th><th>Z · Trick</th><th>X · Grab</th></tr></thead><tbody>${table}</tbody></table>
+    <p>Combine moves by pressing Z + ←, then X + ↑ for a left 360 with a nose grab. Land upright to score.</p>
+    <p><b>Touch</b> · Hold Jump and drag Trick or Grab in any direction. Release Jump to take off.</p></div>
+    </div>`+action('okay','Got it'),leave,true);
   $('okay').onclick=leave;
 }
+
 $('help').onclick=help;
 $('arcade').onclick=()=>selectTrail();
 function records(selected){
@@ -198,6 +207,7 @@ function records(selected){
 
 function clearKeys(){
   keys.clear();
+  pads.Trick=pads.Grab='';
   touch.forEach(button=>button.classList.remove('pressed'));
 }
 function home(){
@@ -290,14 +300,24 @@ function signal(name,text='',sub=''){
   noticeUntil=run.time+(name==='trick'?1.65:.96);
 }
 function changeCamera(){
-  mode=(mode+1)%3;
-  if(state==='riding')signal('click',['Chase','Close','Wide'][mode]);
+  if(run?.ride?.lift.underground)return;
+  mode=(mode+1)%4;
+  if(state==='riding')signal('click',['Chase','Helmet','Close','Wide'][mode]);
 }
 $('view').onclick=changeCamera;
 function hud(){
+  $('view').hidden=!!run.ride?.lift.underground;
   if(run.time>noticeUntil) { $('callout').textContent=''; $('sub').textContent=''; }
   $('charge').style.width=run.charge*100+'%';
-  touch[4].textContent=run.air?'Grab':'Jump';
+  const preparing=run.air>0||run.charge>0;
+  $('aerial').hidden=!preparing;
+  if(preparing){
+    $('move').textContent=run.moveName||(run.air?'Airborne':'Release to jump');
+    $('hang').textContent=run.air?run.airTime.toFixed(1)+' s':Math.round(run.charge*100)+'%';
+  }
+  $('hints').hidden=preparing;
+  $('speedometer').style.setProperty('--velocity',Math.min(100,run.speed*3)+'%');
+  $('speedometer').dataset.pace=run.speed>=100/3.6?'fast':run.speed>=80/3.6?'quick':'';
   $('clock').textContent=timeText(run.time);
   $('speed').textContent=Math.round(run.speed*3.6);
   if(run.free)return freeHud();
@@ -308,15 +328,20 @@ function hud(){
   $('hints').style.opacity=run.time>7?0:1;
 }
 
-const keyNames={ArrowLeft:'Left',KeyA:'Left',ArrowRight:'Right',KeyD:'Right',KeyW:'Up',ArrowUp:'Up',KeyS:'Down',ArrowDown:'Down',Space:'Space',KeyX:'Grab',KeyQ:'Back',KeyE:'Front'};
+const keyNames={ArrowLeft:'Left',ArrowRight:'Right',ArrowUp:'Up',ArrowDown:'Down',
+  KeyA:'A',KeyD:'D',KeyW:'W',KeyS:'S',Space:'Space',KeyX:'Grab',KeyG:'Grab',
+  KeyZ:'Trick',KeyT:'Trick',KeyQ:'Back',KeyE:'Front'};
 function press(key){
   if(run.free && key==='Front' && !run.air)return rideLift();
-  if(run.free && key==='Up' && !run.speed && !run.ride && !run.crash)run.speed=4;
+  if(run.free && !run.speed && !run.ride && !run.crash && !run.air &&
+     (key==='W'||key==='Up'&&!keys.has('Trick')&&!keys.has('Grab')))run.speed=4;
   keys.add(key);
-  if(key==='Space' && state==='riding' && !run.air && !run.crash && run.speed>=5) {
+  if(key==='Space' && state==='riding' && !run.air && !run.crash && !run.ride && (run.free||run.speed>=5)){
     run.previousJump=true; run.charge=Math.max(run.charge,.01);
   }
+  run.arm(readControls(keys,pads));
 }
+
 window.addEventListener('keydown',e=>{
   if(panel.open && e.code==='KeyM' && $('atlas') && !e.repeat && e.target.tagName!=='SELECT'){back();return;}
   if(e.metaKey||e.ctrlKey||e.altKey||panel.open)return;
@@ -342,12 +367,29 @@ window.addEventListener('keydown',e=>{
   if(e.code==='KeyR'&&state==='riding'){run.recover();view.reset();}
 });
 window.addEventListener('keyup',e=>keys.delete(keyNames[e.code]));
-for(let button of touch){
+for(const button of touch){
+  const key=button.dataset.key, pad=key==='Trick'||key==='Grab';
+  let origin;
   button.onpointerdown=e=>{
     e.preventDefault();button.setPointerCapture(e.pointerId);
-    press(button.dataset.key);button.classList.add('pressed');
+    if(pad)origin=[e.clientX,e.clientY];
+    else press(key);
+    button.classList.add('pressed');
   };
-  button.onlostpointercapture=()=>{keys.delete(button.dataset.key);button.classList.remove('pressed');};
+  if(pad)button.onpointermove=e=>{
+    if(!origin)return;
+    pads[key]=padDirection(e.clientX-origin[0],e.clientY-origin[1]);
+    button.textContent=moves[pads[key]]?.[0]||key;
+    run.arm(readControls(keys,pads));
+  };
+  button.onlostpointercapture=()=>{
+    keys.delete(key);
+    if(pad){
+      if(origin && !pads[key])run.arm(key==='Grab'?{grabDir:'right'}:{trickDir:'left'});
+      origin=null;pads[key]='';button.textContent=key;
+    }
+    button.classList.remove('pressed');
+  };
 }
 window.addEventListener('blur',()=>{if(active())pauseMenu();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active())pauseMenu();});
@@ -381,8 +423,7 @@ function frame(now) {
   previous=now;
   if(state==='home'){if(!panel.open)flurry(now);return;}
   if(!active())return;
-  const input={steer:+keys.has('Right')-keys.has('Left'),jump:keys.has('Space'),tuck:keys.has('Up'),
-    brake:keys.has('Down'),flip:+keys.has('Back')-keys.has('Front'),grab:keys.has('Grab')||(run.air>0&&keys.has('Space'))};
+  const input=readControls(keys,pads);
   if(countdown>0){
     const n=Math.ceil(countdown);
     countdown-=dt;
@@ -391,11 +432,11 @@ function frame(now) {
   } else {
     const steps=Math.ceil(dt*90);
     for(let i=0;i<steps;i++)run.step(dt/steps,input);
-    audio.update({active:active(),speed:run.speed,board,brake:run.brake,air:run.air,turn:run.turn});
+    audio.update({active:active(),speed:run.speed,board,brake:run.brake,air:run.air,turn:run.turn,ride:!!run.ride,powder:run.powder});
     if(!run.free)record(samples,run);
     hud();
   }
   const ghost=best && !prefs.hideGhost && playback(best,run.time,course);
-  view.draw(run,dt,mode,input.grab,ghost);
+  view.draw(run,dt,mode,ghost);
 }
 requestAnimationFrame(frame);

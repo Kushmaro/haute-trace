@@ -1,3 +1,5 @@
+import { RiderMotion } from "./freestyle.js";
+
 export const trails = [
   { resort: 'Tignes', name: 'Double M', start: 'Grande Motte', end: 'Val Claret',
     length: 1920, grade: .31, level: 'Sport', color: '#ee4124', seed: 1 },
@@ -69,51 +71,10 @@ export function rampHeight(ramp,x,s) {
   return 1.9*((s-ramp.s+10)/10)**2;
 }
 
-export class RiderMotion {
-  fall() {
-    this.signal('crash','Wipeout');
-    this.falls++;
-    this.crash = 1;
-    this.air = this.charge = this.streak = this.flip = this.spin = this.grab = 0;
-    this.speed *= .3;
-  }
-
-  launch(v, height) {
-    this.vy = v;
-    this.air = height + .01;
-    this.charge = this.airTime = this.grab = this.spin = this.flip = 0;
-    this.signal('jump');
-  }
-
-  inAir(dt, keys, steer) {
-    this.airTime += dt;
-    this.air += this.vy*dt - 6*dt*dt;
-    this.vy -= 12*dt;
-    if (steer && this.previousTurn !== steer && !this.spin) this.spin = steer * .001;
-    if (keys.flip && !this.flip) this.flip = keys.flip * .001;
-    if (keys.grab) this.grab += dt;
-    const advance = (x,rate) => Math.sign(x) * Math.min(1,abs(x) + rate*dt);
-    this.spin = advance(this.spin,1.52);
-    this.flip = advance(this.flip,1.26);
-    if (this.air > 0) return;
-    this.air = 0;
-    if ([this.spin,this.flip].some(x => abs(x) > .035 && abs(x) < .89)) return this.fall();
-    const tricks = [];
-    if (abs(this.spin)>.89) tricks.push('360');
-    if (abs(this.flip)>.89) tricks.push(this.flip>0 ? 'Backflip':'Frontflip');
-    if (this.grab > .16) tricks.push(this.board?'Indy':'Safety');
-    if (tricks.length) {
-      const points = 150*tricks.length**2;
-      this.score += points;
-      this.signal('trick',tricks.join(' + ') + '  +' + points);
-    } else this.signal('land');
-    this.spin = this.flip = this.grab = 0;
-  }
-}
-
 export class Run extends RiderMotion {
   constructor(course, board, signal = () => {}) {
     super();
+    this.clearMoves();
     Object.assign(this,{course,board,signal, x:course.center(0),s:0,speed:5,turn:0,
       offset:0,yaw:Math.atan(course.center(1)-course.center(0)),air:0,vy:0,tuck:0,brake:false,time:0,charge:0,
       spin:0,flip:0,grab:0,crash:0,previousJump:false,previousTurn:0,immune:0,
@@ -121,7 +82,8 @@ export class Run extends RiderMotion {
   }
 
   recover() {
-    this.offset = this.turn = this.air = this.flip = this.spin = this.grab = this.charge = 0;
+    this.clearMoves();
+    this.offset = this.turn = this.air = this.charge = 0;
     this.x = this.course.center(this.s);
     this.speed = 6;
     this.crash = 0;
@@ -144,15 +106,12 @@ export class Run extends RiderMotion {
       this.turn += (steer - this.turn) * (1-exp(-dt*(board?5.6:8)));
       this.brake = !!keys.brake;
       this.tuck += ((keys.tuck && !keys.brake ? 1:0) - this.tuck)*(1-exp(-dt*5));
-      if (this.speed<5) this.charge=0;
-      else if (keys.jump) this.charge = Math.min(1,this.charge+dt*1.6);
-      if (!keys.jump && this.previousJump && this.charge) this.launch(4.5+this.charge*3.1,0);
+      if (this.speed<5) { this.charge=0; this.clearMoves(); }
+      else this.jumpInput(dt,keys);
       const target = 20 + (c.grade-.23)*23 + this.tuck*10 - 4*abs(this.turn)
         - (abs(this.offset)>c.width ? 7:0) - (board ? .55:0);
       this.speed = this.brake ? Math.max(0,this.speed-dt*18) : this.speed+(target-this.speed)*(1-exp(-dt*.52));
     }
-    this.previousJump = !!keys.jump;
-    this.previousTurn = steer;
     this.topSpeed = Math.max(this.topSpeed,this.speed);
     const ds = this.speed * dt / Math.hypot(1,c.grade,this.turn*.72);
     this.s = Math.min(c.length,this.s+ds);

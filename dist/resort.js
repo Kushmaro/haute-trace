@@ -1,4 +1,5 @@
-import { clamp, RiderMotion } from './course.js';
+import { RiderMotion } from './freestyle.js';
+import { clamp } from './course.js';
 import { prepareLifts } from './lifts.js';
 
 export const resorts={
@@ -8,13 +9,14 @@ export const resorts={
 const loaded=new Map();
 export async function loadResort(id) {
   if(!loaded.has(id)) {
-    const read=async (suffix,type)=>{
-      const response=await fetch('./data/'+id+suffix);
+    const read=async (file,type='json')=>{
+      const response=await fetch('./data/'+file);
       if(!response.ok) throw Error('Map unavailable');
       return response[type]();
     };
-    loaded.set(id, Promise.all([read('.json','json'),read('-elevation.bin','arrayBuffer')])
-      .then(([data,grid])=>makeResort(id,data,new Int16Array(grid)))
+    loaded.set(id, Promise.all([read(id+'.json'),read(id+'-elevation.bin','arrayBuffer'),
+      read(id+'-buildings.json'),read('lakes.json')])
+      .then(([data,grid,buildings,lakes])=>makeResort(id,{...data,buildings,lakes:lakes[id]},new Int16Array(grid)))
       .catch(error=>{loaded.delete(id);throw error;}));
   }
   return loaded.get(id);
@@ -32,8 +34,31 @@ function contains(points,x,z){
   return inside;
 }
 
+// Intersect the mapped shorelines with 10 m rows once. Both scenery and the
+// terrain mesh can then sample the same shoreline without testing polygons.
+function waterMask(lakes){
+  const mask=new Uint8Array(1801*1801);
+  for(const {points} of lakes){
+    const rows=points.map(p=>p[1]/10);
+    const end=Math.min(901,Math.max(...rows));
+    for(let j=Math.max(-900,Math.ceil(Math.min(...rows)));j<end;j++){
+      const cross=[];
+      for(let i=0,k=points.length-1;i<points.length;k=i++){
+        if((rows[i]>j)===(rows[k]>j))continue;
+        const x=points[i][0]+(points[k][0]-points[i][0])*(j-rows[i])/(rows[k]-rows[i]);
+        cross.push(Math.ceil(x/10));
+      }
+      cross.sort((a,b)=>a-b);
+      const row=(j+900)*1801+900;
+      for(let k=0;k<cross.length;k+=2)mask.fill(1,row+Math.max(-900,cross[k]),row+Math.min(901,cross[k+1]));
+    }
+  }
+  return (x,z)=>abs(x)<=9000&&abs(z)<=9000&&mask[(900+Math.round(z/10))*1801+900+Math.round(x/10)];
+}
+
 export function makeResort(id,data,heights) {
-  const world={id,...resorts[id],...data,free:true};
+  const world={id,buildings:[],lakes:[],...resorts[id],...data,free:true};
+  world.water=waterMask(world.lakes);
   world.start=data.pistes.find(p=>p.name===world.first);
   // Grid origin is 9 km northwest of the projection centre. Rows point south.
   world.ground=(x,z)=>{
@@ -44,6 +69,7 @@ export function makeResort(id,data,heights) {
     return a+(b-a)*(v-j);
   };
 
+  prepareLifts(world);
   // Expand each cell by the widest groomed corridor so nearby queries need one lookup.
   const paths=new Map(), cables=new Map(), polygons=new Map(), segments=[];
   function insert(grid,item,x0,z0,x1,z1){
@@ -58,12 +84,15 @@ export function makeResort(id,data,heights) {
     insert(polygons,area,Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs));
   }
   for(const line of [...data.pistes,...data.lifts]){
+    if(line.underground)continue;
     const {points,type,level}=line;
     if(!type) line.width=({novice:19,easy:17,intermediate:15,freeride:6})[level]||12;
+    let along=0;
     for(let i=1;i<points.length;i++){
       const [x,z]=points[i-1],[a,b]=points[i], dx=a-x, dz=b-z, len2=dx*dx+dz*dz;
       if(!len2)continue;
-      const segment={x,z,dx,dz,len2,piste:line,yaw:atan2(dx,-dz)};
+      const segment={x,z,dx,dz,len2,along,piste:line,yaw:atan2(dx,-dz)};
+      along+=Math.sqrt(len2);
       if(!type)segments.push(segment);
       insert(type?cables:paths,segment,Math.min(x,a)-32,Math.min(z,b)-32,Math.max(x,a)+32,Math.max(z,b)+32);
     }
@@ -76,7 +105,7 @@ export function makeResort(id,data,heights) {
       const a=s.x+t*s.dx,b=s.z+t*s.dz;
       const d=(x-a)**2+(z-b)**2;
       if(d<=dist){
-        best={piste:s.piste,x:a,z:b,yaw:s.yaw,distance:Math.sqrt(d)};
+        best={piste:s.piste,x:a,z:b,yaw:s.yaw,distance:Math.sqrt(d),along:s.along+t*Math.sqrt(s.len2)};
         dist=d;
       }
     }
@@ -84,13 +113,32 @@ export function makeResort(id,data,heights) {
   }
   world.nearest=(x,z,limit=32)=>nearest(limit>32?segments:paths.get(cell(x,z)),x,z,limit);
   world.area=(x,z)=>polygons.get(cell(x,z))?.find(area=>contains(area.points,x,z));
-  const stops=data.lifts.flatMap(({points})=>[points[0],points.at(-1)]);
-  const atTerminal=(x,z,r)=>stops.some(([a,b])=>(a-x)**2+(b-z)**2<r*r);
-  world.cleared=(x,z)=>{
+  const stops=new Map();
+  for(const {points} of data.lifts)for(const p of [points[0],points.at(-1)]){
+    const [x,z]=p;
+    insert(stops,p,x-32,z-32,x+32,z+32);
+  }
+  const atTerminal=(x,z,r)=>stops.get(cell(x,z))?.some(([a,b])=>(a-x)**2+(b-z)**2<r*r);
+  const corridor=(x,z)=>{
     const path=world.nearest(x,z,24);
     return !!(path && path.distance<path.piste.width+5 || world.area(x,z) ||
       nearest(cables.get(cell(x,z)),x,z,12) || atTerminal(x,z,32));
   };
+  // Keep the playable pistes, lift structures and exits clear where simplified
+  // building envelopes would otherwise extend onto the snow.
+  const blocks=new Map();
+  world.houses=[];
+  for(const [x,z,width,depth,angle,height] of world.buildings){
+    const c=cos(angle),s=sin(angle),w=width/2,d=depth/2;
+    if([-w,0,w].some(u=>[-d,0,d].some(v=>corridor(x+c*u+s*v,z-s*u+c*v))))continue;
+    const r=hypot(w,d)+2;
+    const house={x,z,w,d,c,s,height,angle};
+    world.houses.push(house);
+    insert(blocks,house,x-r,z-r,x+r,z+r);
+  }
+  world.houseAt=(x,z,margin=0)=>blocks.get(cell(x,z))?.some(p=>
+    abs((x-p.x)*p.c-(z-p.z)*p.s)<p.w+margin && abs((x-p.x)*p.s+(z-p.z)*p.c)<p.d+margin);
+  world.cleared=(x,z)=>world.water(x,z)||world.houseAt(x,z,1.3)||corridor(x,z);
   // Sample actual lines around the terminal. Prefer a nearby downhill exit
   // with enough space behind the rider for the chase camera.
   world.exit=lift=>{
@@ -120,7 +168,7 @@ export function makeResort(id,data,heights) {
     const yaw=atan2(world.ground(a-8,b)-world.ground(a+8,b),world.ground(a,b+8)-world.ground(a,b-8));
     return {x:a+16*sin(yaw),z:b-16*cos(yaw),yaw};
   };
-  return prepareLifts(world);
+  return world;
 }
 
 export const liftName=(world,lift)=>lift.name||'Lift '+(world.lifts.indexOf(lift)+1);
@@ -137,6 +185,7 @@ export class FreeRide extends RiderMotion {
     }else{this.place(x,z,yaw);this.piste=start;}
   }
   place(x,z,yaw){
+    this.clearMoves();
     Object.assign(this,{x,z,yaw,speed:0,crash:0,immune:1,air:0,vy:0,grab:0,spin:0,flip:0,
       turn:0,brake:false,tuck:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null});
     this.locate();
@@ -145,6 +194,7 @@ export class FreeRide extends RiderMotion {
     const {course:c,x,z}=this;
     const path=c.nearest(x,z);
     this.piste=path && path.distance<=path.piste.width ? path.piste : c.area(x,z);
+    this.powder=!this.piste||this.piste.surface==='backcountry';
     this.altitude=c.ground(x,z)+this.air;
     if(this.station && this.speed===0)return;
     let closest=45**2;
@@ -193,26 +243,27 @@ export class FreeRide extends RiderMotion {
     }
     const surface=a=>c.ground(x+a*sin(this.yaw),z-a*cos(this.yaw));
     const grade=(surface(-5)-surface(5))/10;
-    if(this.air)this.inAir(dt,keys,steer);
+    const flying=this.air>0;
+    if(flying){
+      const ds=this.flightSpeed*dt;
+      this.inAir(dt,keys,steer,surface(ds)-surface(0));
+    }
     else{
       this.turn+=(steer-this.turn)*(1-Math.exp(-dt*(board?6:9)));
       this.yaw+=this.turn*dt*(board?1.88:1.75)/(1+.031*this.speed);
       this.brake=!!keys.brake;
       this.tuck+=((keys.tuck&&!keys.brake?1:0)-this.tuck)*(1-Math.exp(-dt*5));
-      const drag=.32+(this.piste?0:.8)+abs(this.turn)*1.6+this.speed**2*(.009-.004*this.tuck);
+      const resistance=this.powder?.8:this.piste.surface==='mogul'?1.1:0;
+      const drag=.32+resistance+abs(this.turn)*1.6+this.speed**2*(.009-.004*this.tuck);
       // A push sustains a slow traverse over flats and small uphill DEM steps.
       const accel=10*grade/hypot(1,grade)-drag+(keys.tuck?1.6+Math.max(0,12-2*this.speed):0);
       if(this.brake)this.speed=Math.max(0,this.speed-dt*20);
       else if(this.speed||keys.tuck)this.speed=clamp(this.speed+dt*accel,0,39);
-      if(this.speed<5)this.charge=0;
-      else if(keys.jump)this.charge=Math.min(1,this.charge+dt*1.6);
-      if(!keys.jump&&this.previousJump&&this.charge)this.launch(4.5+this.charge*3.1,0);
+      this.jumpInput(dt,keys,grade);
     }
-    this.previousJump=!!keys.jump;
-    this.previousTurn=steer;
     this.topSpeed=Math.max(this.speed,this.topSpeed);
-    if(!this.speed)return;
-    const ds=this.speed*dt/hypot(1,grade);
+    if(!this.speed&&!this.air&&!flying)return;
+    const ds=flying?this.flightSpeed*dt:this.speed*dt/hypot(1,grade);
     this.x+=sin(this.yaw)*ds;
     this.z-=cos(this.yaw)*ds;
     if(Math.max(abs(this.x),abs(this.z))>8900){

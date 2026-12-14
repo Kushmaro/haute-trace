@@ -26,6 +26,7 @@ export function prepareLifts(world) {
       route.push({x,z,s:length});
     }
     lift.length = length;
+    lift.underground=lift.type==='funicular' && lift.name==='Funiculaire Perce-Neige';
     function point(s) {
       let lo = 0, hi = route.length-1;
       while (hi-lo > 1) {
@@ -41,8 +42,8 @@ export function prepareLifts(world) {
       const p = point(s);
       return world.ground(p.x,p.z);
     };
-    const stops = towerStops(length), n = stops.length-1, sky = aerial(lift.type);
-    const supports = stops.map(t => height(length*t)+min(12,2.7+.23*length*min(t,1-t)));
+    const stops = lift.underground?[0,1]:towerStops(length), n = stops.length-1, sky = aerial(lift.type);
+    const supports = stops.map(t => height(length*t)+(lift.underground?1.65:min(12,2.7+.23*length*min(t,1-t))));
     const cable = (i,f) => supports[i]*(1-f)+supports[i+1]*f - 4.8*f*(1-f);
     // Raise complete spans over convex ridges instead of following every bump.
     if (sky) for (let i=0; i<n; i++) {
@@ -63,7 +64,8 @@ export function prepareLifts(world) {
       while (t>stops[i+1]) i++;
       const a=point(max(0,s-4)), b=point(min(length,s+4));
       p.yaw = Math.atan2(b.x-a.x, a.z-b.z);
-      p.y = sky ? cable(i,(t-stops[i])/(stops[i+1]-stops[i])) :
+      p.y = lift.underground ? supports[0]*(1-t)+supports[1]*t :
+        sky ? cable(i,(t-stops[i])/(stops[i+1]-stops[i])) :
         world.ground(p.x,p.z)+(lift.type==='funicular'?1.65:1);
       return p;
     };
@@ -284,7 +286,7 @@ export function buildLifts(world, scene, models) {
           p.sign.visible=true;
         }
       }
-      if(!visible) continue;
+      if(!visible || lift.underground) continue;
       lines.array.set(cable.array,vertices*3);
       vertices+=cable.count;
       for(const p of poles) if(near(p,920)) place(towers,p,lane/2,0,false,lane/6,p.h,1);

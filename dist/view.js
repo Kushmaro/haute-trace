@@ -1,3 +1,6 @@
+import { lens, paceAt, speedPass } from './speed.js';
+import { atmosphere } from './alpine.js';
+import { createTunnel } from './tunnel.js';
 import * as T from './vendor/three.module.js';
 import { createRider } from './rider.js';
 import { buildTerrain } from './terrain.js';
@@ -8,7 +11,7 @@ const tau=2*Math.PI;
 const ease=(a,b,speed,dt)=>a+(b-a)*(1-Math.exp(-speed*dt));
 
 function powder(scene) {
-  const count=240, flakes=new Float32Array(count*3);
+  const count=560, flakes=new Float32Array(count*3);
   const geo=new T.BufferGeometry();
   geo.setAttribute('position',new T.BufferAttribute(flakes,3));
   const sprite=document.createElement('canvas');
@@ -17,7 +20,7 @@ function powder(scene) {
   const fade=ctx.createRadialGradient(16,16,1,16,16,16);
   fade.addColorStop(0,'white');fade.addColorStop(.35,'#ffffffcd');fade.addColorStop(1,'#ffffff00');
   ctx.fillStyle=fade;ctx.fillRect(0,0,32,32);
-  const particles=new T.Points(geo,new T.PointsMaterial({map:new T.CanvasTexture(sprite),size:.24,transparent:true,opacity:.64,depthWrite:false}));
+  const particles=new T.Points(geo,new T.PointsMaterial({map:new T.CanvasTexture(sprite),size:.14,transparent:true,opacity:.49,depthWrite:false}));
   particles.frustumCulled=false;
   scene.add(particles);
   const velocity = Array.from({length:count},()=>new T.Vector3());
@@ -25,8 +28,8 @@ function powder(scene) {
   let n=0;
   return (run,y,dt)=>{
     const {x,s,speed,turn,air,brake,crash}=run;
-    const intensity=Math.abs(turn)+(brake?.8:0)+crash;
-    const amount=air || speed<2 ? 0 : (190+intensity*690)*dt;
+    const intensity=Math.abs(turn)+(brake?.8:0)+crash+(run.powder?.27:0);
+    const amount=air || speed<2 ? 0 : (100+speed*14+intensity*1200)*dt;
     for(let i=0;i<amount;i++){
       n=(n+1)%count;
       const side=Math.abs(turn)<.1?(i%2?1:-1):-Math.sign(turn);
@@ -52,6 +55,7 @@ function powder(scene) {
 export class View {
   constructor(canvas,sky) {
     this.sky=sky;
+    this.reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'high-performance'});
     this.renderer.shadowMap.enabled=true;
     this.renderer.shadowMap.type=T.PCFShadowMap;
@@ -69,9 +73,11 @@ export class View {
   dispose() {
     if(!this.scene) return;
     this.sun.shadow.dispose();
+    this.pass.dispose();
+    this.noise?.dispose();
     this.ghost=null;
     const resources=new Set();
-    this.scene.traverse(o=>{
+    for(const scene of [this.scene,this.tunnel?.scene])scene?.traverse(o=>{
       if(o.isInstancedMesh) o.dispose();
       if(o.geometry) resources.add(o.geometry);
       if(o.material) {
@@ -80,23 +86,26 @@ export class View {
       }
     });
     resources.forEach(r=>r.dispose());
-    this.scene=this.mountain=null;
+    this.scene=this.mountain=this.tunnel=null;
   }
 
   load(c,board) {
     this.dispose();
     const scene=this.scene=new T.Scene();
-    scene.fog=new T.FogExp2(c.forest?0xd4c0db:0xd3e6fb,c.free?.000235:.0068);
+    scene.fog=new T.FogExp2(c.forest?0xe0c3cd:0xbad7f6,c.free?.000185:.0068);
     this.camera.far=c.free?12500:360;
-    this.mountain=c.free?buildTerrain(c,scene):buildMountain(c,scene);
-    const sun=this.sun=new T.DirectionalLight(c.forest?0xffcca2:0xfff1de,c.forest?2.45:1.95);
+    this.pass=speedPass(this.renderer);
+    this.lightOffset=c.forest?new T.Vector3(72,38,-36):new T.Vector3(-64,57,32);
+    this.noise=c.free?atmosphere(scene,this.lightOffset,c.forest):null;
+    this.mountain=c.free?buildTerrain(c,scene,this.noise,this.lightOffset):buildMountain(c,scene);
+    const sun=this.sun=new T.DirectionalLight(c.forest?0xffcca2:0xfff1de,c.forest?3.5:2.55);
     sun.castShadow=true;
     sun.shadow.mapSize.set(1536,1536);
     Object.assign(sun.shadow.camera,{left:-43,right:43,top:43,bottom:-43,near:.1,far:190});
     sun.shadow.camera.updateProjectionMatrix();
     sun.shadow.normalBias=.035;
     sun.shadow.bias=-.00015;
-    scene.add(sun,sun.target,new T.HemisphereLight(c.forest?0xb6baf8:0xc9e1ff,0xd3deff,1.97));
+    scene.add(sun,sun.target,new T.HemisphereLight(c.forest?0xb9c9ff:0xc6deff,0xd3deff,1.66));
     this.rider=createRider(board,board?0x008698:0xff3914);
     this.rider.group.traverse(o=>{ if(o.isMesh) o.castShadow=true; });
     this.pivot=new T.Group();
@@ -109,7 +118,7 @@ export class View {
   }
 
   reset() {
-    this.camYaw=0; this.lean=0; this.camJump=0;
+    this.camYaw=0; this.lean=0; this.pace=0; this.camJump=0;
     this.camPitch=0; this.camX=null;
   }
 
@@ -131,9 +140,64 @@ export class View {
     this.ghost.pose(frame);
   }
 
-  drawFree(run,dt,mode,grab){
-    const {x,z,yaw,turn,ride,air,speed,crash,course:c}=run;
-    const {camera,pivot,sun}=this, {sin,cos,atan2,atan,max}=Math;
+  follow(run,dt,mode,y,refPitch,heading){
+    const {x,air,ride,speed,turn,course:c}=run;
+    const z=run.free?run.z:-run.s;
+    const {camera}=this, {sin,cos,atan2,max,min}=Math;
+    const init=this.camX===null||this.onLift!==!!ride||Math.hypot(x-this.camX,z-this.camZ)>12;
+    this.onLift=!!ride;
+    this.camX=x;this.camZ=z;
+    const delta=heading-this.camYaw;
+    this.camYaw=init?heading:this.camYaw+ease(0,atan2(sin(delta),cos(delta)),mode===1?16:10,dt);
+    const u=sin(this.camYaw),v=cos(this.camYaw);
+    const helmet=mode===1&&!ride;
+    for(const child of this.rider.group.children){
+      child.visible=!helmet||(!run.spin&&!run.flip&&this.rider.equipment.includes(child));
+    }
+    const fast=ride?0:paceAt(speed);
+    this.pace=init?fast:ease(this.pace,fast,4,dt);
+    const strength=this.reduced?0:this.pace;
+    const {back,rise,fov}=lens(ride?0:mode,strength,camera.aspect<.87);
+    if(ride){
+      const size=[1,.72,.82,1.65][mode];
+      const px=x-(9*u+6*v)*size,pz=z+(9*v-6*u)*size;
+      camera.position.set(px,max(c.ground(px,pz)+2.2,run.altitude+3.1*size),pz);
+      camera.lookAt(x+u*3,run.altitude+.9,z-v*3);
+      this.lean=0;
+    }else{
+      const px=x-u*back,pz=z+v*back;
+      this.camPitch=init?refPitch:ease(this.camPitch,refPitch,helmet?9:7,dt);
+      this.camJump=init?0:ease(this.camJump,air*(helmet?1:.64),helmet?20:10,dt);
+      this.lean=ease(this.lean,turn*(this.reduced?0:helmet?.13:.043+.046*strength),6,dt);
+      const dip=run.charge*.16+run.tuck*.09;
+      const bumps=run.piste?.surface==='mogul'?.052:.009;
+      const hum=strength*(air?0:bumps)*(sin(run.time*37)+.5*sin(run.time*62));
+      const ground=c.ground(px,run.free?pz:-pz);
+      if(helmet){
+        camera.position.set(px,y+rise+this.camJump-dip+hum,pz);
+        camera.rotation.set(this.camPitch-.245-hum*.18,-this.camYaw,-this.lean,'YXZ');
+      }else{
+        const py=max(ground+.94,y+rise-Math.tan(this.camPitch)*back+this.camJump+hum-dip);
+        camera.position.set(px,py,pz);
+        const aim=y+rise*.66+this.camJump*1.14-dip;
+        camera.rotation.set(atan2(aim-py,back),-this.camYaw,-this.lean,'YXZ');
+      }
+    }
+    camera.fov=init?fov:ease(camera.fov,fov,10,dt);
+    camera.updateProjectionMatrix();
+    if(!run.free)this.sky.style.transform='translate3d('+(-this.camYaw*25)+'%, '+((this.camPitch+.3)*46+this.camJump*1.6)+'%, 0) rotate('+this.lean+'rad)';
+    this.pass.render(this.scene,camera,strength,turn);
+  }
+
+  drawFree(run,dt,mode){
+    const {x,z,yaw,ride,air,course:c}=run;
+    if(ride?.lift.underground){
+      this.tunnel ||= createTunnel();
+      this.tunnel.update(ride.t,this.camera.aspect);
+      this.camX=null;
+      return this.renderer.render(this.tunnel.scene,this.tunnel.camera);
+    }
+    const {pivot,sun}=this, {sin,cos,atan}=Math;
     this.mountain(run);
     const y=c.ground(x,z), fx=sin(yaw), fz=-cos(yaw);
     const slope=d=>(c.ground(x+fx*d,z+fz*d)-c.ground(x-fx*d,z-fz*d))/(2*d);
@@ -141,83 +205,45 @@ export class View {
     const trickRise=Math.min(1,air*2);
     pivot.visible=!ride;
     pivot.position.set(x,y+air+.87,z);
-    pivot.rotation.set(pitch*(1-trickRise*.7)+run.flip*tau,-yaw-run.spin*tau,roll*(1-trickRise),'YXZ');
+    pivot.rotation.set(pitch*(1-trickRise*.7)+run.flip*tau,-yaw-run.spin*tau,roll*(1-trickRise)+run.cork,'YXZ');
     if(!air){
       pivot.position.y=y+.05;
       pivot.translateY(.83);
     }
-    this.rider.pose({time:run.time,turn,tuck:max(run.tuck,run.charge*.72),brake:+run.brake,air,
-      grab:grab*trickRise,crash:Math.min(1,crash*3),speed});
+    this.pose(run);
     this.spray(run,y,dt);
-    const init=this.camX===null||this.onLift!==!!ride||Math.hypot(x-this.camX,z-this.camZ)>12;
-    this.onLift=!!ride;
-    this.camX=x;this.camZ=z;
-    const delta=yaw-this.camYaw;
-    this.camYaw=init?yaw:this.camYaw+ease(0,atan2(sin(delta),cos(delta)),10,dt);
-    const u=sin(this.camYaw),v=cos(this.camYaw);
-    if(ride){
-      const size=[1,.72,1.65][mode];
-      const px=x-(9*u+6*v)*size,pz=z+(9*v-6*u)*size;
-      camera.position.set(px,max(c.ground(px,pz)+2.2,run.altitude+3.1*size),pz);
-      camera.lookAt(x+u*3,run.altitude+.9,z-v*3);
-      this.lean=0;
-    }else{
-      const back=[6.15,3.8,10][mode],rise=[3.05,1.92,4.7][mode];
-      const px=x-u*back,pz=z+v*back;
-      const ref=atan(slope(10));
-      this.camPitch=init?ref:ease(this.camPitch,ref,7,dt);
-      this.camJump=init?0:ease(this.camJump,air*.66,9,dt);
-      this.lean=ease(this.lean,turn*.043,5,dt);
-      const py=max(c.ground(px,pz)+1.55,y+rise-this.camPitch*back+this.camJump);
-      camera.position.set(px,py,pz);
-      camera.rotation.set(atan2(y+rise*.66+this.camJump*1.12-py,back),-this.camYaw,-this.lean,'YXZ');
-    }
-    camera.fov=ease(camera.fov,(camera.aspect<.87?69:56)+speed*.26,5,dt);
-    camera.updateProjectionMatrix();
-    this.sky.style.transform='translate3d('+(-u*17)+'%, '+(Math.max(-.25,Math.min(.25,camera.rotation.x))*45)+'%,0) rotate('+this.lean+'rad)';
     sun.target.position.set(x+fx*10,run.altitude-3,z+fz*10);
-    sun.position.set(c.forest?68:-56,c.forest?65:75,c.forest?-18:27).add(sun.target.position);
-    this.renderer.render(this.scene,camera);
+    sun.position.copy(this.lightOffset).add(sun.target.position);
+    this.follow(run,dt,mode,y,atan(slope(10)),yaw);
   }
 
-  draw(run,dt,mode=0,grab=false,ghost) {
-    if(run.free)return this.drawFree(run,dt,mode,grab);
-    const {course:c,s,x,turn,yaw,time,board,air,speed,crash}=run;
-    const {camera,renderer,pivot,rider,sun}=this;
+  pose(run){
+    const {time,turn,brake,air,crash,speed,grip,grabDir,trickDir}=run;
+    this.rider.pose({time,turn,tuck:Math.max(run.tuck,run.charge*.83),brake:+brake,air,
+      grab:grip,grabDir,trickDir,crash:Math.min(1,crash*3),speed});
+  }
+
+  draw(run,dt,mode=0,ghost){
+    if(run.free)return this.drawFree(run,dt,mode);
+    const {course:c,s,x,turn,yaw,time,air}=run;
+    const {pivot,sun}=this;
     const ramp=c.ramps[run.nextRamp];
     const y=c.ground(x,s)+rampHeight(ramp,x,s);
     const grade=(c.ground(x,s+1)-c.ground(x,s-1))*.5;
     const roll=(c.ground(x+1,s)-c.ground(x-1,s))*.5;
     const pitch=Math.atan(grade)+(rampHeight(ramp,x,s)?(s-ramp.s+10)*.036:0);
-    const trickRise=air ? Math.min(1,air*2):0;
+    const trickRise=Math.min(1,air*2);
     pivot.position.set(x,y+air+.86,-s);
-    pivot.rotation.set(pitch*(1-trickRise*.7)+run.flip*tau,-yaw-run.spin*tau,Math.atan(roll),'ZXY');
-    rider.pose({time,turn,tuck:Math.max(run.tuck,run.charge*.72),brake:+run.brake,air,
-      grab:grab*trickRise,crash:Math.min(1,crash*3),speed});
+    pivot.rotation.set(pitch*(1-trickRise*.7)+run.flip*tau,-yaw-run.spin*tau,Math.atan(roll)+run.cork,'YXZ');
+    this.pose(run);
     if(ghost && ghost.s>run.s-2 && Math.hypot(ghost.x-x,ghost.s-s)>1.65) this.drawGhost(ghost,run);
     else if(this.ghost) this.ghost.group.visible=false;
     this.spray(run,y,dt);
     this.mountain(s,time);
-
-    const close=mode===1, far=mode===2;
-    const back=far?10:close?3.9:6.25;
-    const rise=far?4.7:close?1.86:2.99;
     const refPitch=Math.atan((c.base(s+16)-c.base(s-8))/24);
     const path=Math.atan((c.center(s+15)-c.center(s))/15);
-    const init=this.camX===null;
-    const cx=x-Math.sin(path)*back;
-    this.camX=init?cx:ease(this.camX,cx,11,dt);
-    this.camYaw=init?path:ease(this.camYaw,path+.22*turn,5,dt);
-    this.camPitch=init?refPitch:ease(this.camPitch,refPitch,5,dt);
-    this.camJump=ease(this.camJump,air*.66,9,dt);
-    this.lean=ease(this.lean,turn*.042,4,dt);
-    camera.position.set(this.camX, c.ground(x,s)+rise-Math.sin(refPitch)*back+this.camJump,-s+Math.cos(path)*back);
-    camera.rotation.set(this.camPitch-(far?.13:.10)+this.camJump*.022,-this.camYaw,-this.lean,'YXZ');
-    camera.fov=ease(camera.fov, (camera.aspect<.87 ? 69:56)+speed*.26,5,dt);
-    camera.updateProjectionMatrix();
-    this.sky.style.transform='translate3d('+(-this.camYaw*25)+'%, '+((this.camPitch+.3)*46+this.camJump*1.6)+'%, 0) rotate('+this.lean+'rad)';
     sun.target.position.set(x,y-4,-s-16);
-    sun.position.set(c.forest?78:-56,c.forest?52:75,c.forest?-15:27).add(sun.target.position);
-    renderer.render(this.scene,camera);
+    sun.position.copy(this.lightOffset).add(sun.target.position);
+    this.follow(run,dt,mode,c.ground(x,s),refPitch,path+(mode===1?.44:.22)*turn);
   }
 }

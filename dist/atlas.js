@@ -3,6 +3,15 @@ export const colors = { novice:'#14835c', easy:'#056bd9', intermediate:'#df331e'
   advanced:'#111923', expert:'#632c83', extreme:'#b20966', freeride:'#db7105', lift:ink };
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 
+// Labels follow the village-side lift terminals. Tap a village to find its lift.
+const villages={
+  tignes:[['Val Claret','Lanches'],['Le Lac','Palafour'],['Tignes 1800','Boisses'],
+    ['Les Brévières','Brévières'],['Le Lavachet','Lavachet']],
+  'les-arcs':[['Arc 1600','Cachette'],['Arc 1800','Transarc I'],['Arc 2000','Cabriolet',-1],
+    ['Arc 1950','Cabriolet'],['Villaroger','Villaroger'],['Vallandry','Vallandry'],['Plan Peisey','Peisey'],
+    ['Bourg-Saint-Maurice',"Funiculaire Les Arcs' Express"]]
+};
+
 // Light from the northwest. Cache the relief separately so dragging only redraws the linework.
 function relief(world,cx,cz,spanX,spanZ) {
   const tile = document.createElement('canvas');
@@ -35,6 +44,26 @@ function relief(world,cx,cz,spanX,spanZ) {
 }
 
 const paths = new WeakMap();
+const landmarks=new WeakMap();
+function drawLandmarks(ctx,world){
+  if(!landmarks.has(world)){
+    const water=new Path2D(),town=new Path2D();
+    for(const {points} of world.lakes){
+      water.moveTo(...points[0]);
+      for(const p of points)water.lineTo(...p);
+      water.closePath();
+    }
+    for(const [x,z,width,depth,angle] of world.buildings){
+      const box=new Path2D();
+      box.rect(-width/2,-depth/2,width,depth);
+      town.addPath(box,new DOMMatrix().translate(x,z).rotate(-angle*180/Math.PI));
+    }
+    landmarks.set(world,{water,town});
+  }
+  const {water,town}=landmarks.get(world);
+  ctx.fillStyle='#82c7df';ctx.fill(water,'evenodd');
+  ctx.fillStyle='#42597055';ctx.fill(town);
+}
 function network(world) {
   if(paths.has(world)) return paths.get(world);
   const routes = [];
@@ -93,6 +122,7 @@ export function drawRadar(canvas,world,run) {
   ctx.rotate(-yaw);
   ctx.scale(scale,scale);
   ctx.translate(-x,-z);
+  drawLandmarks(ctx,world);
   ctx.lineJoin=ctx.lineCap='round';
   for(const r of network(world)) {
     if(r.west>x+280 || r.east<x-280 || r.north>z+280 || r.south<z-280) continue;
@@ -115,6 +145,10 @@ export function mountAtlas(element,world,run,go,close) {
     if(r.name && !named.has(r.key)) named.set(r.key,r);
   }
   const labels = [...named.values()].sort((a,b)=>b.length-a.length);
+  const places=villages[world.id].map(([name,lift,end=0])=>{
+    const route=labels.find(r=>r.lift && r.name===lift);
+    return route && {name,route,point:route.feature.points.at(end)};
+  }).filter(Boolean);
   const cx=(west+east)/2, cz=(north+south)/2;
   const levels=Object.keys(colors).filter(level=>level==='lift'||world.pistes.some(p=>p.level===level));
   element.innerHTML=`
@@ -167,6 +201,7 @@ export function mountAtlas(element,world,run,go,close) {
     ctx.translate(width/2,height/2);
     ctx.scale(scale,scale);
     ctx.translate(-x,-z);
+    drawLandmarks(ctx,world);
     ctx.lineJoin=ctx.lineCap='round';
     const detail=clamp(scale*16,.65,1.3);
     for(const r of routes) if(r.key!==selected.key) line(ctx,r,scale,detail);
@@ -190,15 +225,16 @@ export function mountAtlas(element,world,run,go,close) {
     }
     ctx.font='800 14px Barlow, sans-serif';
     ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.lineJoin='round';
-    function label(route,[a,b],active) {
-      if(a<0||b<0||a>width||b>height||boxes.some(box=>box[4]?.name===route.name)) return;
-      const text=route.name, pad=Math.min(ctx.measureText(text).width/2+7,width/2-5);
+    function label(route,[a,b],active,place) {
+      if(a<0||b<0||a>width||b>height||(!place && boxes.some(box=>box[4]?.name===route.name))) return;
+      const text=place?.toUpperCase()||route.name, pad=Math.min(ctx.measureText(text).width/2+7,width/2-5);
       a=clamp(a,pad+4,width-pad-4);
       for(const y of active?[b-21,b+21,b-42,b+42]:[b-13,b+13]) {
         if(y<13||y>height-13||boxes.some(([l,t,r,d])=>a+pad>l && a-pad<r && y+19>t && y-19<d)) continue;
         boxes.push([a-pad,y-12,a+pad,y+12,route]);
-        if(active) {
-          ctx.fillStyle=ink; ctx.fillRect(a-pad,y-11,pad*2,22);
+        if(active||place) {
+          ctx.fillStyle=place?'#fff5d5':ink; ctx.fillRect(a-pad,y-11,pad*2,22);
+          if(place){ctx.strokeStyle=ink;ctx.lineWidth=1.3;ctx.strokeRect(a-pad,y-11,pad*2,22);}
         } else {
           ctx.strokeStyle='#fffffc'; ctx.lineWidth=4; ctx.strokeText(text,a,y);
         }
@@ -208,6 +244,9 @@ export function mountAtlas(element,world,run,go,close) {
       }
     }
     label(selected,startPoint,true);
+    ctx.font='800 12px Barlow, sans-serif';
+    for(const place of places)label(place.route,project(place.point),false,place.name);
+    ctx.font='800 14px Barlow, sans-serif';
     for(const route of labels.filter(r=>r.lift===selected.lift)) {
       const p=route.feature.points, i=Math.floor((p.length-1)/2);
       const [a,b]=p[i], [c,d]=p[p.length-1-i];
@@ -230,7 +269,8 @@ export function mountAtlas(element,world,run,go,close) {
     select.value=route.key;
     const {points,level}=route.feature, [a,b]=points[0];
     const info=find('.map-info');
-    const kind=route.lift?route.feature.type.replaceAll('_',' '):level;
+    const surface=route.feature.surface;
+    const kind=route.lift?route.feature.type.replaceAll('_',' '):surface==='mogul'?'Moguls':surface==='backcountry'?'Ungroomed':level;
     info.textContent=kind+' · '+Math.round(world.ground(a,b))+' m';
     info.style.setProperty('--key',route.color);
     start.textContent=route.lift?'Go to lift':'Start here';

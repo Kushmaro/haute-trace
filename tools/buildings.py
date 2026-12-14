@@ -1,0 +1,86 @@
+"""Fit oriented building boxes to IGN BD TOPO polygons. See BUILDINGS.md."""
+import json
+import math
+import sys
+from pathlib import Path
+from urllib.request import urlopen
+from elevation import DATA, RESORTS
+
+BBOX = {'tignes': '6.853,45.403,6.963,45.516', 'les-arcs': '6.745,45.536,6.884,45.620'}
+
+
+def buildings(name, cache):
+    features = {}
+    offset = 0
+    while True:
+        page = cache / f'{name}-buildings-{offset}.geojson'
+        if not page.exists():
+            url = ('https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature'
+                   f'&TYPENAMES=BDTOPO_V3:batiment&SRSNAME=EPSG:4326&BBOX={BBOX[name]},EPSG:4326'
+                   '&OUTPUTFORMAT=application/json&PROPERTYNAME=geometrie,hauteur,nombre_d_etages,etat_de_l_objet'
+                   f'&COUNT=5000&STARTINDEX={offset}')
+            with urlopen(url, timeout=90) as response:
+                page.write_bytes(response.read())
+        data = json.loads(page.read_bytes())
+        features.update((f['id'], f) for f in data['features'])
+        offset += data['numberReturned']
+        if offset >= data['numberMatched'] or not data['numberReturned']:
+            if len(features) != data['numberMatched']:
+                raise ValueError(f'Incomplete IGN data for {name}')
+            return features.values()
+
+
+def box(ring):
+    # Fit along each footprint edge. The longer side is the local x axis.
+    best = math.inf
+    for (a, b), (u, v) in zip(ring, ring[1:]):
+        angle = math.atan2(b-v, u-a)
+        c, s = math.cos(angle), math.sin(angle)
+        xs, zs = zip(*[(x*c-z*s, x*s+z*c) for x, z in ring])
+        w, d = max(xs)-min(xs), max(zs)-min(zs)
+        if w*d < best:
+            best = w*d
+            x, z = (max(xs)+min(xs))/2, (max(zs)+min(zs))/2
+            if d > w:
+                w, d, angle = d, w, angle + math.pi/2
+            result = (x*c+z*s, z*c-x*s, w, d, angle % math.pi)
+    return result
+
+
+def extract(name, cache):
+    lon, lat = RESORTS[name]
+    scale = 111320 * math.cos(math.radians(lat))
+    network = json.loads((DATA / f'{name}.json').read_bytes())
+    # Index nearby piste and lift vertices, including samples along long spans.
+    grid = {}
+    for line in network['pistes'] + network['lifts']:
+        for (x, z), (u, v) in zip(line['points'], line['points'][1:]):
+            n = max(1, math.ceil(math.hypot(u-x, v-z)/80))
+            for i in range(n+1):
+                a, b = x+(u-x)*i/n, z+(v-z)*i/n
+                grid.setdefault((a//650, b//650), []).append((a, b))
+    result = []
+    for feature in buildings(name, cache):
+        props = feature['properties']
+        if props['etat_de_l_objet'] != 'En service':
+            continue
+        h = props['hauteur'] or 3*(props['nombre_d_etages'] or 2)
+        if not 2.5 <= h <= 70:
+            continue
+        for polygon in feature['geometry']['coordinates']:
+            ring = [((a-lon)*scale, (lat-b)*111320) for a, b, *_ in polygon[0]]
+            x, z, w, d, angle = box(ring)
+            if d < 3.5 or w*d < 30 or w > 155 or d > 90:
+                continue
+            if any((u-x)**2 + (v-z)**2 <= 650**2 for i in (-1, 0, 1) for j in (-1, 0, 1)
+                   for u, v in grid.get((x//650+i, z//650+j), [])):
+                result.append([round(x, 1), round(z, 1), round(w, 1), round(d, 1),
+                               round(angle, 4), round(h, 1)])
+    return sorted(result)
+
+
+if __name__ == '__main__':
+    for resort in RESORTS:
+        rows = extract(resort, Path(sys.argv[1]))
+        (DATA / f'{resort}-buildings.json').write_text(json.dumps(rows, separators=(',', ':'))+'\n')
+        print(resort, len(rows))
