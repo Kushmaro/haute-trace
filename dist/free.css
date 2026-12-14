@@ -109,9 +109,9 @@ body:not(.free) :is(#where,#mini,#prompts),.free #stats,.on-lift :is(#speedomete
   .free #speedometer{bottom:156px}
 }
 /* Your rider: sport and jacket swatches. */
+#rider-preview{display:block;position:relative;inset:auto;touch-action:auto;width:100%;height:190px;margin:4px 0 -6px;background:radial-gradient(ellipse at 50% 85%,#e8f1f8,transparent 70%)}
 .sport{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
 .sport [aria-pressed=true]{background:var(--ink);color:var(--paper)}
-.swatches{display:grid;grid-template-columns:repeat(9,1fr);gap:8px;margin:6px 0 16px}
-.swatch{aspect-ratio:1;border-radius:50%;border:3px solid #fffc;box-shadow:0 0 0 2px #cdd1ce}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 14px}
+.swatch{width:36px;height:36px;border-radius:50%;border:3px solid #fffc;box-shadow:0 0 0 2px #cdd1ce}
 .swatch[aria-pressed=true]{box-shadow:0 0 0 3px var(--ink)}
-@media(max-width:600px){.swatches{grid-template-columns:repeat(5,1fr)}}

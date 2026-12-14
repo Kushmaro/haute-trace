@@ -1,5 +1,5 @@
 import * as T from './vendor/three.module.js';
-import { createRider, jacketColor } from './rider.js';
+import { createRider, outfit } from './rider.js';
 
 const chair = type => type === 'chair_lift' || type === 'chairlift';
 const aerial = type => chair(type) || type === 'gondola' || type === 'cable_car';
@@ -332,7 +332,7 @@ export function buildLifts(world, scene, models) {
   scene.add(cables);
 
   return run=>{
-    const {x,z,time,ride}=run, kit=run.board?1:0, look=kit+':'+run.jacket;
+    const {x,z,time,ride}=run, kit=run.board?1:0, dressed=outfit(run.board,run.look), look=kit+':'+Object.values(dressed).join();
     const near=(p,r)=>(p.x-x)**2+(p.z-z)**2<r*r;
     for(const mesh of batches) mesh.count=0;
     for(const rider of standing.values()) rider.group.visible=false;
@@ -387,7 +387,7 @@ export function buildLifts(world, scene, models) {
       if(on && !sky && !rail){
         const p=lift.at(ride.t);
         if(!standing.has(look)){
-          const rider=createRider(run.board,jacketColor(run.board,run.jacket));
+          const rider=createRider(run.board,dressed.jacket,dressed);
           standing.set(look,rider);
           scene.add(rider.group);
         }

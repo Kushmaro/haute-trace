@@ -5,9 +5,9 @@ import { mountAtlas, drawRadar, colors } from './atlas.js';
 import { makeCourse, Run, trails } from './course.js';
 import { trailMap } from './map.js';
 import { MountainAudio } from './audio.js';
-import { View } from './view.js';
+import { View, riderPreview } from './view.js';
 import { maxRiders } from './traffic.js';
-import { JACKETS, jacketColor } from './rider.js';
+import { LOOKS, outfit, cleanLook } from './rider.js';
 import { record, playback } from './ghost.js';
 import { Crew, roomCode, cleanCode, cleanName, inviteLink, placeOf, SHOUTS } from './net.js';
 import { partyLevel } from './venues.js';
@@ -554,32 +554,41 @@ async function meet(){
     await new Promise(r=>setTimeout(r,250));
   }
 }
-// Your rider: skis or a board (mid-ride in a free ride) and a jacket colour.
-// Everything applies at once, and friends see the new rider with the next message.
+// Your rider: skis or a board (mid-ride in a free ride) and colours for the
+// jacket, pants, helmet and skis or board, with a turning preview. Everything
+// applies at once, and friends see the new rider with their next message.
+const myLook=()=>cleanLook(prefs.look);
 function riderMenu(){
-  const free=!run||run.free, swap=free;
+  const swap=!run||run.free||!paused();
   const hex=c=>'#'+c.toString(16).padStart(6,'0');
-  modal('Your rider',
+  const parts=[['jacket','Jacket'],['pants','Pants'],['helmet','Helmet'],['deck','']];
+  modal('Your rider','<canvas id="rider-preview" aria-hidden="true"></canvas>'+
     (swap?'<div class="sport"><button id="rider-skis" class="secondary">Skier</button><button id="rider-board" class="secondary">Snowboarder</button></div>':
       '<p class="caption">You can switch between skis and a board in a free ride.</p>')+
-    '<p class="caption">Jacket</p><div class="swatches">'+JACKETS.map((c,i)=>'<button class="swatch" data-jacket="'+i+'" aria-label="Jacket '+(i+1)+'" style="background:'+hex(c)+'"></button>').join('')+'</div>'+
-    action('rider-done',paused()?'Back to riding':'Done'),paused()?pauseMenu:dismiss);
+    parts.map(([part,name])=>'<p class="caption" id="label-'+part+'">'+name+'</p><div class="swatches">'+LOOKS[part].map((c,i)=>
+      '<button class="swatch" data-part="'+part+'" data-pick="'+i+'" aria-label="'+(name||'Deck')+' colour '+(i+1)+'" style="background:'+hex(c)+'"></button>').join('')+'</div>').join('')+
+    action('rider-done',paused()?'Back to riding':'Done'),()=>{close();(paused()?pauseMenu:dismiss)();});
+  const preview=riderPreview($('rider-preview'));
+  function close(){preview.stop();}
   const mark=()=>{
-    const pick=jacketColor(board,prefs.jacket);
-    for(const b of panel.querySelectorAll('[data-jacket]'))b.setAttribute('aria-pressed',JACKETS[+b.dataset.jacket]===pick);
+    const look=outfit(board,myLook());
+    for(const b of panel.querySelectorAll('[data-part]'))b.setAttribute('aria-pressed',LOOKS[b.dataset.part][+b.dataset.pick]===look[b.dataset.part]);
+    $('label-deck').textContent=board?'Board':'Skis';
     if(swap){$('rider-skis').setAttribute('aria-pressed',!board);$('rider-board').setAttribute('aria-pressed',board);}
+    preview.show(board,look);
   };
   const apply=()=>{
-    if(run){ if(run.free)run.board=board; run.jacket=prefs.jacket; }
-    if(view?.scene&&run)view.dress(run.board,jacketColor(run.board,prefs.jacket));
+    // Mid-ride the rider changes now; from the menu the next ride starts dressed.
+    if(run&&paused()){ if(run.free)run.board=board; run.look=myLook(); if(view?.scene)view.dress(run.board,outfit(run.board,myLook())); }
     save();mark();
   };
-  if(swap)for(const [id,b] of [['rider-skis',false],['rider-board',true]])$(id).onclick=()=>{
-    // A default jacket follows the sport; a picked one stays.
-    choose(index,b);apply();
+  // An unpicked jacket follows the sport; picked colours stay.
+  if(swap)for(const [id,b] of [['rider-skis',false],['rider-board',true]])$(id).onclick=()=>{choose(index,b);apply();};
+  for(const b of panel.querySelectorAll('[data-part]'))b.onclick=()=>{
+    prefs.look={...myLook(),[b.dataset.part]:+b.dataset.pick};apply();
   };
-  for(const b of panel.querySelectorAll('[data-jacket]'))b.onclick=()=>{prefs.jacket=+b.dataset.jacket;apply();};
-  $('rider-done').onclick=paused()?resume:dismiss;
+  $('rider-done').onclick=()=>{close();(paused()?resume:dismiss)();};
+  panel.addEventListener('close',close,{once:true});
   mark();
 }
 async function goTo(id){
@@ -663,6 +672,7 @@ function settings(){
   $('done').onclick=leave;
 }
 $('arcade').onclick=()=>selectTrail();
+$('rider').onclick=riderMenu;
 function records(selected){
   modal('Records','<p>Your highest score and fastest time on this device.</p>'+
     trails.map((t,i)=>'<h3>'+t.resort+' · '+t.name+'</h3>'+[false,true].map(b=>{
@@ -696,12 +706,12 @@ function start(selected,feature) {
       return;
     }
   }
-  if(!view.scene || run.course!==course || run.board!==board) view.load(course,board,jacketColor(board,prefs.jacket));
+  if(!view.scene || run.course!==course || run.board!==board) view.load(course,board,outfit(board,myLook()));
   else view.reset();
-  view.dress(board,jacketColor(board,prefs.jacket));
+  view.dress(board,outfit(board,myLook()));
   run=course.free?new FreeRide(course,board,signal,feature):new Run(course,board,signal);
   if(run.free)run.setRiders(riderCount);
-  run.jacket=prefs.jacket;
+  run.look=myLook();
   samples=[];
   best=!run.free && prefs[recordKey(index,board)]?.samples;
   if(run.free){

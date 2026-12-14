@@ -239,20 +239,24 @@ test('the chip tells waiting, live, reconnecting and no internet apart, and a qu
   crew.leave();
 });
 
-test('your jacket reaches friends, and nothing off the list can paint a rider', async () => {
-  const { JACKETS } = await import('../dist/rider.js');
+test('your look reaches friends, and nothing off the lists can paint a rider', async () => {
+  const { LOOKS } = await import('../dist/rider.js');
   const run=new FreeRide(flat,true);
-  run.jacket=4;
+  run.look={jacket:4,pants:2,helmet:5,deck:3};
   const sent=snapshot(run,'tignes','Dana');
-  assert.equal(sent.j,4);
+  assert.deepEqual([sent.j,sent.p,sent.h,sent.d],[4,2,5,3]);
   const crew=new Crew();
   crew.receive('peer',sent,0);
-  assert.equal(crew.visible('tignes',.2)[0].color,JACKETS[4]);
-  assert.equal(crew.list(.2)[0].color,JACKETS[4]);
-  for(const j of [99,-1,'#ff00ff',1.5]){
-    crew.receive('peer',{...sent,j},.3);
-    assert.equal(crew.list(.3)[0].color,crew.color('peer'),'refused '+j);
+  const seen=crew.visible('tignes',.2)[0];
+  assert.equal(seen.color,LOOKS.jacket[4]);
+  assert.deepEqual(seen.outfit,{jacket:LOOKS.jacket[4],pants:LOOKS.pants[2],helmet:LOOKS.helmet[5],deck:LOOKS.deck[3]});
+  assert.equal(crew.list(.2)[0].color,LOOKS.jacket[4]);
+  for(const bad of [99,-1,'#ff00ff',1.5,null]){
+    crew.receive('peer',{...sent,j:bad,p:bad,h:bad,d:bad},.3);
+    const r=crew.visible('tignes',.4)[0];
+    assert.equal(r.color,crew.color('peer'),'refused '+bad);
+    assert.deepEqual([r.outfit.pants,r.outfit.helmet,r.outfit.deck],[LOOKS.pants[0],LOOKS.helmet[0],LOOKS.deck[0]]);
   }
-  run.jacket=undefined;
+  run.look=undefined;
   assert.equal(snapshot(run,'tignes','Dana').j,-1);
 });

@@ -66,7 +66,7 @@ Your skis or board leave tracks in the snow, deeper in powder. Powder off the pi
 
 ### Your rider
 
-**Your rider** in the pause menu (K) switches between skis and a snowboard in the middle of a free ride and picks one of nine jacket colours. It applies at once, is saved for next time, and friends see your jacket and sport with your next message.
+**Your rider** (K, on the main menu and in the pause menu) shows your rider turning on a small stand. Pick skis or a snowboard, even in the middle of a free ride, and colours for the jacket, pants, helmet and the skis or board. It applies at once, is saved for next time, and friends see your rider with your next message.
 
 ### Parks, snow and rocks
 

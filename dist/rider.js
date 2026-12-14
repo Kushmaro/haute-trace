@@ -5,10 +5,28 @@ const ice = 0xa2c8e3, cyan = 0x29cbd5, orange = 0xff5b22;
 const up = new THREE.Vector3(0, 1, 0);
 const mix = THREE.MathUtils.lerp;
 
-// Jacket colours a rider can pick. Only the index travels to friends, so a
-// peer can never paint someone with anything off this list.
-export const JACKETS = [0xff3914, 0x008698, 0xf2b705, 0x1f6fff, 0x7d3cff, 0x00a86b, 0xe83e8c, 0x1c2433, 0xf1ede2];
+// Colours a rider can pick for each part; the first pants, helmet and deck
+// entries are the defaults. Only indices travel to friends, so a peer can
+// never paint someone with anything off these lists.
+export const LOOKS = {
+  jacket: [0xff3914, 0x008698, 0xf2b705, 0x1f6fff, 0x7d3cff, 0x00a86b, 0xe83e8c, 0x1c2433, 0xf1ede2],
+  pants:  [navy, 0x15171c, 0x5d6672, 0xe6e2d6, 0xb8321e, 0x00727f, 0x56652c, 0x4b2d8c],
+  helmet: [white, 0x16191f, 0xe8452c, 0xf2b705, 0x1f6fff, 0xe83e8c, 0x00a86b, 0x7b8592],
+  deck:   [cyan, orange, 0xf2d33a, 0xe83e8c, 0x00a86b, 0x7d3cff, white, 0x16191f]
+};
+export const JACKETS = LOOKS.jacket;
 export const jacketColor = (board, pick) => JACKETS[pick] ?? (board ? 0x008698 : 0xff3914);
+// A look of picked indices as colours, with the defaults for anything unpicked.
+export function outfit(board, look = {}) {
+  return {jacket: jacketColor(board, look.jacket), pants: LOOKS.pants[look.pants] ?? navy,
+    helmet: LOOKS.helmet[look.helmet] ?? white, deck: LOOKS.deck[look.deck] ?? cyan};
+}
+// Keep only indices that exist, so a bad value from anywhere falls back to the default.
+export function cleanLook(look) {
+  const out = {};
+  for (const part in LOOKS) if (Number.isInteger(look?.[part]) && LOOKS[part][look[part]] !== undefined) out[part] = look[part];
+  return out;
+}
 
 // Deck pitch, yaw, edge roll, and the glove contact point in board coordinates.
 const boardGrabs = {
@@ -78,15 +96,15 @@ function part(parent, material, draw, simple) {
   return mesh;
 }
 
-function deck(board, face) {
+function deck(board, face, tip = cyan) {
   const width = board ? .162 : .066;
   // Rocker at both ends, narrow waist, steel edges and a striped sintered base.
   const stations = [
-    [-1, .10, .50, cyan], [-.965, .07, .88, cyan], [-.87, .025, 1, navy],
+    [-1, .10, .50, tip], [-.965, .07, .88, tip], [-.87, .025, 1, navy],
     [-.73, 0, .99, white], [-.66, 0, .96, navy], [-.60, 0, .94, orange],
     [-.51, 0, .91, navy], [0, 0, .82, slate], [.46, 0, .91, white],
-    [.53, 0, .93, orange], [.67, 0, .98, navy], [.76, .01, 1, cyan],
-    [.85, .045, .92, cyan], [.885, .066, .56]
+    [.53, 0, .93, orange], [.67, 0, .98, navy], [.76, .01, 1, tip],
+    [.85, .045, .92, tip], [.885, .066, .56]
   ];
   let l, r, a, b, color;
   for (const [z, y, ratio, paint] of stations) {
@@ -95,7 +113,7 @@ function deck(board, face) {
     const bottomL = [-w, y + .006, d], bottomR = [w, y + .006, d];
     if (l) {
       face(color, l, left, right, r);
-      face(color === navy ? cyan : navy, a, b, bottomR, bottomL);
+      face(color === navy ? tip : navy, a, b, bottomR, bottomL);
       face(ink, l, a, bottomL, left);
       face(ink, r, right, bottomR, b);
     } else face(ink, left, right, bottomR, bottomL);
@@ -132,12 +150,13 @@ function span(mesh, from, to) {
   mesh.quaternion.setFromUnitVectors(up, direction.normalize());
 }
 
-export function createRider(board = false, jacket = 0xfa4124, simple = false) {
+export function createRider(board = false, jacket = 0xfa4124, {pants = navy, helmet = white, deck: tip = cyan, simple = false} = {}) {
   const group = new THREE.Group();
   const material = simple ? new THREE.MeshLambertMaterial({vertexColors:true}) :
     new THREE.MeshPhongMaterial({vertexColors:true,specular:0x15191e,shininess:12});
   const shell = new THREE.Color(jacket);
   const seam = shell.clone().multiplyScalar(.52);
+  const cuff = new THREE.Color(pants).multiplyScalar(.6);
   const make = (draw, parent = group) => part(parent, material, draw, simple);
 
   const torso = make((loft, face) => {
@@ -181,8 +200,8 @@ export function createRider(board = false, jacket = 0xfa4124, simple = false) {
   torso.name='Jacket';
   const head = make((loft, face) => {
     loft([[-.139,.074,.09,ink,0,-.014],[-.078,.105,.12,navy],[-.029,.124,.138,ink],
-      [.012,.134,.153,white],[.056,.132,.155,white],[.099,.116,.136,white],
-      [.128,.084,.103,white],[.146,.045,.058,white],[.15,.016,.018]],20);
+      [.012,.134,.153,helmet],[.056,.132,.155,helmet],[.099,.116,.136,helmet],
+      [.128,.084,.103,helmet],[.146,.045,.058,helmet],[.15,.016,.018]],20);
     loft([[-.033,.132,.149,ink],[.002,.137,.159,slate],[.014,.136,.157,ink]],20);
     loft([[-.064,.082,.036,ink,0,-.122],[-.047,.115,.055,0x982844,0,-.121],
       [-.005,.124,.056,0xff741a,0,-.12],[.012,.123,.055,0xffc64a,0,-.119],
@@ -204,9 +223,9 @@ export function createRider(board = false, jacket = 0xfa4124, simple = false) {
   head.position.set(0,.672,-.044);
   if(!simple)head.material=new THREE.MeshPhongMaterial({vertexColors:true,specular:0x627287,shininess:48});
 
-  const snowboard = board && make((_, face) => deck(true, face));
+  const snowboard = board && make((_, face) => deck(true, face, tip));
   const limbs = [-1, 1].map(side => {
-    const gear = board ? snowboard : make((_, face) => deck(false, face));
+    const gear = board ? snowboard : make((_, face) => deck(false, face, tip));
     const boot = make(loft => {
       loft([[.031,.081,.181,ink],[.066,.08,.177,slate],[.102,.074,.164,navy],
         [.151,.077,.113,ink,0,.023],[.225,.083,.093,navy,0,.03]], 10);
@@ -224,14 +243,14 @@ export function createRider(board = false, jacket = 0xfa4124, simple = false) {
       boot.rotation.y = -Math.PI / 2 - side * .24;
     }
     const thigh = make(loft => {
-      loft([[-.16,.072,.075,navy],[-.03,.095,.107,slate],[.11,.102,.105,navy],
-        [.22,.101,.109,navy],[.57,.108,.122,navy],[.84,.113,.129,navy],[1.08,.107,.123]]);
+      loft([[-.16,.072,.075,pants],[-.03,.095,.107,slate],[.11,.102,.105,pants],
+        [.22,.101,.109,pants],[.57,.108,.122,pants],[.84,.113,.129,pants],[1.08,.107,.123]]);
       if(!simple)loft([[.33,.019,.062,ink,side*.091],[.37,.025,.073,slate,side*.094],
-        [.62,.024,.075,ink,side*.096],[.65,.022,.073,navy,side*.096],[.69,.019,.068,navy,side*.093]]);
+        [.62,.024,.075,ink,side*.096],[.65,.022,.073,cuff,side*.096],[.69,.019,.068,cuff,side*.093]]);
     });
-    const shin = make(loft => loft([[-.04,.087,.097,ink],[.04,.094,.105,navy],
-      [.09,.097,.107,slate],[.12,.093,.102,navy],[.21,.1,.107,navy],
-      [.39,.088,.099,navy],[.67,.091,.102,navy],[.81,.086,.095,slate],[1.06,.093,.101]]));
+    const shin = make(loft => loft([[-.04,.087,.097,ink],[.04,.094,.105,pants],
+      [.09,.097,.107,slate],[.12,.093,.102,pants],[.21,.1,.107,pants],
+      [.39,.088,.099,pants],[.67,.091,.102,cuff],[.81,.086,.095,slate],[1.06,.093,.101]]));
     const sleeve = make(loft => loft([[-.15,.064,.067,seam],[.08,.077,.082,shell],
       [.19,.081,.082,seam],[.23,.076,.08,shell],[.49,.082,.085,white],[.55,.083,.088,shell],
       [.76,.091,.094,navy],[.97,.094,.094,navy],[1.16,.076,.078,navy],[1.23,.042,.044]]));

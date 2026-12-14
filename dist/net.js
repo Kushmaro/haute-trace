@@ -2,7 +2,7 @@
 // (Trystero) and then stream rider state to each other over WebRTC, so the
 // game stays a set of static files with no server of its own.
 import { moves } from './freestyle.js';
-import { JACKETS } from './rider.js';
+import { JACKETS, cleanLook, outfit } from './rider.js';
 
 const APP='haute-trace.free-ride';
 const RATE=1/12;            // seconds between state messages
@@ -38,7 +38,8 @@ export function snapshot(run,resort,name,said=null){
   const shout=said?{sh:said.i,sq:said.seq}:{};
   if(!run?.free)return {n:name,r:null,...shout};
   const lift=run.ride?run.course.lifts.indexOf(run.ride.lift):-1;
-  return {n:name,r:resort,b:run.board?1:0,j:JACKETS[run.jacket]!==undefined?run.jacket:-1,
+  const look=cleanLook(run.look);
+  return {n:name,r:resort,b:run.board?1:0,j:look.jacket??-1,p:look.pants??-1,h:look.helmet??-1,d:look.deck??-1,
     x:round(run.x),z:round(run.z),alt:round(run.altitude),yaw:round(run.yaw,1000),heading:round(run.heading??run.yaw,1000),
     speed:round(run.speed),edge:round(run.edge??run.turn),tuck:round(run.tuck),brake:round(run.brakeAmount??+run.brake),
     air:round(run.air),spin:round(run.spin,1000),flip:round(run.flip,1000),cork:round(run.cork||0,1000),grip:round(run.grip||0),
@@ -170,7 +171,9 @@ export class Crew {
     rider.name=name;
     rider.board=!!data.b;
     // Their own jacket if they picked one from the list, else a colour from their id.
-    rider.color=Number.isInteger(data.j)&&JACKETS[data.j]!==undefined?JACKETS[data.j]:this.color(id);
+    const look=cleanLook({jacket:data.j,pants:data.p,helmet:data.h,deck:data.d});
+    rider.color=look.jacket!==undefined?JACKETS[look.jacket]:this.color(id);
+    rider.outfit={...outfit(rider.board,look),jacket:rider.color};
     rider.resort=typeof data.r==='string'?data.r:null;
     rider.heard=now;
     // The newest shout rides along in every message; a new number means a new shout.
@@ -194,7 +197,7 @@ export class Crew {
       if(rider.samples.length>12)rider.samples.shift();
     }else rider.samples=[];
     // Redraw lists only when something they show changes, never per position.
-    rider.key=[name,rider.board,rider.color,rider.resort,rider.samples.at(-1)?.l>=0].join('|');
+    rider.key=[name,rider.board,Object.values(rider.outfit).join(','),rider.resort,rider.samples.at(-1)?.l>=0].join('|');
     if(fresh && !was)this.onNotice(name+' joined');
     if(fresh || rider.key!==was)this.onChange();
   }
@@ -231,7 +234,7 @@ export class Crew {
       if(!this.live(r,now) || r.resort!==resort)continue;
       const state=blend(r.samples,now-DELAY);
       const say=r.shout && now-r.shout.at<HEARD ? r.shout.text : '';
-      if(state)out.push({id:r.id,name:r.name,board:r.board,color:r.color,state,say,lost:now-r.heard>QUIET});
+      if(state)out.push({id:r.id,name:r.name,board:r.board,color:r.color,outfit:r.outfit,state,say,lost:now-r.heard>QUIET});
     }
     return out;
   }
