@@ -10,6 +10,8 @@ Open the map with M or tap the small map. Zoom, pan or choose a route by name. T
 
 Try a full loop on Bollin in Tignes or Combettes in Les Arcs. Ride down to the chairlift with the same name, then take it back up. You can stop, turn in place and push over a rise. There is no finish line.
 
+Open **Settings** from the sliders button on the main menu or from the Free Ride pause menu. **Nearby riders** sets the maximum number of computer-controlled skiers and snowboarders on nearby pistes, from 0 (Off) to 32. The default is 12. The setting is saved on this device. These riders steer around you without causing crashes. Friends and timed Arcade races are unaffected.
+
 Press C once for a helmet view. As you accelerate the camera lowers, the field of view widens and the wind builds. The speed display turns yellow at 80 km/h and red at 100 km/h. The system setting for reduced motion disables camera shake, speed-dependent zoom and peripheral blur.
 
 ## Play locally

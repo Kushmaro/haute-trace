@@ -5,6 +5,7 @@ import { makeCourse, Run, trails } from './course.js';
 import { trailMap } from './map.js';
 import { MountainAudio } from './audio.js';
 import { View } from './view.js';
+import { maxRiders } from './traffic.js';
 import { record, playback } from './ghost.js';
 import { Crew, roomCode, cleanCode, cleanName, inviteLink } from './net.js';
 import { partyLevel } from './venues.js';
@@ -32,6 +33,7 @@ let index=prefs.index??0, board=!!prefs.board, course;
 let run, view, mode=0, state='home', previous=0, countdown=0, noticeUntil=0, back;
 let samples, best;
 let resortId=prefs.resort||'tignes';
+let riderCount=Number.isInteger(prefs.riders)?Math.max(0,Math.min(maxRiders,prefs.riders)):12;
 const paused=()=>state==='paused';
 const active=()=>state==='countdown'||state==='riding';
 function choose(i,b) {
@@ -470,6 +472,25 @@ function help(){
 }
 
 $('help').onclick=help;
+$('settings').onclick=settings;
+function settings(){
+  const leave=paused()?pauseMenu:dismiss;
+  modal('Settings',`<div class="density">
+    <label for="riders">Nearby riders</label><output for="riders" id="rider-count"></output>
+    <input id="riders" type="range" min="0" max="${maxRiders}" value="${riderCount}" aria-describedby="rider-hint">
+    <div class="density-scale"><span>Off</span><span>Busy · ${maxRiders}</span></div>
+    <p id="rider-hint">Up to this many skiers and snowboarders share nearby pistes in Free Ride. Friends are counted separately.</p>
+    </div>`+action('done','Done'),leave);
+  const slider=$('riders'), output=$('rider-count');
+  output.value=riderCount||'Off';
+  slider.oninput=()=>{
+    riderCount=prefs.riders=slider.valueAsNumber;
+    if(view)view.riderCount=riderCount;
+    output.value=riderCount||'Off';
+    save();
+  };
+  $('done').onclick=leave;
+}
 $('arcade').onclick=()=>selectTrail();
 function records(selected){
   modal('Records','<p>Your highest score and fastest time on this device.</p>'+
@@ -504,6 +525,7 @@ function start(selected,feature) {
       return;
     }
   }
+  view.riderCount=riderCount;
   if(!view.scene || run.course!==course || run.board!==board) view.load(course,board);
   else view.reset();
   run=course.free?new FreeRide(course,board,signal,feature):new Run(course,board,signal);
@@ -540,6 +562,7 @@ function pauseMenu(){
       (race&&!race.joined&&race.open(clock())?'<button id="race-join" class="secondary">Join race</button>':
        race&&!race.dismissed&&(race.joined||race.withdrawn)?'<button id="race-view" class="secondary">'+(race.finished===null&&!race.withdrawn?'Race standings':'Race results')+'</button>':
        '<button id="race-call" class="secondary">Race friends</button>'):'')+'<button id="restart" class="secondary">Restart</button><button id="run-map" class="secondary">Open map</button><button id="controls" class="secondary">How to play</button><button id="quit" class="secondary">Main menu</button></div>'+
+    (run.free?'<button id="run-settings" class="record"><span>Settings</span><b>Nearby riders · '+(riderCount||'Off')+'</b></button>':'')+
     (best?'<button id="toggle-ghost" class="record">Personal best ghost <b>'+(prefs.hideGhost?'Off':'On')+'</b></button>':''),resume);
   if(best) $('toggle-ghost').onclick=()=>{
     prefs.hideGhost=!prefs.hideGhost;
@@ -550,6 +573,7 @@ function pauseMenu(){
   $('run-map').onclick=map; $('controls').onclick=help;
   if(run.free){
     $('crew-open').onclick=friends;
+    $('run-settings').onclick=settings;
     if($('race-join'))$('race-join').onclick=joinRace;
     if($('race-view'))$('race-view').onclick=()=>showResults();
     if($('race-call'))$('race-call').onclick=raceMenu;

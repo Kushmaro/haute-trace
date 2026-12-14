@@ -18,8 +18,8 @@ const boardGrabs = {
 };
 
 // Bake all the fabric panels and hard surfaces on one moving part into one draw.
-function part(parent, material, draw) {
-  const vertices = [], colors = [], tint = new THREE.Color();
+function part(parent, material, draw, simple) {
+  const vertices = [], colors = [], smooth = [], tint = new THREE.Color();
   function face(color, a, b, c, d) {
     tint.set(color);
     for (const p of d ? [a, b, c, a, c, d] : [a, b, c]) {
@@ -28,8 +28,10 @@ function part(parent, material, draw) {
     }
   }
   // Each cross section gives height, radii, color above it and optional offsets.
-  function loft(rows, sides = 10) {
+  function loft(rows, sides = 14) {
+    if(simple)sides=6;
     let last, shade;
+    const start=vertices.length/3;
     for (const [y, rx, rz, color, x = 0, z = 0] of rows) {
       const row = Array.from({length: sides}, (_, i) => {
         const a = (i + 0.5) * 2 * Math.PI / sides;
@@ -45,12 +47,27 @@ function part(parent, material, draw) {
     }
     const [y, , , , x = 0, z = 0] = rows.at(-1);
     last.forEach((v, i) => face(shade, [x, y, z], v, last[(i + 1) % sides]));
+    if(!simple)smooth.push({start,sides,bands:rows.length-1});
   }
   draw(loft, face);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.computeVertexNormals();
+  // Share the light across fabric panels, keeping caps, seams and deck edges crisp.
+  const normals=geo.attributes.normal, n=new THREE.Vector3(), sum=new THREE.Vector3();
+  for(const {start,sides,bands} of smooth){
+    for(let i=0;i<sides;i++)for(let j=0;j<=bands;j++){
+      const indices=[];
+      const k=start+sides*3+(j*sides+i)*6, prev=i?k-6:k+6*(sides-1);
+      if(j<bands)indices.push(k,k+3,prev+1);
+      if(j>0)indices.push(k-sides*6+5,prev-sides*6+2,prev-sides*6+4);
+      sum.set(0,0,0);
+      for(const index of indices)sum.add(n.fromBufferAttribute(normals,index));
+      sum.normalize();
+      for(const index of indices)normals.setXYZ(index,sum.x,sum.y,sum.z);
+    }
+  }
   const mesh = new THREE.Mesh(geo, material);
   parent.add(mesh);
   return mesh;
@@ -89,6 +106,18 @@ function deck(board, face) {
   }
 }
 
+// Soft contact under the bindings, including on slopes in mountain shade.
+export function snowContact(board){
+  const geo=new THREE.CircleGeometry(1,20);
+  geo.rotateX(-Math.PI/2);
+  geo.scale(board?.41:.62,1,1.08);
+  const colors=new Float32Array(geo.attributes.position.count*4).fill(1);
+  for(let i=7;i<colors.length;i+=4)colors[i]=0;
+  geo.setAttribute('color',new THREE.BufferAttribute(colors,4));
+  return new THREE.Mesh(geo,new THREE.MeshBasicMaterial({vertexColors:true,color:0x233d67,
+    transparent:true,opacity:.43,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2}));
+}
+
 // Limb sections run from 0 to 1 along their local Y axis.
 const direction = new THREE.Vector3();
 function span(mesh, from, to) {
@@ -98,23 +127,44 @@ function span(mesh, from, to) {
   mesh.quaternion.setFromUnitVectors(up, direction.normalize());
 }
 
-export function createRider(board = false, jacket = 0xfa4124) {
+export function createRider(board = false, jacket = 0xfa4124, simple = false) {
   const group = new THREE.Group();
-  const material = new THREE.MeshLambertMaterial({vertexColors: true});
+  const material = simple ? new THREE.MeshLambertMaterial({vertexColors:true}) :
+    new THREE.MeshPhongMaterial({vertexColors:true,specular:0x15191e,shininess:12});
   const shell = new THREE.Color(jacket);
   const seam = shell.clone().multiplyScalar(.52);
-  const make = (draw, parent = group) => part(parent, material, draw);
+  const make = (draw, parent = group) => part(parent, material, draw, simple);
 
   const torso = make((loft, face) => {
-    loft([[-.10,.202,.152,navy],[-.045,.22,.163,seam],[0,.226,.166,shell],
-      [.19,.197,.15,shell],[.36,.243,.176,shell],[.46,.262,.153,navy],
-      [.52,.212,.14,navy],[.565,.119,.099]]);
-    loft([[.38,.118,.043,seam,0,.137],[.45,.177,.07,shell,0,.125],
-      [.535,.175,.064,seam,0,.092],[.553,.125,.061,navy,0,.076]]);
-    // White double summit on the back of the jacket.
-    for (const x of [-.055,.042]) {
-      face(white, [x-.071,.22,.149],[x-.027,.22,.155],[x+.024,.294,.16],[x,.335,.166]);
-      face(white, [x,.335,.166],[x-.018,.299,.166],[x+.028,.22,.155],[x+.071,.22,.149]);
+    loft([[-.09,.194,.14,navy],[-.058,.207,.158,seam],[-.035,.211,.16,shell],
+      [.01,.218,.16,shell],[.07,.202,.149,seam],[.082,.208,.15,shell],
+      [.18,.186,.143,shell],[.34,.226,.172,shell],[.445,.244,.157,navy],
+      [.49,.224,.141,navy],[.545,.151,.116],[.553,.115,.104]]);
+    // Gathered hood, storm collar and a compact back protector with chest straps.
+    loft([[.388,.092,.049,seam,0,.155],[.447,.155,.086,shell,0,.134],
+      [.524,.183,.081,seam,0,.091],[.559,.136,.065,navy,0,.074]]);
+    loft([[.49,.143,.128,navy],[.566,.139,.135,seam],[.58,.124,.128,ink],[.624,.104,.096]]);
+    if(!simple){
+      for(const s of [-1,1]){
+        loft([[.11,.021,.022,ink,s*.172,-.055],[.297,.026,.023,navy,s*.139,-.132],
+          [.452,.026,.024,ink,s*.133,-.128],[.513,.026,.084,slate,s*.139,-.048],
+          [.527,.027,.093,navy,s*.14,.009],[.515,.025,.048,ink,s*.142,.094]]);
+        loft([[.07,.022,.023,navy,s*.175,.052],[.131,.026,.026,slate,s*.147,.134],
+          [.25,.03,.044,ink,s*.116,.15],[.456,.028,.04,navy,s*.136,.118]]);
+      }
+      loft([[.049,.091,.053,ink,0,.164],[.086,.143,.077,navy,0,.16],
+        [.18,.156,.085,0x26374a,0,.165],[.36,.144,.08,slate,0,.166],
+        [.424,.113,.053,ink,0,.17],[.435,.087,.048,ink,0,.17]]);
+      loft([[.105,.078,.025,ink,0,.227],[.14,.111,.038,0x304962,0,.222],
+        [.276,.114,.044,navy,0,.218],[.294,.099,.042,slate,0,.218],[.318,.086,.029,ink,0,.218]]);
+      for(const s of [-1,1]){
+        loft([[.128,.01,.009,seam,s*.086,.247],[.272,.009,.009,shell,s*.095,.248],
+          [.309,.012,.008,orange,s*.073,.24]]);
+      }
+      for(const x of [-.024,.018]){
+        face(white,[x-.032,.188,.266],[x-.013,.188,.268],[x+.01,.222,.269],[x,.24,.269]);
+        face(white,[x,.24,.269],[x-.01,.222,.269],[x+.013,.188,.268],[x+.032,.188,.266]);
+      }
     }
     const zip = [[0,-.16],[.19,-.145],[.36,-.17],[.46,-.149],[.52,-.136]];
     for (let i = 1; i < zip.length; i++) {
@@ -122,47 +172,71 @@ export function createRider(board = false, jacket = 0xfa4124) {
       face(navy,[-.008,a,b],[-.008,c,d],[.008,c,d],[.008,a,b]);
     }
     face(white,[-.13,.36,-.156],[-.091,.414,-.162],[-.052,.36,-.17]);
-    loft([[.514,.124,.119,ink],[.63,.105,.102]]);
   });
+  torso.name='Jacket';
   const head = make((loft, face) => {
-    loft([[-.132,.085,.108,ink,0,-.013],[-.068,.14,.15,navy],[-.029,.16,.17,navy],
-      [.03,.173,.185,white],[.088,.157,.165,white],[.14,.112,.128,white],[.165,.052,.065]], 12);
-    loft([[-.047,.149,.174,ink],[.015,.169,.187]], 12);
-    loft([[-.053,.105,.041,ink,0,-.13],[-.028,.137,.057,0xea431a,0,-.134],
-      [.02,.143,.058,0xffad39,0,-.13],[.05,.134,.055,ink,0,-.125],
-      [.059,.139,.04,0,0,-.124]]);
-    for (const x of [-.148,.148]) {
-      loft([[-.092,.024,.048,navy,x],[-.057,.032,.066,ink,x],[.012,.025,.059,navy,x]], 8);
+    loft([[-.139,.074,.09,ink,0,-.014],[-.078,.105,.12,navy],[-.029,.124,.138,ink],
+      [.012,.134,.153,white],[.056,.132,.155,white],[.099,.116,.136,white],
+      [.128,.084,.103,white],[.146,.045,.058,white],[.15,.016,.018]],20);
+    loft([[-.033,.132,.149,ink],[.002,.137,.159,slate],[.014,.136,.157,ink]],20);
+    loft([[-.064,.082,.036,ink,0,-.122],[-.047,.115,.055,0x982844,0,-.121],
+      [-.005,.124,.056,0xff741a,0,-.12],[.012,.123,.055,0xffc64a,0,-.119],
+      [.026,.119,.053,ink,0,-.118],[.036,.109,.043,ink,0,-.119]],18);
+    for (const s of [-1,1]) {
+      loft([[-.093,.018,.036,navy,s*.116],[-.061,.026,.051,ink,s*.119],[.006,.021,.048,navy,s*.116]], 8);
+      if(simple)continue;
+      for(const x of [.029*s,.071*s]){
+        const edge=Math.abs(x)*.28;
+        const y=Math.abs(x)>.05?.127:.145;
+        loft([[y-.019,.012,.047,slate,x,.018],[y-.006,.011,.043,ink,x,.017],[y,.009,.026,ink,x,.019]],8);
+        face(ink,[x-.008,.043,.157-edge],[x+.008,.043,.157-edge],
+          [x+.008,.091,.143-edge],[x-.008,.091,.143-edge]);
+      }
     }
-    for (const x of [-.055,.032]) {
-      face(slate,[x,.054,.174],[x+.024,.054,.174],[x+.024,.086,.162],[x,.086,.162]);
-    }
+    loft([[-.031,.026,.011,slate,0,.156],[.016,.028,.013,ink,0,.158],[.029,.022,.01,ink,0,.156]],8);
   }, torso);
-  head.position.set(0,.686,-.035);
+  head.name='Helmet';
+  head.position.set(0,.672,-.044);
+  if(!simple)head.material=new THREE.MeshPhongMaterial({vertexColors:true,specular:0x627287,shininess:48});
 
   const snowboard = board && make((_, face) => deck(true, face));
   const limbs = [-1, 1].map(side => {
     const gear = board ? snowboard : make((_, face) => deck(false, face));
     const boot = make(loft => {
-      loft([[.031,.094,.199,ink],[.068,.092,.197,slate],[.116,.086,.177,navy],
-        [.164,.081,.12,ink,0,.023],[.23,.085,.099,navy,0,.03]], 8);
-      loft([[.138,.087,.13,ice],[.165,.092,.12,ink]], 8);
+      loft([[.031,.081,.181,ink],[.066,.08,.177,slate],[.102,.074,.164,navy],
+        [.151,.077,.113,ink,0,.023],[.225,.083,.093,navy,0,.03]], 10);
+      loft([[.138,.082,.111,ice],[.161,.084,.103,ink]], 10);
       loft([[.032,.073,.046,navy,0,.147],[.085,.08,.048,orange,0,.145],
         [.115,.068,.035,ink,0,.139],[board ? .237 : .142,.065,.028,navy,0,.132]], 8);
+      if(!simple){
+        loft([[.031,.059,.044,ink,0,-.17],[.065,.072,.041,ice,0,-.163],[.088,.058,.031,navy,0,-.159]]);
+        for(const y of [.105,.186])loft([[y,.086,.103,slate,0,.016],[y+.011,.086,.104,ice,0,.016],
+          [y+.021,.086,.105,ink,0,.016]]);
+      }
     }, gear);
     if (board) {
       boot.position.z = side * .29;
       boot.rotation.y = -Math.PI / 2 - side * .24;
     }
-    const thigh = make(loft => loft([[-.16,.093,.092,navy],[.09,.117,.123,navy],
-      [.63,.133,.137,navy],[1.04,.122,.125]]));
-    const shin = make(loft => loft([[-.022,.113,.126,ink],[.083,.112,.125,navy],
-      [.17,.111,.121,ice],[.22,.11,.119,navy],[.4,.107,.116,navy],
-      [.74,.095,.105,slate],[1.08,.109,.114]]));
-    const sleeve = make(loft => loft([[-.17,.071,.071,seam],[.09,.09,.093,shell],
-      [.53,.095,.099,white],[.68,.1,.101,shell],[1,.107,.108,shell],[1.21,.066,.071]]));
-    const glove = make(loft => loft([[-.28,.05,.058,ink],[-.14,.073,.075,navy],
-      [.14,.071,.074,ink],[.25,.075,.078,shell],[.7,.09,.089,shell],[1.07,.086,.091]]));
+    const thigh = make(loft => {
+      loft([[-.16,.072,.075,navy],[-.03,.095,.107,slate],[.11,.102,.105,navy],
+        [.22,.101,.109,navy],[.57,.108,.122,navy],[.84,.113,.129,navy],[1.08,.107,.123]]);
+      if(!simple)loft([[.33,.019,.062,ink,side*.091],[.37,.025,.073,slate,side*.094],
+        [.62,.024,.075,ink,side*.096],[.65,.022,.073,navy,side*.096],[.69,.019,.068,navy,side*.093]]);
+    });
+    const shin = make(loft => loft([[-.04,.087,.097,ink],[.04,.094,.105,navy],
+      [.09,.097,.107,slate],[.12,.093,.102,navy],[.21,.1,.107,navy],
+      [.39,.088,.099,navy],[.67,.091,.102,navy],[.81,.086,.095,slate],[1.06,.093,.101]]));
+    const sleeve = make(loft => loft([[-.15,.064,.067,seam],[.08,.077,.082,shell],
+      [.19,.081,.082,seam],[.23,.076,.08,shell],[.49,.082,.085,white],[.55,.083,.088,shell],
+      [.76,.091,.094,navy],[.97,.094,.094,navy],[1.16,.076,.078,navy],[1.23,.042,.044]]));
+    sleeve.name='Sleeve';
+    const glove = make(loft => {
+      loft([[-.28,.038,.049,ink],[-.19,.052,.065,navy],[.025,.058,.067,ink],
+        [.14,.054,.06,slate],[.22,.061,.064,ink],[.28,.068,.071,seam],[.32,.072,.073,shell],
+        [.52,.069,.076,shell],[.81,.077,.082,shell],[.97,.072,.077,seam],[1.11,.063,.071]]);
+      if(!simple)loft([[-.13,.017,.024,ink,-side*.05],[.02,.024,.03,slate,-side*.053],[.103,.017,.026,ink,-side*.043]]);
+    });
     gear.name = board ? 'Snowboard' : side<0 ? 'Left ski' : 'Right ski';
     glove.name = side<0 ? 'Left glove' : 'Right glove';
     const pole = !board && make(loft => loft([[0,.008,.008,ink],[.043,.009,.009,ink],
@@ -177,7 +251,7 @@ export function createRider(board = false, jacket = 0xfa4124) {
   const shoulder = new THREE.Vector3(), elbow = new THREE.Vector3(), hand = new THREE.Vector3();
   const target = new THREE.Vector3();
   function pose({time=0, turn=0, tuck=0, brake=0, air=0, grab=0, crash=0, speed=0,
-    grabDir, trickDir}) {
+    grabDir, trickDir, bank=0}) {
     const jump = Math.min(1, air*2.7), glide = Math.min(speed/35,1);
     const edge = turn*(1-jump), carve = Math.abs(edge);
     const tuckIn = tuck*(1-jump)*(1-.56*carve);
@@ -189,7 +263,9 @@ export function createRider(board = false, jacket = 0xfa4124) {
     const end = key.includes('up') ? -1 : key.includes('down') ? 1 : 0;
     const mute = end<0 && side!==0;
     const [tip,twist,roll,hx,hy,hz] = boardGrabs[key];
-    const bounce = (.009*Math.sin(3*time) + .016*Math.sin(11*time)*glide)*(1-jump);
+    const motion=(1-jump)*(1-grab)*(1-crash);
+    const bounce = (.006*Math.sin(3*time) + (.012*Math.sin(11*time)+.008*Math.sin(17*time))*glide)*motion;
+    const plant=board?0:motion*(1-tuckIn)*Math.min(1,speed/3)*(1-glide);
     const crouch = (board ? .17 : .215)*tuckIn + .095*brake + ((board ? .035 : .105)+.08*glide)*carve
       + .13*jump + .055*glide + .10*trick;
     const yaw = mix((board ? -1.02+.18*tuckIn : 0) + edge*.38 - spin*.44,
@@ -198,11 +274,13 @@ export function createRider(board = false, jacket = 0xfa4124) {
     const pitch = mix(-.14 - (board ? .5 : .72)*tuckIn - .16*glide - .14*jump + flip*.20,
       board ? .52*end : end<0 ? -.51 : end>0 ? .15 : -.46,grab);
     const shift = board ? edge*(.17+.16*glide)-.084*tuckIn : edge*(.26+.19*glide);
-    torso.position.set(mix(shift - crash*.51,side*.08,grab),
+    // Let the legs absorb the cross-slope angle while the shoulders stay level.
+    const balance=THREE.MathUtils.clamp(bank,-.45,.45)*motion*(1-.5*carve);
+    torso.position.set(mix(shift - crash*.51,side*.08,grab)+.36*balance,
       mix((board ? .938 : .985)-crouch*(1-crash)+bounce-crash*.55, end ? .74 : .67,grab),
       mix(board ? .04+.07*tuckIn : .10+.19*tuckIn+.06*brake, .03+end*.06,grab));
-    torso.rotation.set(pitch,yaw,lean,'ZXY');
-    head.rotation.set(-pitch*.72, -yaw*.86 - edge*.53, -lean*.34, 'YXZ');
+    torso.rotation.set(pitch,yaw,lean-.77*balance,'ZXY');
+    head.rotation.set(-pitch*.8, -yaw*.86 - edge*.62 + .06*Math.sin(time*1.7)*motion, -lean*.47, 'YXZ');
 
     // Set both skis before a hand reaches for the opposite one on a mute.
     if (board) {
@@ -235,10 +313,11 @@ export function createRider(board = false, jacket = 0xfa4124) {
       span(shin,ankle,knee);
 
       shoulder.set(.216*s,.437,0).applyQuaternion(torso.quaternion).add(torso.position);
-      const lift = .115*jump + .04*carve - s*.145*edge + .21*crash;
-      const spread = board ? .27 : .17+jump*.12-tuckIn*.12;
+      const swing=plant*(s*.095*Math.sin(time*4.1)+s*.115*edge);
+      const lift = .115*jump + .04*carve - s*.125*edge + .21*crash - swing*.24;
+      const spread = board ? .21+.11*carve : .123+.055*carve+jump*.12-tuckIn*.085;
       elbow.set(s*spread,-.27+lift,.092+tuckIn*.12).applyAxisAngle(up,yaw).add(shoulder);
-      hand.set(s*(board ? .205 : .05),-.082+.16*tuckIn+lift,board ? -.19 : -.317)
+      hand.set(s*(board ? .18 : .05),-.116+.16*tuckIn+lift,board ? -.19 : -.297+swing)
         .applyAxisAngle(up,yaw).add(elbow);
       if (tuckIn || trick) {
         const folded = Math.max(tuckIn,trick);
@@ -270,7 +349,7 @@ export function createRider(board = false, jacket = 0xfa4124) {
       span(glove,hand,elbow);
       if (pole) {
         offset.set((.25+.32*jump)*s,-Math.min(.95,hand.y-.03)*(1-.82*jump-.67*tuckIn),
-          .73+.46*glide+.38*jump).setLength(1.24);
+          .73+.46*glide+.38*jump+swing*2.9).setLength(1.24);
         offset.y = Math.max(.02-hand.y,offset.y);
         span(pole,offset.add(hand),hand);
       }
