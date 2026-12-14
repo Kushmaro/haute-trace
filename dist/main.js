@@ -180,8 +180,7 @@ $('board-lift').onclick=rideLift;
 
 // Ride with friends: a shared room code puts everyone on the same mountain.
 const crew=new Crew({onChange:crewHud,onNotice:text=>notice(text,'Ride with friends'),onRace,
-  // Only the caller repeats an open call to a newcomer: receivers credit the call to its sender.
-  onPeer:()=>{ if(race?.mine && race.open(clock()))crew.sendRace?.(race.call(clock(),myName())); }});
+  onPeer:inviteRider,onPeerLeave:removeRider,onLeave:leaveRace});
 const clock=()=>performance.now()/1000;
 const myName=()=>cleanName(prefs.name)||'Rider';
 function notice(text,sub){
@@ -192,6 +191,13 @@ function notice(text,sub){
 // Friend races: one rider calls a race to a lift base below them, everyone who
 // joins lines up at the start and the countdown runs on every device.
 let race=null, lastCount=0;
+function inviteRider(id){
+  const now=clock();
+  if(race?.slot===0 && race.open(now))crew.sendRace(race.invite(id,now),id);
+}
+function removeRider(id){
+  if(race?.remove(id))showResults(true);
+}
 // Messages are keyed by the sender's stable user ID; names are display text.
 function onRace(m,from){
   const now=clock();
@@ -206,7 +212,7 @@ function onRace(m,from){
   }
   if(!race||m.id!==race.id)return;
   if(m.t==='join'){race.add(from,m.name);showResults(true);}
-  else if(m.t==='leave'){race.remove(from);showResults(true);}
+  else if(m.t==='leave')removeRider(from);
   else if(m.t==='result' && race.result(from,+m.time,m.name)){
     notice(race.riders.get(from).name+' finished '+ordinal(race.place(from)),raceTime(+m.time));
     showResults(true);
@@ -223,24 +229,19 @@ function withdraw(){
 }
 function callRace(option){
   withdraw();
-  const now=clock(), heading=Math.atan2(option.fx-run.x,run.z-option.fz);
-  race=new Race({id:raceId(),by:myName(),resort:course.id,x:run.x,z:run.z,yaw:heading,lift:option.lift,
-    name:option.name,fx:option.fx,fz:option.fz,startsIn:COUNTDOWN},now);
-  race.mine=true;
-  crew.sendRace?.(race.call(now,myName()));
-  joinRace();
+  callRaceFrom({...option,resort:course.id,x:run.x,z:run.z,yaw:Math.atan2(option.fx-run.x,run.z-option.fz)});
 }
 async function joinRace(){
-  const now=clock();
-  if(!race||!race.open(now)||race.joined)return;
+  const pending=race;
+  if(!pending?.open(clock())||pending.joined)return;
   let world;
-  try{world=await loadResort(race.resort);}catch{return;}
-  if(!race?.open(clock())||race.joined)return;
+  try{world=await loadResort(pending.resort);}catch{return;}
+  if(race!==pending||!race.open(clock())||race.joined)return;
   if(!resumable(state,run,course,world,view?.scene))start(world);
-  const n=race.add(ME,myName());
+  race.add(ME,myName());
   race.joined=true;lastCount=0;
   $('callout').textContent=$('sub').textContent='';noticeUntil=0;
-  const p=slot(race,n);
+  const p=slot(race);
   run.place(p.x,p.z,p.yaw);
   view.reset();
   crew.sendRace?.({t:'join',id:race.id,name:myName()});
@@ -250,11 +251,8 @@ function leaveRace(){
   if(!race)return;
   if(race.joined&&race.finished===null)crew.sendRace?.({t:'leave',id:race.id});
   race=null;
-}
-// After finishing, Keep riding puts the race away: no gate, no map flag, and
-// the pause menu offers Race friends again. Results stay readable until the next call.
-function putAway(){
-  if(race && race.finished!==null)race.dismissed=true;
+  lastCount=0;
+  resultsOpen=false;
 }
 function raceMenu(){
   const options=finishOptions(course,run.x,run.z,run.altitude);
@@ -299,15 +297,14 @@ function showResults(refresh=false){
     callRaceFrom(old);
   };
   else $('race-close').onclick=close;
-  if(rematch)$('race-new').onclick=()=>{resultsOpen=false;putAway();raceMenu();};
-  $('race-leave').onclick=()=>{if(rematch)putAway();else leaveRace();close();};
+  if(rematch)$('race-new').onclick=()=>{resultsOpen=false;race.dismiss();raceMenu();};
+  $('race-leave').onclick=()=>{if(rematch)race.dismiss();else leaveRace();close();};
 }
 function callRaceFrom(old){
   const now=clock();
   race=new Race({id:raceId(),by:myName(),resort:old.resort,x:old.x,z:old.z,yaw:old.yaw,lift:old.lift,
     name:old.name,fx:old.fx,fz:old.fz,startsIn:COUNTDOWN},now);
-  race.mine=true;
-  crew.sendRace?.(race.call(now,myName()));
+  for(const id of crew.riders.keys())inviteRider(id);
   joinRace();
 }
 let raceLabel='';

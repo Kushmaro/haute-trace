@@ -9,7 +9,7 @@ const grid = read('-elevation.bin');
 const world = makeResort('tignes',{...JSON.parse(read('.json')),buildings:JSON.parse(read('-buildings.json')),
   lakes:JSON.parse(readFileSync(new URL('../dist/data/lakes.json',import.meta.url))).tignes},
   new Int16Array(grid.buffer,grid.byteOffset,grid.byteLength/2));
-const call = (extra={}) => ({t:'start',id:'abc123',by:'Kushmaro',resort:'tignes',x:0,z:0,yaw:0,lift:0,name:'Bollin',fx:0,fz:-400,startsIn:15,...extra});
+const call = (extra={}) => ({t:'start',id:'abc123',by:'Kushmaro',resort:'tignes',x:0,z:0,yaw:0,lift:0,name:'Bollin',fx:0,fz:-400,startsIn:15,slot:1,...extra});
 
 test('finish options are real lift bases below the start, nearest first', () => {
   const run = new FreeRide(world,false);
@@ -26,6 +26,7 @@ test('a race call is validated and the countdown is capped', () => {
   assert.ok(Race.valid(call()));
   assert.ok(!Race.valid(call({x:'nope'})));
   assert.ok(!Race.valid(call({lift:1.5})));
+  for(const slot of [undefined,0,-1,1.5,'1'])assert.ok(!Race.valid(call({slot})));
   const race = new Race(call({startsIn:9999}),100);
   assert.equal(race.startAt,115);
   assert.ok(race.open(110) && !race.open(116));
@@ -54,13 +55,33 @@ test('riders line up apart and the first to cross wins on their own clock', () =
   assert.ok(!race.done());
 });
 
-test('two riders with the same name keep their own slot and time', () => {
+test('simultaneous guests get distinct starts before seeing each other join', () => {
+  const host = new Race(call({slot:undefined}),0);
+  host.add(ME,'Host');
+  const positions = [slot(host)];
+  for (const id of ['peer-a','peer-b']) {
+    const invite = host.invite(id,0);
+    assert.ok(Race.valid(invite));
+    const guest = new Race(invite,0);
+    guest.add('host','Host');
+    guest.add(ME,'Sam');
+    positions.push(slot(guest));
+  }
+  host.add('peer-b','Sam');
+  host.add('peer-a','Sam');
+  host.remove('peer-a');
+  const late = new Race(host.invite('peer-c',8),8);
+  assert.equal(late.startAt,host.startAt);
+  positions.push(slot(late));
+  assert.deepEqual(slot(new Race(host.invite('peer-b',9),9)),positions[2]);
+  for (const [i,p] of positions.entries()) for (const q of positions.slice(0,i))
+    assert.ok(Math.hypot(p.x-q.x,p.z-q.z)>2);
+});
+
+test('two riders with the same name keep their own time', () => {
   const race = new Race(call(),0);
-  const a = race.add('peer-a','Sam'), b = race.add('peer-b','Sam');
-  assert.notEqual(a,b);
-  const pa = slot(race,a), pb = slot(race,b);
-  assert.ok(Math.hypot(pa.x-pb.x,pa.z-pb.z)>2);
-  assert.equal(race.add('peer-a','Sam'),a);              // a repeated join keeps the slot
+  race.add('peer-a','Sam'); race.add('peer-b','Sam'); race.add('peer-a','Sam');
+  assert.equal(race.riders.size,2);
   assert.ok(race.result('peer-a',30));
   assert.ok(race.result('peer-b',31.5));
   assert.deepEqual(race.standings().map(r=>[r.id,r.name,r.time]),[['peer-a','Sam',30],['peer-b','Sam',31.5]]);
@@ -71,6 +92,18 @@ test('two riders with the same name keep their own slot and time', () => {
   assert.ok(again.remove('peer-b'));
   assert.deepEqual(again.standings().map(r=>r.id),['peer-a']);
   assert.ok(again.result('peer-a',40) && !again.remove('peer-a'));
+});
+
+test('Keep riding dismisses a withdrawn or finished race, including during countdown', () => {
+  for(const now of [5,20,40]){
+    const race = new Race(call(),0);
+    race.add(ME,'Sam'); race.joined=true;
+    if(now===40)assert.equal(race.cross({x:0,z:-400},now),25);
+    else assert.ok(race.withdraw());
+    assert.ok(!race.open(now));
+    race.dismiss();
+    assert.ok(race.dismissed);
+  }
 });
 
 test('jumping to the finish cannot post a time, skiing to it still does', () => {

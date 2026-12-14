@@ -126,12 +126,14 @@ export class MountainAudio {
     m.muffle.frequency.setTargetAtTime(500 + 2200 * level, t, 0.25);
     if (level < 0.01) { m.next = t + beat; return; }
     const notes = [55, 55, 65.4, 49];
-    while (m.next < t + 0.2) {
-      const at = Math.max(m.next, t), bar = Math.floor(m.step / 4) % notes.length;
+    // Resume on the current beat without replaying missed beats after a pause.
+    const at = Math.max(m.next, t);
+    if (at < t + 0.2) {
+      const bar = Math.floor(m.step / 4) % notes.length;
       this.tone(m.input, 150, 42, 0.9, 0.24, at);
       this.tone(m.input, notes[bar], notes[bar], 0.22, beat * 0.45, at + beat / 2, 'sawtooth');
       this.hat(m.input, at + beat / 2);
-      m.next += beat;
+      m.next = at + beat;
       m.step++;
     }
   }

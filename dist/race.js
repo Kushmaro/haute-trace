@@ -27,7 +27,7 @@ export const resumable=(state,run,course,world,scene)=>
   !!(scene && run?.free && course===world && (state==='riding'||state==='paused'));
 
 // Riders line up side by side behind the start, alternating left and right.
-export function slot(race,n){
+export function slot(race,n=race.slot){
   const side=n%2?1:-1, row=ceil(n/2);
   const yaw=race.yaw, across=side*row*3.2, back=row*1.5;
   return {x:race.x+cos(yaw)*across-sin(yaw)*back,z:race.z+sin(yaw)*across+cos(yaw)*back,yaw};
@@ -43,27 +43,32 @@ export class Race {
     Object.assign(this,{id:call.id,by:cleanName(call.by)||'Rider',resort:call.resort,x:+call.x,z:+call.z,
       yaw:+call.yaw,lift:call.lift|0,name:String(call.name||'Lift').slice(0,40),fx:+call.fx,fz:+call.fz});
     this.startAt=now+Math.max(0,Math.min(COUNTDOWN,+call.startsIn||0));
+    this.slot=call.slot??0;  // The host starts in the centre.
+    this.slots=new Map();
     this.riders=new Map();   // user ID -> {name, time|null}
     this.joined=false;this.finished=null;this.withdrawn=false;this.dismissed=false;
     this.minTime=hypot(this.fx-this.x,this.fz-this.z)/TOP_SPEED;
   }
   static valid(call){
     return call && typeof call.id==='string' && typeof call.resort==='string' &&
+      Number.isSafeInteger(call.slot) && call.slot>0 &&
       ['x','z','yaw','fx','fz','startsIn'].every(k=>Number.isFinite(call[k])) && Number.isInteger(call.lift);
   }
-  call(now,by){
-    return {t:'start',id:this.id,by,resort:this.resort,x:this.x,z:this.z,yaw:this.yaw,lift:this.lift,
+  // Reserve a position in each invitation. Guests can join simultaneously,
+  // before they have received any of the other riders' messages.
+  invite(id,now){
+    if(!this.slots.has(id))this.slots.set(id,this.slots.size+1);
+    return {t:'start',id:this.id,by:this.by,slot:this.slots.get(id),resort:this.resort,x:this.x,z:this.z,yaw:this.yaw,lift:this.lift,
       name:this.name,fx:this.fx,fz:this.fz,startsIn:Math.max(0,this.startAt-now)};
   }
   countdown(now){return Math.max(0,this.startAt-now);}
-  open(now){return now<this.startAt;}
+  open(now){return !this.withdrawn && !this.dismissed && now<this.startAt;}
   elapsed(now){return Math.max(0,now-this.startAt);}
   left(x,z){return hypot(this.fx-x,this.fz-z);}
-  // Keyed by ID so two riders called Sam keep their own slot and time.
+  // Keyed by ID so two riders called Sam keep their own time.
   add(id,name){
     id=String(id);
     if(!this.riders.has(id))this.riders.set(id,{name:cleanName(name)||'Rider',time:null});
-    return [...this.riders.keys()].indexOf(id);
   }
   remove(id){
     if(this.riders.get(String(id))?.time===null)return this.riders.delete(String(id));
@@ -78,13 +83,15 @@ export class Race {
     this.riders.set(id,r);
     return true;
   }
-  // Moving by map, Go to, restart or resort change ends your run. You stay on
-  // the board as a non-finisher and can no longer post a time.
+  // Moving by map, Go to, restart or resort change ends your run.
   withdraw(){
     if(!this.joined||this.finished!==null)return false;
     this.joined=false;this.withdrawn=true;
     this.riders.delete(ME);
     return true;
+  }
+  dismiss(){
+    if(this.withdrawn||this.finished!==null)this.dismissed=true;
   }
   // Check the finish once per frame. Returns the time on the frame you cross.
   cross(run,now){

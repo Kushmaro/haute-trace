@@ -56,7 +56,7 @@ function fakeNetwork(){
   const rooms=[];
   const joinRoom=(config,name)=>{
     const room={name,left:false,handlers:{},actions:{},
-      makeAction(kind){ const a={sent:[],send:async d=>{a.sent.push(d);},onMessage:f=>{a.receive=f;}}; this.actions[kind]=a; return a; },
+      makeAction(kind){ const a={sent:[],send:async (data,{target}={})=>{a.sent.push({data,target});},onMessage:f=>{a.receive=f;}}; this.actions[kind]=a; return a; },
       onUserJoin(f){this.handlers.join=f;}, onUserLeave(f){this.handlers.leave=f;},
       async leave(){this.left=true;}};
     rooms.push(room);
@@ -64,6 +64,37 @@ function fakeNetwork(){
   };
   return {rooms,joinRoom};
 }
+
+test('switching or leaving a room ends the race on the old connection only', async () => {
+  const net = fakeNetwork(), departures = [];
+  let raceId = null;
+  const crew = new Crew({load:async()=>net,
+    onLeave(){
+      if(raceId)crew.sendRace({t:'leave',id:raceId});
+      raceId=null;
+    },
+    onPeer(userId){if(raceId)crew.sendRace({t:'start',id:raceId},userId);},
+    onPeerLeave:userId=>departures.push(userId)});
+  await crew.join('ONE','Host');
+  raceId='first';
+  const first=net.rooms[0];
+  first.handlers.join({userId:'guest'});
+  await crew.join('TWO','Host');
+  const second=net.rooms[1];
+  second.handlers.join({userId:'other'});
+  assert.deepEqual(first.actions.race.sent,[
+    {data:{t:'start',id:'first'},target:'guest'},
+    {data:{t:'leave',id:'first'},target:undefined}
+  ]);
+  assert.deepEqual(second.actions.race.sent,[]);
+  first.handlers.leave({userId:'guest'});
+  second.handlers.leave({userId:'other'});
+  assert.deepEqual(departures,['other']);
+  raceId='second';
+  crew.leave();
+  assert.equal(raceId,null);
+  assert.deepEqual(second.actions.race.sent,[{data:{t:'leave',id:'second'},target:undefined}]);
+});
 
 test('an unknown grab or trick direction from a peer is dropped and the rider still renders', () => {
   const crew = new Crew();

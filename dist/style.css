@@ -100,7 +100,7 @@ dialog{background:var(--paper);padding:clamp(24px,4vw,47px);color:var(--ink);bor
 dialog[open]{animation:show .18s ease-out}
 @keyframes show{from{opacity:0;transform:translateY(12px)}}
 dialog::backdrop{background:#001b41a8;backdrop-filter:blur(7px)}
-#dismiss{position:absolute;top:17px;right:17px;background:var(--ink);color:white;box-shadow:none;width:36px;height:36px}
+#dismiss{position:absolute;z-index:1;top:17px;right:17px;background:var(--ink);color:white;box-shadow:none;width:36px;height:36px}
 #dismiss:hover{background:var(--red)}
 h2,h3{font:400 clamp(2.15rem,4vw,3rem)/1.2 var(--d);transform:skewX(-8deg);text-transform:uppercase;margin-bottom:20px;letter-spacing:.012em}
 h3{font-size:1.55rem;margin:18px 0 8px}

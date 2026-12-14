@@ -57,10 +57,10 @@ function powder(scene) {
 // wide one for a board, deeper and darker in powder. A ring of quads, so the
 // oldest track gives way to the newest.
 export const TRACK={segments:1600,step:.7,gap:3};
-function tracks(scene){
+export function tracks(scene){
   const {segments}=TRACK, quads=segments*2;
   const positions=new Float32Array(quads*12), colors=new Float32Array(quads*12), index=new Uint32Array(quads*6);
-  for(let q=0;q<quads;q++)index.set([q*4,q*4+2,q*4+1,q*4+1,q*4+2,q*4+3],q*6);
+  for(let q=0;q<quads;q++)index.set([q*4,q*4+1,q*4+2,q*4+1,q*4+3,q*4+2],q*6);
   const geo=new T.BufferGeometry();
   geo.setAttribute('position',new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage));
   geo.setAttribute('color',new T.BufferAttribute(colors,3).setUsage(T.DynamicDrawUsage));

@@ -60,8 +60,9 @@ export function blend(samples,at){
 
 export class Crew {
   // `load` resolves to Trystero; tests pass a stand-in so they never touch the network.
-  constructor({onChange=()=>{},onNotice=()=>{},onRace=()=>{},onPeer=()=>{},load=()=>import('./vendor/trystero.js')}={}){
-    Object.assign(this,{onChange,onNotice,onRace,onPeer,load,room:null,code:'',name:'Rider',riders:new Map(),sent:0,swept:0,
+  constructor({onChange=()=>{},onNotice=()=>{},onRace=()=>{},onPeer=()=>{},onPeerLeave=()=>{},onLeave=()=>{},
+    load=()=>import('./vendor/trystero.js')}={}){
+    Object.assign(this,{onChange,onNotice,onRace,onPeer,onPeerLeave,onLeave,load,room:null,code:'',name:'Rider',riders:new Map(),sent:0,swept:0,
       status:'offline',error:'',attempt:0});
     globalThis.addEventListener?.('pagehide',()=>this.leave());
   }
@@ -94,7 +95,7 @@ export class Crew {
     const current=()=>this.room===room;
     const action=room.makeAction('rider'), race=room.makeAction('race');
     this.send=data=>action.send(data).catch(()=>{});
-    this.sendRace=data=>race.send(data).catch(()=>{});
+    this.sendRace=(data,target)=>race.send(data,{target}).catch(()=>{});
     action.onMessage((data,{userId})=>{ if(current())this.receive(userId,data); });
     race.onMessage((data,{userId})=>{ if(current() && data && typeof data==='object')this.onRace(data,userId); });
     room.onUserJoin(({userId})=>{
@@ -108,6 +109,7 @@ export class Crew {
       if(!current())return;
       const r=this.riders.get(userId);
       this.riders.delete(userId);
+      this.onPeerLeave(userId);
       if(r?.name)this.onNotice(r.name+' left');
       this.onChange();
     });
@@ -122,6 +124,7 @@ export class Crew {
   }
   leave(){
     const room=this.room;
+    this.onLeave();  // Withdraw from the old race while its channel is still available.
     this.attempt++;
     this.room=null;this.send=null;this.sendRace=null;this.riders.clear();this.status='offline';
     room?.leave().catch(()=>{});
