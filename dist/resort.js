@@ -2,6 +2,7 @@ import { RiderMotion } from './freestyle.js';
 import { clamp } from './course.js';
 import { prepareLifts } from './lifts.js';
 import { chalets, placeVenues } from './venues.js';
+import { contains, wallDistance, firstWall, blocksLine } from './footprints.js';
 
 export const resorts={
   tignes:{name:'Tignes', first:'Double M'},
@@ -26,41 +27,10 @@ export async function loadResort(id) {
 const {sin,cos,hypot,floor,atan2,abs,exp,min}=Math;
 const wrap=a=>atan2(sin(a),cos(a));
 const cell=(x,z)=>floor(x/80)+512*floor(z/80);
-// Village streets are mapped as pistes, so a building may stand this close to a centreline.
-const street=4;
-
 // Riders join a lift a few metres behind and beside its base.
 function queue({points:[[x,z],[a,b]]}){
   const yaw=atan2(a-x,z-b);
   return [x-18*sin(yaw)+2.8*cos(yaw),z+18*cos(yaw)+2.8*sin(yaw),yaw];
-}
-
-// Distance from segment p–q to the axis-aligned box |x|<=w, |z|<=d.
-function boxDistance([px,pz],[qx,qz],w,d){
-  let t0=0,t1=1;
-  const dx=qx-px,dz=qz-pz;
-  for(const [delta,offset] of [[-dx,px+w],[dx,w-px],[-dz,pz+d],[dz,d-pz]]){
-    if(!delta){if(offset<0){t0=2;break;}continue;}
-    const t=offset/delta;
-    if(delta<0)t0=Math.max(t0,t);else t1=Math.min(t1,t);
-  }
-  if(t0<=t1)return 0;
-  const toBox=(x,z)=>hypot(Math.max(abs(x)-w,0),Math.max(abs(z)-d,0));
-  const len2=dx*dx+dz*dz||1;
-  const toSegment=(x,z)=>{
-    const t=clamp(((x-px)*dx+(z-pz)*dz)/len2,0,1);
-    return hypot(px+t*dx-x,pz+t*dz-z);
-  };
-  return Math.min(toBox(px,pz),toBox(qx,qz),...[[w,d],[-w,d],[w,-d],[-w,-d]].map(([x,z])=>toSegment(x,z)));
-}
-
-function contains(points,x,z){
-  let inside=false;
-  for(let i=0,j=points.length-1;i<points.length;j=i++){
-    const [a,b]=points[i], [c,d]=points[j];
-    if((b>z)!==(d>z) && x<(c-a)*(z-b)/(d-b)+a) inside=!inside;
-  }
-  return inside;
 }
 
 // Intersect the mapped shorelines with 10 m rows once. Both scenery and the
@@ -151,7 +121,7 @@ export function makeResort(id,data,heights) {
   const stops=new Map(), queues=new Map();
   // Village carpets and tows have no station building to keep clear.
   for(const lift of data.lifts){
-    const reach=['magic_carpet','rope_tow'].includes(lift.type)?12:32;
+    const reach=['magic_carpet','rope_tow'].includes(lift.type)?5:9;
     for(const [x,z] of [lift.points[0],lift.points.at(-1)])insert(stops,{x,z,reach},x-32,z-32,x+32,z+32);
     const [x,z]=queue(lift);
     insert(queues,[x,z],x,z,x,z);
@@ -163,60 +133,58 @@ export function makeResort(id,data,heights) {
       nearest(cables.get(cell(x,z)),x,z,12) || atTerminal(x,z,32));
   };
   function near(grid,{x,z,w,d}){
-    const r=hypot(w,d)+street, found=new Set();
+    const r=hypot(w,d)+2, found=new Set();
     for(let i=floor((x-r)/80);i<=floor((x+r)/80);i++) for(let j=floor((z-r)/80);j<=floor((z+r)/80);j++)
       for(const item of grid.get(i+512*j)||[])found.add(item);
     return [...found];
   }
-  function blocked({x,z,c,s,w,d},{streets,lines,terminals,spots}){
-    const local=(a,b)=>[(a-x)*c-(b-z)*s,(a-x)*s+(b-z)*c];
-    const within=(a,b,limit)=>boxDistance(local(a,b),local(a,b),w,d)<limit;
-    const reaches=(segment,limit)=>boxDistance(local(segment.x,segment.z),
-      local(segment.x+segment.dx,segment.z+segment.dz),w,d)<limit;
-    return streets.some(segment=>reaches(segment,street)) || lines.some(segment=>reaches(segment,12))
-      || terminals.some(p=>within(p.x,p.z,p.reach)) || spots.some(([a,b])=>within(a,b,street))
-      || [-w,0,w].some(u=>[-d,0,d].some(v=>world.area(x+c*u+s*v,z-s*u+c*v)));
-  }
-  // Fitted rectangles overhang notched and stepped façades. Before dropping a
-  // building, pull in the sides that reach a street or lift, by up to a third.
-  function trims(half){
-    const step=Math.max(2,half*.14), result=[];
-    for(let a=0;a<=half*.7;a+=step)for(let b=0;a+b<=half*.7;b+=step)
-      if(half-(a+b)/2>=1.75)result.push([a,b]);
-    return result;
-  }
-  function fit(box){
-    const nearby={streets:near(paths,box),lines:near(cables,box),terminals:near(stops,box),spots:near(queues,box)};
-    if(!blocked(box,nearby))return box;
-    if(blocked({...box,w:0,d:0},nearby))return null;
-    const {x,z,c,s,w,d}=box, candidates=[];
-    for(const [front,back] of trims(w))for(const [left,right] of trims(d)){
-      const u=(back-front)/2, v=(right-left)/2;
-      const width=w-(front+back)/2, depth=d-(left+right)/2;
-      candidates.push({x:x+c*u+s*v,z:z-s*u+c*v,c,s,w:width,d:depth});
-    }
-    candidates.sort((a,b)=>b.w*b.d-a.w*a.d);
-    return candidates.find(candidate=>!blocked(candidate,nearby));
-  }
-  // Keep the playable pistes, lift structures and exits clear where simplified
-  // building envelopes would otherwise extend onto the snow.
+  // Keep the entire footprint. Only omit actual conflicts with a mapped
+  // centreline, station or boarding position, never an estimated piste edge.
   const blocks=new Map();
   world.houses=[];
-  world.houseAt=(x,z,margin=0)=>blocks.get(cell(x,z))?.some(p=>
-    abs((x-p.x)*p.c-(z-p.z)*p.s)<p.w+margin && abs((x-p.x)*p.s+(z-p.z)*p.c)<p.d+margin);
-  const addHouse=([x0,z0,width,depth,angle,height,venue=false])=>{
-    const box=fit({x:x0,z:z0,c:cos(angle),s:sin(angle),w:width/2,d:depth/2});
-    if(!box)return;
-    const {x,z,c,s,w,d}=box;
-    const r=hypot(w,d)+2;
-    const house={x,z,w,d,c,s,height,angle,venue};
-    world.houses.push(house);
-    insert(blocks,house,x-r,z-r,x+r,z+r);
+  world.houseAt=(x,z,margin=0)=>blocks.get(cell(x,z))?.some(h=>
+    abs(x-h.x)<=h.radius+margin && abs(z-h.z)<=h.radius+margin && wallDistance(h,x,z)<=margin);
+  const addHouse=([x,z,width,depth,angle,height,outline])=>{
+    const w=width/2,d=depth/2,c=cos(angle),s=sin(angle),radius=hypot(w,d)+.2;
+    const detailed=Array.isArray(outline);
+    const rings=detailed?outline:[[[-w,-d],[w,-d],[w,d],[-w,d]].map(([u,v])=>[x+c*u+s*v,z-s*u+c*v])];
+    const h={x,z,w,d,c,s,height,angle,radius,rings,detailed,venue:outline===true};
+    if(
+      near(paths,h).some(line=>blocksLine(h,line,1.5)) ||
+      near(cables,h).some(line=>blocksLine(h,line,['magic_carpet','rope_tow'].includes(line.piste.type)?3:8)) ||
+      near(stops,h).some(p=>wallDistance(h,p.x,p.z)<p.reach) ||
+      near(queues,h).some(([a,b])=>wallDistance(h,a,b)<1.5)
+    )return;
+    world.houses.push(h);
+    const r=radius+32;
+    insert(blocks,h,x-r,z-r,x+r,z+r);
   };
   world.buildings.forEach(addHouse);
   // Restaurants and bars whose building is gone get a chalet beside the run.
   const venues=data.venues||[];
   chalets(world,venues,(x,z)=>world.water(x,z)||corridor(x,z)).forEach(addHouse);
+  // The building index includes a 32 m halo, longer than the widest piste
+  // half-width or camera arm. Stop at the first wall, even across a courtyard.
+  world.clearDistance=(x,z,dx,dz,limit,margin=0)=>{
+    const nearby=blocks.get(cell(x,z));
+    if(!nearby)return limit;
+    let reach=limit+margin;
+    for(const h of nearby){
+      if((x-h.x)**2+(z-h.z)**2>(reach+h.radius)**2)continue;
+      reach=firstWall(h,x,z,dx,dz,reach);
+    }
+    return Math.max(0,reach-margin);
+  };
+  world.pisteWidth=(path,x,z)=>path.distance<.001?path.piste.width:
+    world.clearDistance(path.x,path.z,(x-path.x)/path.distance,(z-path.z)/path.distance,path.piste.width,.75);
+  world.behind=(x,z,heading)=>{
+    for(const angle of [0,.8,-.8,1.57,-1.57,Math.PI]){
+      const dx=-sin(heading+angle),dz=cos(heading+angle);
+      const d=world.clearDistance(x,z,dx,dz,6,1);
+      if(d>=2 && !world.houseAt(x+d*dx,z+d*dz,.9))return {x:x+d*dx,z:z+d*dz};
+    }
+    return world.nearest(x,z,32);
+  };
   world.cleared=(x,z)=>world.water(x,z)||world.houseAt(x,z,1.3)||corridor(x,z);
   // Sample actual lines around the terminal. Prefer a nearby downhill exit
   // with enough space behind the rider for the chase camera.
@@ -275,7 +243,8 @@ export class FreeRide extends RiderMotion {
   locate(){
     const {course:c,x,z}=this;
     const path=c.nearest(x,z);
-    this.piste=path && path.distance<=path.piste.width ? path.piste : c.area(x,z);
+    this.piste=path && path.distance<=c.pisteWidth(path,x,z) ? path.piste : c.area(x,z);
+    if(this.piste && c.houseAt(x,z))this.piste=null;
     this.powder=!this.piste||this.piste.surface==='backcountry';
     this.altitude=c.ground(x,z)+this.air;
     if(this.station && this.speed===0)return;

@@ -237,11 +237,12 @@ async function joinRace(){
   let world;
   try{world=await loadResort(pending.resort);}catch{return;}
   if(race!==pending||!race.open(clock())||race.joined)return;
+  const p=slot(race,race.slot,world);
+  if(!p)return notice('No room at the start','Try a wider starting area');
   if(!resumable(state,run,course,world,view?.scene))start(world);
   race.add(ME,myName());
   race.joined=true;lastCount=0;
   $('callout').textContent=$('sub').textContent='';noticeUntil=0;
-  const p=slot(race);
   run.place(p.x,p.z,p.yaw);
   view.reset();
   crew.sendRace?.({t:'join',id:race.id,name:myName()});
@@ -431,11 +432,12 @@ async function goTo(id){
   if(!f?.resort||!f.state)return;
   let world;
   try{world=await loadResort(f.resort);}catch{return;}
+  const {x,z,heading}=f.state;
+  const spot=world.behind(x,z,heading);
+  if(!spot)return;
   withdraw();
   if(!resumable(state,run,course,world,view?.scene))start(world);
-  const {x,z,heading}=f.state;
-  // Arrive a few metres behind them, facing the same way.
-  run.place(x-Math.sin(heading)*6,z+Math.cos(heading)*6,heading);
+  run.place(spot.x,spot.z,heading);
   view.reset();
   if(panel.open)resume();
 }

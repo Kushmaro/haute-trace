@@ -1,5 +1,5 @@
 import * as T from './vendor/three.module.js';
-import { landscapeModels } from './scenery.js';
+import { landscapeModels, footprintGeometry } from './scenery.js';
 import { randomSeed } from './course.js';
 
 const tile=144, horizon=2200, local=740;
@@ -88,6 +88,18 @@ export function createLandscape(world,scene,models) {
     });
   }
   const meshes=Object.values(batches).flat();
+  const neighbourhoods=new Map(), simple=[];
+  for(const house of world.houses){
+    if(!house.detailed){simple.push(house);continue;}
+    const key=Math.floor(house.x/400)+512*Math.floor(house.z/400);
+    if(!neighbourhoods.has(key))neighbourhoods.set(key,[]);
+    neighbourhoods.get(key).push(house);
+  }
+  for(const houses of neighbourhoods.values()){
+    const mesh=new T.Mesh(footprintGeometry(world,houses),material);
+    mesh.castShadow=mesh.receiveShadow=true;
+    scene.add(mesh);
+  }
   const nearby=[];
   world.obstacle=(x,z)=>world.houseAt(x,z)||nearby.some(p=>collides(p,x,z));
   let lastX=Infinity,lastZ=Infinity,patches=new Map();
@@ -98,7 +110,7 @@ export function createLandscape(world,scene,models) {
     nearby.length=0;
     for(const mesh of meshes) mesh.count=0;
 
-    for(const house of world.houses){
+    for(const house of simple){
       const {x:a,z:b,c,s,w,d,height}=house;
       const distance=(x-a)**2+(z-b)**2;
       if(distance>3600**2)continue;

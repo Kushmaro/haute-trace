@@ -13,7 +13,7 @@ const villages={
     ['Bourg-Saint-Maurice',"Funiculaire Les Arcs' Express"]]
 };
 // OpenStreetMap way 963433193, at the foot of the Marmottes and Bois de l'Ours chairlifts.
-const residences={'les-arcs':[['Le Hameau des Oursons','Marmottes',[1226,-908]]]};
+export const residences={'les-arcs':[['Le Hameau des Oursons','Marmottes',[1226,-908]]]};
 
 // Light from the northwest. Cache the relief separately so dragging only redraws the linework.
 function relief(world,cx,cz,spanX,spanZ) {
@@ -56,7 +56,15 @@ function drawLandmarks(ctx,world){
       for(const p of points)water.lineTo(...p);
       water.closePath();
     }
-    for(const [x,z,width,depth,angle] of world.buildings){
+    for(const [x,z,width,depth,angle,,rings] of world.buildings){
+      if(rings){
+        for(const ring of rings){
+          town.moveTo(...ring[0]);
+          for(const point of ring.slice(1))town.lineTo(...point);
+          town.closePath();
+        }
+        continue;
+      }
       const box=new Path2D();
       box.rect(-width/2,-depth/2,width,depth);
       town.addPath(box,new DOMMatrix().translate(x,z).rotate(-angle*180/Math.PI));
@@ -273,7 +281,7 @@ export function mountAtlas(element,world,run,go,close) {
     for(const place of places.filter(p=>p.residence)) {
       const [a,b]=project(place.point);
       dot(ctx,[a,b],6,'#d6336c');
-      boxes.push([a-7,b-7,a+7,b+7]);
+      boxes.unshift([a-7,b-7,a+7,b+7,place.route]);
     }
     // Zoomed in, a residence label takes precedence over its village label.
     const order=scale>.15?[...places].sort((p,q)=>q.residence-p.residence):places;

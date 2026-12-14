@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeResort, FreeRide, liftName } from '../dist/resort.js';
+import { slot, finishOptions } from '../dist/race.js';
+import { footprintGeometry } from '../dist/scenery.js';
+import { Mesh, Raycaster, Vector3 } from '../dist/vendor/three.module.js';
 
 const dt = 1/60;
 function advance(run, seconds, keys = {}) {
@@ -14,24 +17,79 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
   const heights = new Int16Array(grid.buffer, grid.byteOffset, grid.byteLength/2);
   const buildings=JSON.parse(read('-buildings.json'));
   const lakes=JSON.parse(readFileSync(new URL('../dist/data/lakes.json',import.meta.url)))[id];
-  const world = makeResort(id, {...JSON.parse(read('.json')),buildings,lakes}, heights);
+  const venues=JSON.parse(read('-venues.json'));
+  const world = makeResort(id, {...JSON.parse(read('.json')),buildings,lakes,venues}, heights);
 
-  test(id+' · rendered buildings leave the piste network clear',()=>{
+  test(id+' · surveyed walls leave a rideable lane along every mapped piste',()=>{
     assert.ok(world.houses.length>400);
-    for(const house of world.houses)assert.ok(world.houseAt(house.x,house.z));
+    for(const house of world.houses){
+      // The centre of an L-shaped block can be open snow.
+      for(const [x,z] of house.rings[0])assert.ok(world.houseAt(x,z,.01));
+    }
     for(const {points,name} of world.pistes)for(let i=1;i<points.length;i++){
       const [x,z]=points[i-1],[u,v]=points[i];
-      const steps=Math.ceil(Math.hypot(u-x,v-z)/4);
+      const steps=Math.ceil(Math.hypot(u-x,v-z));
       for(let j=0;j<=steps;j++){
         const t=steps?j/steps:0;
-        assert.ok(!world.houseAt(x+t*(u-x),z+t*(v-z)),name);
+        assert.ok(!world.houseAt(x+t*(u-x),z+t*(v-z),1.45),name);
       }
     }
-    if(id!=='les-arcs')return;
-    // Arc 1950's streets are mapped as pistes. Its residences and Le Hameau des Oursons still stand.
-    const village=world.houses.filter(h=>h.x>1250 && h.x<1430 && h.z>-1030 && h.z<-700);
-    assert.ok(village.reduce((area,h)=>area+4*h.w*h.d,0)>18000);
+  });
+
+  test(id+' · all mapped race starts have nine distinct positions outside walls',()=>{
+    for(const piste of world.pistes){
+      const [x,z]=piste.points[0];
+      for(const {fx,fz} of finishOptions(world,x,z,world.ground(x,z))){
+        const race={x,z,yaw:Math.atan2(fx-x,z-fz)}, positions=[];
+        for(let i=0;i<9;i++){
+          const p=slot(race,i,world);
+          assert.ok(p && !world.houseAt(p.x,p.z,1),piste.name+' slot '+i);
+          for(const q of positions)assert.ok(Math.hypot(p.x-q.x,p.z-q.z)>2);
+          positions.push(p);
+        }
+      }
+    }
+  });
+
+  if(id==='les-arcs')test('Arc 1950 keeps its actual buildings and the hotel wings',()=>{
+    const village=buildings.filter(([x,z])=>x>1250&&x<1430&&z>-1030&&z<-700);
+    assert.ok(village.length>=19);
+    for(const row of village)assert.ok(world.houses.some(h=>h.rings===row[6]));
     assert.ok(world.houseAt(1226,-908));
+    assert.ok(world.houseAt(1255,-925));
+    assert.ok(!world.houseAt(1235,-938)); // notch between wings
+    assert.ok(!world.houseAt(1696.866,-640.015)); // Route des Lanchettes
+    const r=new FreeRide(world,false);
+    r.place(22.7163,1546.57,0); // Tuffes: real wall inside estimated width
+    assert.ok(world.houseAt(r.x,r.z));
+    assert.ok(!r.piste);
+  });
+
+  if(id==='les-arcs')test('skis and snowboard can follow all three sections of Rue de la Piste des Étoiles',()=>{
+    const streets=world.pistes.filter(p=>p.name==='Rue de la Piste des Étoiles');
+    assert.equal(streets.length,3);
+    for(const piste of streets)for(const board of [false,true]){
+      const run=new FreeRide({...world,obstacle:world.houseAt},board,undefined,piste);
+      for(const [x,z] of piste.points.slice(1)){
+        for(let i=0;i<60*20 && Math.hypot(x-run.x,z-run.z)>1.5;i++){
+          const angle=Math.atan2(x-run.x,run.z-z)-run.yaw;
+          const error=Math.atan2(Math.sin(angle),Math.cos(angle));
+          const steer=Math.max(-1,Math.min(1,error*2.7));
+          run.step(dt,{steer,brake:run.speed>4||Math.abs(error)>.68,tuck:run.speed<3.6});
+          assert.ok(!world.houseAt(run.x,run.z,1));
+        }
+        assert.ok(Math.hypot(x-run.x,z-run.z)<=1.5);
+      }
+      assert.equal(run.falls,0);
+    }
+  });
+
+  if(id==='tignes')test('Lavachet keeps the passage behind the start clear',()=>{
+    const p=world.pistes.find(p=>p.name.startsWith('Chemin vers le Lavachet'));
+    const r=new FreeRide(world,false,undefined,p);
+    const friend=world.behind(r.x,r.z,r.yaw);
+    assert.ok(!world.houseAt(friend.x,friend.z,1));
+    assert.ok(!world.houseAt(1077.56,-1234.335));
   });
 
   test(id+' · lake outlines agree with local terrain heights',()=>{
@@ -109,6 +167,26 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
     assert.ok(run.speed>0);
   });
 }
+
+test('courtyards are open in the 3D mesh, and only the walled side of a run narrows',()=>{
+  const rings=[[[4,-8],[14,-8],[14,8],[4,8]],[[7,-3],[7,3],[11,3],[11,-3]]];
+  const w=makeResort('tignes',{
+    pistes:[{name:'Double M',level:'easy',points:[[0,50],[0,-50]]}],areas:[],lifts:[],
+    buildings:[[9,0,10,16,0,12,rings]]
+  },new Int16Array(901*901).fill(2100));
+  assert.ok(w.houseAt(5,0));
+  assert.ok(!w.houseAt(9,0));
+  const mesh=new Mesh(footprintGeometry(w,w.houses));
+  const roof=x=>new Raycaster(new Vector3(x,2140,0),new Vector3(0,-1,0)).intersectObject(mesh);
+  assert.ok(roof(5).length);
+  assert.equal(roof(9).length,0);
+  assert.equal(w.pisteWidth(w.nearest(6,0),6,0),3.25);
+  assert.equal(w.pisteWidth(w.nearest(-6,0),-6,0),17);
+  // Neither the chase camera nor a friend can cross the wall into the courtyard.
+  assert.equal(w.clearDistance(0,0,1,0,10,.4),3.6);
+  const friend=w.behind(0,0,-Math.PI/2);
+  assert.ok(friend.x<4 && !w.houseAt(friend.x,friend.z));
+});
 
 // Flat snow isolates rider input from the local steepness of real mountain terrain.
 const flat = makeResort('tignes', {

@@ -271,7 +271,7 @@ export class View {
     const fast=ride?0:paceAt(speed);
     this.pace=init?fast:ease(this.pace,fast,4,dt);
     const strength=this.reduced?0:this.pace;
-    const {back,rise,fov}=lens(ride?0:mode,strength,camera.aspect<.87);
+    const {back:desired,rise,fov}=lens(ride?0:mode,strength,camera.aspect<.87);
     if(ride){
       const size=[1,.72,.82,1.65][mode];
       const px=x-(9*u+6*v)*size,pz=z+(9*v-6*u)*size;
@@ -279,6 +279,7 @@ export class View {
       camera.lookAt(x+u*3,run.altitude+.9,z-v*3);
       this.lean=0;
     }else{
+      const back=run.free&&!helmet?c.clearDistance(x,z,-u,v,desired,.4):desired;
       const px=x-u*back,pz=z+v*back;
       this.camPitch=init?refPitch:ease(this.camPitch,refPitch,helmet?9:7,dt);
       this.camJump=init?0:ease(this.camJump,air*(helmet?1:.64),helmet?20:10,dt);

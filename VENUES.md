@@ -4,8 +4,8 @@ The venue data comes from [OpenStreetMap](https://www.openstreetmap.org/copyrigh
 
 | Extract | Venues | Après-ski | Placed in game |
 | --- | ---: | ---: | ---: |
-| [Tignes](dist/data/tignes-venues.json) | 71 | 15 | 56 |
-| [Les Arcs](dist/data/les-arcs-venues.json) | 100 | 11 | 78 |
+| [Tignes](dist/data/tignes-venues.json) | 71 | 15 | 57 |
+| [Les Arcs](dist/data/les-arcs-venues.json) | 100 | 11 | 82 |
 
 Each row contains `[x, z, kind, name]`, in metres in the [terrain grid](ELEVATION.md). `kind` is `food` for `amenity=restaurant`, `cafe` and `fast_food`, and `party` for `bar`, `pub`, `nightclub` and `biergarten`. La Folie Douce is mapped as a restaurant but is known for its terrace party, so it is the one name-based exception (`APRES` in the extractor). The extract keeps named venues within 250 m of a mapped piste or lift. A venue mapped twice within 12 m keeps its first name.
 
