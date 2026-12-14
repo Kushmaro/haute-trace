@@ -219,6 +219,29 @@ for(const board of [false,true]) {
     assert.ok(Math.abs(run.z+150)<.001);
   });
 
+  test(sport+' · Shift skates up to speed on the flat, and fades out at about 115 km/h', () => {
+    const push=new FreeRide(flat,board), skate=new FreeRide(flat,board);
+    for(const r of [push,skate])r.place(0,-150,Math.PI/2);
+    advance(push,4,{tuck:true});
+    advance(skate,4,{boost:true});
+    assert.ok(skate.speed>push.speed+3,'skating '+skate.speed.toFixed(1)+' beats pushing '+push.speed.toFixed(1));
+    skate.speed=33;
+    advance(skate,2,{boost:true});
+    assert.ok(skate.speed<33,'no endless boost at top speed');
+  });
+
+  test(sport+' · holding the carve key keeps speed through the same turns that skid', () => {
+    const ride=keys=>{
+      const r=new FreeRide(flat,board);
+      r.place(0,-150,Math.PI/2);r.speed=18;
+      for(let i=0;i<4;i++)advance(r,.9,{...keys,steer:i%2?-1:1});
+      return r;
+    };
+    const skid=ride({}), carve=ride({carve:true});
+    assert.ok(carve.speed>skid.speed+1,'carve '+carve.speed.toFixed(1)+' vs skid '+skid.speed.toFixed(1));
+    assert.ok(Math.abs(carve.slip)<Math.abs(skid.slip)+1e-9);
+  });
+
   test(sport+' · braking builds up, holds the rider and fades out on release', () => {
     const run = new FreeRide(flat,board);
     run.place(0,-150,Math.PI/2);

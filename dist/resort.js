@@ -322,9 +322,13 @@ export class FreeRide extends RiderMotion {
     }
     else{
       // Edges bite in over a fraction of a second and let go a little faster.
+      const lock=keys.carve&&!keys.brake?2.6:1;
       const engage=steer && steer*this.turn>=0;
       const rate=engage?(board?4.4:5.4):(board?7.5:9);
-      this.turn+=(steer-this.turn)*(1-exp(-dt*rate));
+      // A locked carve can't be steered tighter than the sidecut allows at speed.
+      const reach=lock>1?clamp(.45+9/Math.max(1,this.speed),.45,1):1;
+      this.turn+=(steer*reach-this.turn)*(1-exp(-dt*rate));
+      this.carving=!!keys.carve&&!keys.brake&&this.speed>6&&abs(this.turn)>.15;
       const yawRate=this.turn*(board?1.88:1.75)/(1+.031*this.speed);
       this.yaw+=yawRate*dt;
       if(this.speed<3)this.heading=this.yaw;
@@ -334,7 +338,9 @@ export class FreeRide extends RiderMotion {
         const lateral=(c.ground(x-rx*5,z-rz*5)-c.ground(x+rx*5,z+rz*5))/10;
         const drift=lateral*.22*Math.max(0,1-abs(this.turn)*3)*dt;
         this.yaw+=drift; this.heading+=drift;
-        const grip=(board?5.6:6.6)*(1+this.speed/15)*(1.2-.45*abs(this.turn));
+        // Holding the carve key locks the edges: the skis follow their own line,
+      // so the turn costs almost no speed, but you can't pivot hard.
+      const grip=(board?5.6:6.6)*(1+this.speed/15)*(1.2-.45*abs(this.turn))*lock;
         this.heading+=wrap(this.yaw-this.heading)*(1-exp(-dt*grip));
       }
       this.slip=wrap(this.yaw-this.heading);
@@ -343,16 +349,19 @@ export class FreeRide extends RiderMotion {
       this.edge+=(lean-this.edge)*(1-exp(-dt*7));
       this.brake=!!keys.brake;
       this.brakeAmount+=((this.brake?1:0)-this.brakeAmount)*(1-exp(-dt*9));
-      this.tuck+=((keys.tuck&&!keys.brake?1:0)-this.tuck)*(1-exp(-dt*5));
+      this.tuck+=(((keys.tuck||keys.boost)&&!keys.brake?1:0)-this.tuck)*(1-exp(-dt*5));
       const resistance=this.powder?.8:this.piste.surface==='mogul'?1.1:0;
       const scrub=abs(sin(this.slip))*(2+this.speed*.35);
-      const drag=.32+resistance+abs(this.turn)*.5+scrub+this.speed**2*(.009-.004*this.tuck);
+      const drag=.32+resistance+abs(this.turn)*(lock>1?.22:.5)+scrub+this.speed**2*(.009-.004*this.tuck);
       // A push sustains a slow traverse over flats and small uphill DEM steps.
-      const accel=10*grade/hypot(1,grade)-drag+(keys.tuck?1.6+Math.max(0,12-2*this.speed):0);
+      // Shift skates: a hard push that fades out by about 115 km/h.
+      const skate=keys.boost&&!keys.brake?Math.max(0,9-.28*this.speed)*(this.powder?.5:1):0;
+      this.skating=skate>0;
+      const accel=10*grade/hypot(1,grade)-drag+(keys.tuck?1.6+Math.max(0,12-2*this.speed):0)+skate;
       // Braking builds over about a quarter second and fades as you let go,
       // up to 20 m/s². Gravity and tuck don't push while the key is held.
       const braking=20*this.brakeAmount;
-      if(this.speed||keys.tuck)this.speed=clamp(this.speed+dt*((this.brake?0:accel)-braking),0,39);
+      if(this.speed||keys.tuck||skate)this.speed=clamp(this.speed+dt*((this.brake?0:accel)-braking),0,39);
       this.jumpInput(dt,keys,grade);
     }
     this.topSpeed=Math.max(this.speed,this.topSpeed);

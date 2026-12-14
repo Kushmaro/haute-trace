@@ -115,13 +115,14 @@ function dot(ctx,[a,b],radius,fill,stroke='#fff',weight=1.6) {
   ctx.beginPath(); ctx.arc(a,b,radius,0,Math.PI*2); ctx.fill(); ctx.stroke();
 }
 
-function rider(ctx,x,z,yaw) {
-  dot(ctx,[x,z],12,'#eb3714','white',2.5);
+function rider(ctx,x,z,yaw,fill='#eb3714',size=12) {
+  dot(ctx,[x,z],size,fill,'white',2.5);
   ctx.save(); ctx.translate(x,z); ctx.rotate(yaw);
   ctx.fillStyle='white'; ctx.beginPath(); ctx.moveTo(0,-8);
   ctx.lineTo(6,6); ctx.lineTo(0,3); ctx.lineTo(-6,6); ctx.fill();
   ctx.restore();
 }
+const hex=color=>'#'+color.toString(16).padStart(6,'0');
 
 export function drawRadar(canvas,world,run,friends=[]) {
   const ctx=canvas.getContext('2d'), {x,z,yaw}=run, scale=80/260;
@@ -156,11 +157,14 @@ export function drawRadar(canvas,world,run,friends=[]) {
       dot(ctx,at,d>245?7:9,'white',ink,2.5);
       ctx.fillStyle=ink;
       for(const [u,v] of [[-4,-4],[0,0],[-4,0],[0,-4]].filter((_,i)=>i<2))ctx.fillRect(at[0]+u,at[1]+v,4,4);
-    }else dot(ctx,at,d>245?5:7,fill,'white',2);
+    }else if(d>245||f.yaw===undefined)dot(ctx,at,5,fill,'white',2);
+    // Close by, the marker turns with them so you can see which way they ride.
+    else{ctx.save();ctx.translate(...at);ctx.scale(.62,.62);rider(ctx,0,0,f.yaw-yaw,fill,11);ctx.restore();}
   }
 }
 
-export function mountAtlas(element,world,run,go,close) {
+// `mates` (optional) lists friends in the room on this mountain and sends you to one.
+export function mountAtlas(element,world,run,go,close,mates=null) {
   const routes=network(world), named=new Map();
   let west=run?.x??Infinity, north=run?.z??Infinity, east=run?.x??-Infinity, south=run?.z??-Infinity;
   for(const r of routes) {
@@ -194,6 +198,7 @@ export function mountAtlas(element,world,run,go,close) {
         <button>Pistes</button><button>Lifts</button>
       </div>
       <label>Start point<select></select></label>
+      <div class="map-friends" hidden></div>
       <div class="map-info"></div>
       <div class="map-actions">
         <button class="slant action"></button>
@@ -215,7 +220,7 @@ export function mountAtlas(element,world,run,go,close) {
     switches.forEach((b,i)=>b.setAttribute('aria-pressed',!!i===lift));
   }
 
-  let width,height,scale,base,terrain,zoom=1,x=cx,z=cz,selected;
+  let width,height,scale,base,terrain,zoom=1,x=cx,z=cz,selected,friend=null,crowd=[];
   const project=([a,b])=>[(a-x)*scale+width/2,(b-z)*scale+height/2];
   const boxes=[];
   function draw() {
@@ -293,6 +298,18 @@ export function mountAtlas(element,world,run,go,close) {
       if(route!==selected && route.name.length<=24 && route.feature.name && route.length*scale>45)
         label(route,project([(a+c)/2,(b+d)/2]),false);
     }
+    // Friends go on top of everything, each with a name you can tap.
+    ctx.font='800 13px Barlow, sans-serif';
+    for(const f of crowd) {
+      const [a,b]=project([f.x,f.z]), mine=f.id===friend;
+      if(a<-20||b<-20||a>width+20||b>height+20) continue;
+      if(mine) dot(ctx,[a,b],17,'#ffbf3088','#ffbf30',2);
+      rider(ctx,a,b,f.yaw,hex(f.color),10);
+      const w=ctx.measureText(f.name).width+14, y=b-26;
+      ctx.fillStyle=mine?ink:hex(f.color); ctx.fillRect(a-w/2,y-10,w,20);
+      ctx.fillStyle='white'; ctx.textAlign='center'; ctx.fillText(f.name,a,y+1);
+      boxes.push([a-Math.max(w/2,14),y-12,a+Math.max(w/2,14),b+14,null,f.id]);
+    }
     const m=[2000,1000,500,200,100,50,20,10].find(d=>d*scale<96)||10;
     ctx.fillStyle=ink; ctx.strokeStyle='white'; ctx.lineWidth=4;
     ctx.strokeText('N',width-19,height-16); ctx.fillText('N',width-19,height-16);
@@ -304,6 +321,7 @@ export function mountAtlas(element,world,run,go,close) {
   }
 
   function choose(route,focus=false) {
+    friend=null;
     if(route.lift!==selected?.lift)showType(route.lift);
     selected=route;
     select.value=route.key;
@@ -329,7 +347,43 @@ export function mountAtlas(element,world,run,go,close) {
     choose(labels.filter(r=>r.lift).sort((r,s)=>distance(r)-distance(s))[0],true);
   });
   select.onchange=()=>choose(named.get(select.value),true);
-  start.onclick=()=>go(selected.feature);
+  start.onclick=()=>friend?mates.go(friend):go(selected.feature);
+  // Pick a friend: the button sends you to them and the card says where they are.
+  function follow(id,focus=false) {
+    const f=crowd.find(f=>f.id===id);
+    if(!f) return;
+    friend=id;
+    const info=find('.map-info');
+    info.textContent=f.name+' · '+(f.lift?'riding '+(f.lift.name||'a lift'):'skiing')+' · '+Math.round(world.ground(f.x,f.z))+' m';
+    info.style.setProperty('--key',hex(f.color));
+    start.textContent='Go to '+f.name;
+    if(focus) { x=f.x; z=f.z; zoom=Math.max(3,zoom); }
+    if(terrain) draw();
+  }
+  const chips=find('.map-friends');
+  let roster='';
+  function refresh() {
+    if(!mates) return;
+    crowd=mates.list();
+    const names=crowd.map(f=>f.id+f.name).join();
+    if(names!==roster) {
+      roster=names;
+      chips.hidden=!crowd.length;
+      chips.replaceChildren(...crowd.map(f=>{
+        const b=document.createElement('button');
+        b.style.setProperty('--mate',hex(f.color));
+        b.textContent=f.name;
+        b.onclick=()=>follow(f.id,true);
+        return b;
+      }));
+    }
+    if(friend && !crowd.some(f=>f.id===friend)) choose(selected);
+    else if(friend) follow(friend);
+    else if(terrain) draw();
+  }
+  refresh();
+  // Friends keep moving while the map is open.
+  const ticker=mates && setInterval(()=>{ if(!canvas.isConnected) return clearInterval(ticker); refresh(); },300);
   if(run) find('.secondary').onclick=close;
   const observer=new ResizeObserver(()=>{
     if(!canvas.isConnected) return observer.disconnect();
@@ -361,6 +415,8 @@ export function mountAtlas(element,world,run,go,close) {
     transform(p,p,Math.exp(-e.deltaY*.002));
   };
   function pick([a,b]) {
+    const mate=boxes.findLast(([l,t,r,d,,id])=>id && a>=l && a<=r && b>=t && b<=d);
+    if(mate) return follow(mate[5]);
     const box=boxes.find(([l,t,r,d,route])=>route && a>=l && a<=r && b>=t && b<=d);
     if(box) return choose(box[4]);
     ctx.save(); ctx.resetTransform();

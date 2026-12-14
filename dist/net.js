@@ -10,6 +10,9 @@ const STALE=6;              // seconds without a message before a rider disappea
 const palette=[0x7d3cff,0x00a86b,0xf2b705,0xe83e8c,0x1f6fff,0x00b3b3,0xff7a00,0x6b8e23];
 const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const direction=d=>typeof d==='string' && Object.hasOwn(moves,d) ? d : '';
+// Quick calls on keys 1 to 4. Only the index travels, so nobody can put text on your screen.
+export const SHOUTS=['Hey!','Follow me','Wait up','Race you!'];
+const HEARD=4;              // seconds a shout stays over the rider
 
 export const roomCode=()=>Array.from({length:5},()=>alphabet[Math.floor(Math.random()*alphabet.length)]).join('');
 export const cleanCode=code=>String(code||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);
@@ -25,14 +28,22 @@ const angular=['yaw','heading'];
 
 // One message describes the rider fully, so a late joiner never waits for a
 // separate hello and a dropped packet never leaves a stale name or board.
-export function snapshot(run,resort,name){
-  if(!run?.free)return {n:name,r:null};
+export function snapshot(run,resort,name,said=null){
+  const shout=said?{sh:said.i,sq:said.seq}:{};
+  if(!run?.free)return {n:name,r:null,...shout};
   const lift=run.ride?run.course.lifts.indexOf(run.ride.lift):-1;
   return {n:name,r:resort,b:run.board?1:0,
     x:round(run.x),z:round(run.z),alt:round(run.altitude),yaw:round(run.yaw,1000),heading:round(run.heading??run.yaw,1000),
     speed:round(run.speed),edge:round(run.edge??run.turn),tuck:round(run.tuck),brake:round(run.brakeAmount??+run.brake),
     air:round(run.air),spin:round(run.spin,1000),flip:round(run.flip,1000),cork:round(run.cork||0,1000),grip:round(run.grip||0),
-    crash:round(run.crash),gd:run.grabDir||'',td:run.trickDir||'',l:lift,lt:round(run.ride?.t||0,10000)};
+    crash:round(run.crash),gd:run.grabDir||'',td:run.trickDir||'',l:lift,lt:round(run.ride?.t||0,10000),...shout};
+}
+
+// Where a friend is on the map: a lift rider is where their chair is, not where they boarded.
+export function placeOf(world,s){
+  const lift=s.l>=0?world.lifts[s.l]:null;
+  if(lift?.at){const p=lift.at(s.lt);return {x:p.x,z:p.z,yaw:p.yaw,lift};}
+  return {x:s.x,z:s.z,yaw:s.heading,lift:null};
 }
 
 // Interpolate between the two messages around the render time. Discrete
@@ -60,10 +71,10 @@ export function blend(samples,at){
 
 export class Crew {
   // `load` resolves to Trystero; tests pass a stand-in so they never touch the network.
-  constructor({onChange=()=>{},onNotice=()=>{},onRace=()=>{},onPeer=()=>{},onPeerLeave=()=>{},onLeave=()=>{},
+  constructor({onChange=()=>{},onNotice=()=>{},onRace=()=>{},onPeer=()=>{},onPeerLeave=()=>{},onLeave=()=>{},onShout=()=>{},
     load=()=>import('./vendor/trystero.js')}={}){
-    Object.assign(this,{onChange,onNotice,onRace,onPeer,onPeerLeave,onLeave,load,room:null,code:'',name:'Rider',riders:new Map(),sent:0,swept:0,
-      status:'offline',error:'',attempt:0});
+    Object.assign(this,{onChange,onNotice,onRace,onPeer,onPeerLeave,onLeave,onShout,load,room:null,code:'',name:'Rider',riders:new Map(),sent:0,swept:0,
+      status:'offline',error:'',attempt:0,said:null,seq:0});
     globalThis.addEventListener?.('pagehide',()=>this.leave());
   }
   // One rule for the list, the count, Go to and the slope: a rider is here
@@ -144,6 +155,14 @@ export class Crew {
     rider.board=!!data.b;
     rider.resort=typeof data.r==='string'?data.r:null;
     rider.heard=now;
+    // The newest shout rides along in every message; a new number means a new shout.
+    // A rider who was away (or just arrived) only shows shouts made after this moment.
+    const seq=Number.isInteger(data.sq)?data.sq:0;
+    if(!fresh && seq!==rider.seq && SHOUTS[data.sh]){
+      rider.shout={text:SHOUTS[data.sh],at:now};
+      this.onShout(name,SHOUTS[data.sh],id);
+    }
+    rider.seq=seq;
     if(rider.resort){
       const sample={at:now};
       for(const k of [...numeric,...angular])sample[k]=Number.isFinite(data[k])?data[k]:0;
@@ -175,7 +194,14 @@ export class Crew {
     }
     if(!this.send || now-this.sent<RATE)return;
     this.sent=now;
-    this.send(snapshot(run,resort,this.name));
+    this.send(snapshot(run,resort,this.name,this.said));
+  }
+  // Send one of the quick calls. It goes out with the next message, within a twelfth of a second.
+  shout(i,now=performance.now()/1000){
+    if(!SHOUTS[i]||!this.room||now-(this.said?.at??-9)<1)return false;
+    this.said={i,seq:++this.seq,at:now};
+    this.sent=0;
+    return true;
   }
   // Remote riders on this resort, each blended to the render time.
   visible(resort,now=performance.now()/1000){
@@ -183,7 +209,8 @@ export class Crew {
     for(const r of this.riders.values()){
       if(!this.live(r,now) || r.resort!==resort)continue;
       const state=blend(r.samples,now-DELAY);
-      if(state)out.push({id:r.id,name:r.name,board:r.board,color:r.color,state});
+      const say=r.shout && now-r.shout.at<HEARD ? r.shout.text : '';
+      if(state)out.push({id:r.id,name:r.name,board:r.board,color:r.color,state,say});
     }
     return out;
   }

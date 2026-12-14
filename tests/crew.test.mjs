@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Crew, blend, snapshot, cleanCode, cleanName } from '../dist/net.js';
+import { Crew, blend, snapshot, cleanCode, cleanName, placeOf, SHOUTS } from '../dist/net.js';
 import { createRider } from '../dist/rider.js';
 import { makeResort, FreeRide } from '../dist/resort.js';
 
@@ -173,4 +173,31 @@ test('the list, count, map and Go to agree on who is here, and redraw only on re
   assert.equal(crew.visible('tignes',9).length,0);
   crew.receive('peer',{n:'Dany',r:'tignes',x:2,z:0,l:-1},9.5);  // back
   assert.equal(crew.list(9.5).length,1);
+});
+
+test('a shout shows once over the rider, survives repeats of the same message and never replays for a newcomer', () => {
+  const heard=[];
+  const crew=new Crew({onShout:(name,text)=>heard.push(name+': '+text),load:async()=>({})});
+  const msg=(sq,sh)=>({n:'Dana',r:'tignes',x:0,z:0,l:-1,sq,sh});
+  crew.receive('a',msg(4,1),0);          // joined mid-shout: no replay
+  assert.deepEqual(heard,[]);
+  crew.receive('a',msg(5,2),.1);
+  crew.receive('a',msg(5,2),.2);         // same shout repeated in the next message
+  assert.deepEqual(heard,['Dana: '+SHOUTS[2]]);
+  assert.equal(crew.visible('tignes',.3)[0].say,SHOUTS[2]);
+  assert.equal(crew.visible('tignes',4.5)[0]?.say||'',''); // fades after a few seconds (rider is stale by then too)
+  crew.receive('a',{...msg(6,'<b>x</b>')},.4);
+  assert.equal(heard.length,1,'only known shouts are shown');
+  const me=new Crew({load:async()=>({})});
+  assert.equal(me.shout(0,1),false,'no shouting outside a room');
+  me.room={};
+  assert.ok(me.shout(0,1)); assert.equal(me.shout(1,1.5),false,'one shout a second');
+  assert.deepEqual([snapshot(null,'tignes','K',me.said).sq,snapshot(null,'tignes','K',me.said).sh],[1,0]);
+});
+
+test('on the map a lift rider is where their chair is', () => {
+  const s={x:0,z:0,heading:0,l:0,lt:.5};
+  assert.deepEqual(placeOf({lifts:[]},{...s,l:-1,x:3,z:4,heading:1}),{x:3,z:4,yaw:1,lift:null});
+  const lift={name:'Chair',at:t=>({x:0,z:-500*t,yaw:0})};
+  assert.equal(placeOf({lifts:[lift]},s).z,-250);
 });

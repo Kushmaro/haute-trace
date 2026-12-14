@@ -33,6 +33,7 @@ export function readControls(keys,pads){
     tuck:!!(down('W')||!usingArrows&&y<0),
     brake:!!(down('S')||!usingArrows&&y>0),
     jump:keys.has('Space'),flip:down('Back')-down('Front'),
+    boost:keys.has('Boost'),carve:keys.has('Carve'),
     trickDir:pads.Trick || (trick?dir:''),
     grabDir:pads.Grab || (grab?dir:''),
     grab

@@ -286,7 +286,7 @@ export function createRider(board = false, jacket = 0xfa4124, simple = false) {
     if (board) {
       const bank = mix(-(.28+.26*glide)*edge,roll,grab);
       snowboard.rotation.set(mix(.13*jump-.13*flip,tip,grab),
-        mix(-.14-.45*brake+.34*spin,twist,grab),bank,'YXZ');
+        mix(-.45*brake+.34*spin,twist,grab),bank,'YXZ');
       const raise = !end || key==='down-left' ? .32 : side ? .22 : .17;
       snowboard.position.y = mix(.16*Math.abs(Math.sin(bank))+.10*jump,raise,grab);
     } else for (const {side:s,gear} of limbs) {

@@ -66,3 +66,11 @@ for (const board of [false,true]) {
     }
   });
 }
+
+test('Snowboard · riding straight, the board points along the track; braking turns it across', () => {
+  const {pose,equipment:[deck]} = createRider(true);
+  pose({speed:20,time:1});
+  assert.ok(Math.abs(deck.rotation.y)<1e-9,'straight board, not '+deck.rotation.y);
+  pose({speed:20,time:1,brake:1});
+  assert.ok(deck.rotation.y<-.4);
+});

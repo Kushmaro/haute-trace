@@ -8,7 +8,7 @@ import { MountainAudio } from './audio.js';
 import { View } from './view.js';
 import { maxRiders } from './traffic.js';
 import { record, playback } from './ghost.js';
-import { Crew, roomCode, cleanCode, cleanName, inviteLink } from './net.js';
+import { Crew, roomCode, cleanCode, cleanName, inviteLink, placeOf, SHOUTS } from './net.js';
 import { partyLevel } from './venues.js';
 import { Race, raceId, finishOptions, slot, raceTime, ordinal, resumable, COUNTDOWN, ME } from './race.js';
 
@@ -131,7 +131,8 @@ async function mountainMap(id=resortId){
   catch{target.textContent='Map download failed. Select a resort to retry.';return;}
   if(!target.isConnected||!panel.open)return;
   const live=riding && run.course===world;
-  mountAtlas(target,world,live?run:null,feature=>start(world,feature),leave);
+  const mates=crew.room?{list:()=>crew.visible(world.id).map(o=>({id:o.id,name:o.name,color:o.color,...placeOf(world,o.state)})),go:goTo}:null;
+  mountAtlas(target,world,live?run:null,feature=>start(world,feature),leave,mates);
 }
 
 async function startFree(){
@@ -161,8 +162,9 @@ let hintHtml='';
 function hints(standing,available){
   const html=run.crash?k('R')+' Back to the piste':
     available?k('E')+' Ride the lift'+k('←','→')+' Carve':
-    standing?k('↑')+' Push off'+k('←','→')+' Turn'+k('M')+' Map':
+    standing?k('↑')+' Push off'+k('Shift')+' Skate'+k('←','→')+' Turn'+k('M')+' Map':
     !run.piste?k('←','→')+' Carve'+k('Space')+' Jump'+k('R')+' Back to piste':
+    run.time<40?k('←','→')+' Turn'+k('V')+' Hold to carve'+k('Shift')+' Skate'+k('↓')+' Brake':
     k('←','→')+' Carve'+k('↓')+' Brake'+k('Space')+' Jump'+k('Esc')+' Menu';
   if(html!==hintHtml){hintHtml=html;$('hints').innerHTML=html;}
   $('hints').style.opacity=run.time<45||standing||available||!run.piste?1:.7;
@@ -171,13 +173,14 @@ function hints(standing,available){
 // First rides: short tips, one at a time, each shown once (Show the tips again resets them).
 const touchUI=()=>matchMedia('(max-width:860px),(pointer:coarse)').matches;
 const tips=[
-  {id:'push',when:()=>!run.speed&&!run.ride&&run.time>1.5,keys:'Press ↑ to push off. Hold it to keep going over flat ground.',touch:'Tap Push to get going. Hold it over flat ground.'},
-  {id:'carve',when:()=>run.speed>8&&run.time>4,keys:'← → to turn. Gentle turns carve and keep your speed, hard ones skid and slow you down.',touch:'Hold ‹ › to turn. Gentle turns carve, hard ones skid and slow you down.'},
+  {id:'push',when:()=>!run.speed&&!run.ride&&run.time>1.5,keys:'Press ↑ to push off, or hold Shift to skate and pick up speed fast.',touch:'Tap Push to get going. Hold it over flat ground.'},
+  {id:'carve',when:()=>run.speed>8&&run.time>4,keys:'← → to turn. Hard turns skid and slow you down. Hold V to lock your edges and carve clean, keeping your speed.',touch:'Hold ‹ › to turn. Gentle turns carve, hard ones skid and slow you down.'},
   {id:'brake',when:()=>run.speed>24,keys:'Going fast? Hold ↓ to brake.',touch:'Going fast? Hold Brake.'},
   {id:'lift',when:()=>!!run.station&&!run.ride,keys:'You are at a lift. Press E to ride it to the top.',touch:'You are at a lift. Tap Ride to go up.'},
   {id:'powder',when:()=>!run.piste&&run.speed>4&&run.time>6,keys:'Off piste the powder is deep and slow. R takes you back to the nearest piste.',touch:'Off piste the powder is deep and slow. Steer back to a marked piste.'},
   {id:'jump',when:()=>run.time>35&&run.piste,keys:'Hold Space to charge a jump, then Z or X with an arrow for a trick.',touch:'Hold Jump to charge, then drag Trick or Grab for a trick.'},
   {id:'map',when:()=>run.time>60,keys:'M opens the mountain map. Pick any lift or piste to go there.',touch:'Tap the map to go to any lift or piste.'},
+  {id:'shout',when:()=>crew.size>0&&run.time>8,keys:'Keys 1 to 4 shout to your friends: Hey, Follow me, Wait up, Race you. M shows where they are.',touch:'Pause, then Friends to shout to your crew. The map shows where they are.'},
   {id:'friends',when:()=>run.time>90&&crew.status==='offline',keys:'Press F to ride with friends, then J to race them.',touch:'Pause, then Ride with friends to invite people.'},
   {id:'venue',when:()=>venueNear(),text:()=>{const v=venueNear();return v.name+' is a real '+(v.kind==='party'?'après-ski bar':'mountain restaurant')+' in '+course.name+'.';}},
 ];
@@ -247,7 +250,7 @@ function freeHud(){
   touch[3].textContent=standing?'Push':'Tuck';
   document.body.classList.toggle('on-lift',!!ride);
   if(run.time>=radarTime){
-    const marks=view.others.map(o=>({x:o.state.x,z:o.state.z,color:o.color}));
+    const marks=view.others.map(o=>({...placeOf(course,o.state),color:o.color}));
     if(race && !race.dismissed && race.resort===course.id && (race.joined||race.open(clock())))marks.push({x:race.fx,z:race.fz,color:0xffffff,finish:true});
     drawRadar($('radar'),course,run,marks);
     radarTime=run.time+.09;
@@ -257,7 +260,12 @@ $('board-lift').onclick=rideLift;
 
 // Ride with friends: a shared room code puts everyone on the same mountain.
 const crew=new Crew({onChange:crewHud,onNotice:text=>notice(text,'Ride with friends'),onRace,
-  onPeer:inviteRider,onPeerLeave:removeRider,onLeave:leaveRace});
+  onPeer:inviteRider,onPeerLeave:removeRider,onLeave:leaveRace,onShout:(name,text)=>notice(name+': '+text,'Shout back with 1 to 4')});
+// Keys 1 to 4 shout to the room; you see your own shout as a callout too.
+function shout(i){
+  if(!crew.room||!crew.size||!crew.shout(i))return;
+  if(state==='riding'&&run)signal('click','You: '+SHOUTS[i],'Sent to '+crew.size+(crew.size>1?' friends':' friend'));
+}
 const clock=()=>performance.now()/1000;
 const myName=()=>cleanName(prefs.name)||'Rider';
 function notice(text,sub){
@@ -470,7 +478,9 @@ function friends(){
     '<div id="crew-status" class="caption"></div><div id="crew-list"></div>'+
     action('crew-join',live?'Switch room':'Join room')+
     '<div class="actions"><button id="crew-copy" class="secondary" data-hotkey="C">Copy invite link</button>'+
-    (live?'<button id="crew-leave" class="secondary" data-hotkey="L">Leave room</button>':'<button id="crew-new" class="secondary" data-hotkey="N">New code</button>')+'</div>',leave);
+    (live?'<button id="crew-leave" class="secondary" data-hotkey="L">Leave room</button>':'<button id="crew-new" class="secondary" data-hotkey="N">New code</button>')+'</div>'+
+    (live&&crew.size&&paused()?'<div class="shouts">'+SHOUTS.map((t,i)=>'<button class="secondary" data-shout="'+i+'" data-hotkey="'+(i+1)+'">'+t+'</button>').join('')+'</div>':''),leave);
+  for(const b of panel.querySelectorAll('[data-shout]'))b.onclick=()=>{shout(+b.dataset.shout);resume();};
   const name=$('crew-name'), code=$('crew-code'), status=$('crew-status');
   name.value=prefs.name||'';
   code.value=crew.code||prefs.room||roomCode();
@@ -529,7 +539,7 @@ $('push').onclick=()=>{if(state==='riding')run.speed=6;};
 
 
 function help(){
-  const controls=[['Carve','← →','A D'],['Push or tuck','↑','W'],['Brake','↓','S'],['Charge, release to jump','Space'],['Trick + arrows','Z'],['Grab + arrows','X'],['Board lift or skip ride','E'],['Camera or map','C','M'],['Back to the piste or pause','R','Esc'],['Ride with friends or race them','F','J'],['This guide','H']];
+  const controls=[['Turn','← →','A D'],['Hold for a clean carve','V'],['Push or tuck','↑','W'],['Skate to speed up','Shift'],['Brake','↓','S'],['Charge, release to jump','Space'],['Trick + arrows','Z'],['Grab + arrows','X'],['Board lift or skip ride','E'],['Camera or map','C','M'],['Back to the piste or pause','R','Esc'],['Ride with friends or race them','F','J'],['Shout to friends','1–4'],['This guide','H']];
   const guide=controls.map(([name,...buttons])=>'<div class="control">'+name+'<span>'+buttons.map(s=>'<kbd>'+s+'</kbd>').join('')+'</span></div>').join('');
   const table=Object.values(moves).map(([arrow,trick,deck,skis])=>
     '<tr><td>'+arrow+'</td><td>'+trick+'</td><td>'+(board?deck:skis)+'</td></tr>').join('');
@@ -543,7 +553,7 @@ function help(){
     <p>Combine moves by pressing Z + ←, then X + ↑ for a left 360 with a nose grab. Land upright to score.</p>
     <p><b>Touch</b> · Hold Jump and drag Trick or Grab in any direction. Release Jump to take off.</p>
     <h3>With friends</h3>
-    <p>Press F, or With friends on the main menu, and send the invite link. Everyone with the same room code rides the same mountain. Press J to race: pick a lift below you as the finish, and everyone gets 15 seconds to join.</p>
+    <p>Press F, or With friends on the main menu, and send the invite link. Everyone with the same room code rides the same mountain. Press J to race: pick a lift below you as the finish, and everyone gets 15 seconds to join. Keys 1 to 4 shout Hey, Follow me, Wait up or Race you. Friends show on the map (M) and the minimap, and an arrow at the edge of the screen points to anyone out of sight. Tap a friend on the map to go to them.</p>
     <h3>On the mountain</h3>
     <p>Restaurants and après-ski bars are the real ones, where they really are. In menus, the letter on a button is its shortcut, and the arrow keys move between buttons.</p></div>
     </div>`+action('okay','Got it')+'<div class="actions"><button id="tips-again" class="secondary">Show the tips again</button></div>',leave,true);
@@ -723,12 +733,12 @@ function hud(){
 
 const keyNames={ArrowLeft:'Left',ArrowRight:'Right',ArrowUp:'Up',ArrowDown:'Down',
   KeyA:'A',KeyD:'D',KeyW:'W',KeyS:'S',Space:'Space',KeyX:'Grab',KeyG:'Grab',
-  KeyZ:'Trick',KeyT:'Trick',KeyQ:'Back',KeyE:'Front'};
+  KeyZ:'Trick',KeyT:'Trick',KeyQ:'Back',KeyE:'Front',ShiftLeft:'Boost',ShiftRight:'Boost',KeyV:'Carve'};
 function press(key){
   if(race?.joined && race.open(clock()))return;
   if(run.free && key==='Front' && !run.air)return rideLift();
   if(run.free && !run.speed && !run.ride && !run.crash && !run.air &&
-     (key==='W'||key==='Up'&&!keys.has('Trick')&&!keys.has('Grab')))run.speed=4;
+     (key==='W'||key==='Boost'||key==='Up'&&!keys.has('Trick')&&!keys.has('Grab')))run.speed=4;
   keys.add(key);
   if(key==='Space' && state==='riding' && !run.air && !run.crash && !run.ride && (run.free||run.speed>=5)){
     run.previousJump=true; run.charge=Math.max(run.charge,.01);
@@ -784,6 +794,7 @@ window.addEventListener('keydown',e=>{
   }
   if(e.code==='KeyM')map();
   if(e.code==='KeyR'&&state==='riding'){run.recover();view.reset();}
+  if(/^Digit[1-4]$/.test(e.code)&&run.free)shout(+e.code[5]-1);
 });
 window.addEventListener('keyup',e=>keys.delete(keyNames[e.code]));
 for(const button of touch){
@@ -863,5 +874,39 @@ function frame(now) {
   raceHud();
   const ghost=best && !prefs.hideGhost && playback(best,run.time,course);
   view.draw(run,dt,mode,ghost);
+  edges();
 }
 requestAnimationFrame(frame);
+
+// Friends out of sight get an arrow at the edge of the screen pointing the way.
+const pins=new Map();
+function edges(){
+  const box=$('mates'), cam=view.camera, seen=new Set();
+  const w=innerWidth, h=innerHeight, m=46;
+  for(const o of view.others){
+    const p=placeOf(course,o.state);
+    const v=cam.position.clone().set(p.x,course.ground(p.x,p.z)+2,p.z).applyMatrix4(cam.matrixWorldInverse);
+    const behind=v.z>0, fx=cam.projectionMatrix.elements[0], fy=cam.projectionMatrix.elements[5];
+    let sx=v.x*fx/-v.z, sy=v.y*fy/-v.z;
+    if(!behind && Math.abs(sx)<.92 && Math.abs(sy)<.88)continue;
+    // Behind you: point along the ground toward them, from the bottom of the screen.
+    if(behind){sx=v.x;sy=-Math.abs(v.z)*.6-Math.abs(v.y);}
+    // Keep clear of the controls along the bottom (touch buttons or the hint bar).
+    const top=70, bottom=h-(touchUI()?200:120), cy=(top+bottom)/2;
+    const ang=Math.atan2(-sy*h,sx*w), half=[w/2-m,(bottom-top)/2];
+    const t=Math.min(half[0]/Math.abs(Math.cos(ang)||1e-6),half[1]/Math.abs(Math.sin(ang)||1e-6));
+    let pin=pins.get(o.id);
+    if(!pin){
+      pin=document.createElement('div');pin.className='mate-pin';
+      pin.innerHTML='<i></i><span></span>';
+      box.append(pin);pins.set(o.id,pin);
+    }
+    seen.add(o.id);
+    const d=Math.hypot(p.x-run.x,p.z-run.z);
+    const text=o.name+' · '+(d<1000?Math.round(d/10)*10+' m':(d/1000).toFixed(1)+' km');
+    if(pin.dataset.text!==text){pin.dataset.text=text;pin.lastChild.textContent=text;pin.style.setProperty('--mate','#'+o.color.toString(16).padStart(6,'0'));}
+    pin.style.transform='translate('+(w/2+Math.cos(ang)*t)+'px,'+(cy+Math.sin(ang)*t)+'px) translate(-50%,-50%)';
+    pin.firstChild.style.transform='rotate('+ang+'rad)';
+  }
+  for(const [id,pin] of pins)if(!seen.has(id)){pin.remove();pins.delete(id);}
+}
