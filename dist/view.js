@@ -80,6 +80,7 @@ export class View {
     this.noise?.dispose();
     this.ghost=null;
     this.crew=new Map();
+    this.gate=null;
     const resources=new Set();
     for(const scene of [this.scene,this.tunnel?.scene])scene?.traverse(o=>{
       if(o.isInstancedMesh) o.dispose();
@@ -274,6 +275,44 @@ export class View {
     for(const [id,m] of this.crew)if(!seen.has(id)){this.dropMate(m);this.crew.delete(id);}
   }
 
+  // A chequered finish arch across the line from the start, at the lift base.
+  drawGate(run){
+    const race=this.race, want=race && race.resort===run.course.id ? race.id : null;
+    if(this.gate?.id===want)return;
+    if(this.gate){
+      this.scene.remove(this.gate.group);
+      this.gate.group.traverse(n=>{n.geometry?.dispose();n.material?.map?.dispose();n.material?.dispose();});
+      this.gate=null;
+    }
+    if(!want)return;
+    const c=run.course, group=new T.Group(), width=22;
+    const across=race.heading()+Math.PI/2, ax=Math.sin(across), az=-Math.cos(across);
+    const pole=new T.MeshLambertMaterial({color:0xff3914});
+    const canvas=document.createElement('canvas');
+    canvas.width=512;canvas.height=64;
+    const ctx=canvas.getContext('2d');
+    for(let i=0;i<32;i++)for(let j=0;j<4;j++){ctx.fillStyle=(i+j)%2?'#071323':'#fffcf1';ctx.fillRect(i*16,j*16,16,16);}
+    ctx.fillStyle='#ff3914';ctx.fillRect(176,6,160,52);
+    ctx.fillStyle='#fffcf1';ctx.font='400 40px Anton, Impact, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText('FINISH',256,34);
+    const map=new T.CanvasTexture(canvas);
+    map.colorSpace=T.SRGBColorSpace;
+    let top=-Infinity;
+    for(const side of [-1,1]){
+      const x=race.fx+ax*side*width/2, z=race.fz+az*side*width/2, y=c.ground(x,z);
+      const post=new T.Mesh(new T.CylinderGeometry(.16,.2,8.4,8),pole);
+      post.position.set(x,y+4.2,z);
+      group.add(post);
+      top=Math.max(top,y+7.6);
+    }
+    const banner=new T.Mesh(new T.PlaneGeometry(width,2.75),new T.MeshBasicMaterial({map,side:T.DoubleSide}));
+    banner.position.set(race.fx,top,race.fz);
+    banner.rotation.y=-race.heading();
+    group.add(banner);
+    this.scene.add(group);
+    this.gate={id:want,group};
+  }
+
   drawFree(run,dt,mode){
     const {x,z,yaw,ride,air,course:c}=run;
     if(ride?.lift.underground){
@@ -302,6 +341,7 @@ export class View {
     }
     this.pose(run);
     this.drawCrew(run,this.others);
+    this.drawGate(run);
     this.spray(run,y,dt);
     sun.target.position.set(x+fx*10,run.altitude-3,z+fz*10);
     sun.position.copy(this.lightOffset).add(sun.target.position);

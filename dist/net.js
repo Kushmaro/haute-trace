@@ -56,8 +56,8 @@ export function blend(samples,at){
 }
 
 export class Crew {
-  constructor({onChange=()=>{},onNotice=()=>{}}={}){
-    Object.assign(this,{onChange,onNotice,room:null,code:'',name:'Rider',riders:new Map(),sent:0,status:'offline'});
+  constructor({onChange=()=>{},onNotice=()=>{},onRace=()=>{},onPeer=()=>{}}={}){
+    Object.assign(this,{onChange,onNotice,onRace,onPeer,room:null,code:'',name:'Rider',riders:new Map(),sent:0,status:'offline'});
     addEventListener('pagehide',()=>this.leave());
   }
   get size(){return [...this.riders.values()].filter(r=>r.name).length;}
@@ -75,9 +75,13 @@ export class Crew {
     const action=room.makeAction('rider');
     this.send=data=>action.send(data).catch(()=>{});
     action.onMessage((data,{userId})=>this.receive(userId,data));
+    const race=room.makeAction('race');
+    this.sendRace=data=>race.send(data).catch(()=>{});
+    race.onMessage(data=>{ if(data && typeof data==='object')this.onRace(data); });
     room.onUserJoin(({userId})=>{
       this.riders.set(userId,this.riders.get(userId)||{id:userId,samples:[],color:this.color(userId)});
       this.sent=0;
+      this.onPeer(userId);
       this.onChange();
     });
     room.onUserLeave(({userId})=>{
@@ -92,7 +96,7 @@ export class Crew {
   }
   leave(){
     const room=this.room;
-    this.room=null;this.send=null;this.riders.clear();this.status='offline';
+    this.room=null;this.send=null;this.sendRace=null;this.riders.clear();this.status='offline';
     room?.leave().catch(()=>{});
     this.onChange();
   }

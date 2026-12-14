@@ -139,7 +139,13 @@ export function drawRadar(canvas,world,run,friends=[]) {
   const c=Math.cos(yaw), s=Math.sin(yaw);
   for(const f of friends){
     const dx=f.x-x, dz=f.z-z, d=Math.hypot(dx,dz), k=Math.min(1,245/Math.max(d,1))*scale;
-    dot(ctx,[(dx*c+dz*s)*k,(dz*c-dx*s)*k],d>245?5:7,'#'+f.color.toString(16).padStart(6,'0'),'white',2);
+    const at=[(dx*c+dz*s)*k,(dz*c-dx*s)*k], fill='#'+f.color.toString(16).padStart(6,'0');
+    if(f.finish){
+      // A chequered flag marks the race finish.
+      dot(ctx,at,d>245?7:9,'white',ink,2.5);
+      ctx.fillStyle=ink;
+      for(const [u,v] of [[-4,-4],[0,0],[-4,0],[0,-4]].filter((_,i)=>i<2))ctx.fillRect(at[0]+u,at[1]+v,4,4);
+    }else dot(ctx,at,d>245?5:7,fill,'white',2);
   }
 }
 

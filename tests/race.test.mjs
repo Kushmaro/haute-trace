@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Race, finishOptions, slot, raceTime, ordinal, FINISH } from '../dist/race.js';
+import { makeResort, FreeRide } from '../dist/resort.js';
+
+const read = s => readFileSync(new URL('../dist/data/tignes'+s,import.meta.url));
+const grid = read('-elevation.bin');
+const world = makeResort('tignes',{...JSON.parse(read('.json')),buildings:JSON.parse(read('-buildings.json')),
+  lakes:JSON.parse(readFileSync(new URL('../dist/data/lakes.json',import.meta.url))).tignes},
+  new Int16Array(grid.buffer,grid.byteOffset,grid.byteLength/2));
+const call = (extra={}) => ({t:'start',id:'abc123',by:'Kushmaro',resort:'tignes',x:0,z:0,yaw:0,lift:0,name:'Bollin',fx:0,fz:-400,startsIn:15,...extra});
+
+test('finish options are real lift bases below the start, nearest first', () => {
+  const run = new FreeRide(world,false);
+  const options = finishOptions(world,run.x,run.z,run.altitude);
+  assert.ok(options.length>0);
+  for(const o of options){
+    assert.ok(o.drop>45 && o.distance>180 && o.distance<3600);
+    assert.deepEqual([o.fx,o.fz],world.lifts[o.lift].points[0]);
+  }
+  for(let i=1;i<options.length;i++)assert.ok(options[i].distance>=options[i-1].distance);
+});
+
+test('a race call is validated and the countdown is capped', () => {
+  assert.ok(Race.valid(call()));
+  assert.ok(!Race.valid(call({x:'nope'})));
+  assert.ok(!Race.valid(call({lift:1.5})));
+  const race = new Race(call({startsIn:9999}),100);
+  assert.equal(race.startAt,115);
+  assert.ok(race.open(110) && !race.open(116));
+});
+
+test('riders line up apart and the first to cross wins on their own clock', () => {
+  const race = new Race(call(),0);
+  const spots = [0,1,2,3].map(n=>slot(race,n));
+  for(let i=1;i<spots.length;i++)assert.ok(Math.hypot(spots[i].x-spots[i-1].x,spots[i].z-spots[i-1].z)>2);
+  race.add('Kushmaro'); race.add('Idan'); race.add('Dany');
+  race.joined=true;
+  const rider={x:0,z:0,ride:null};
+  assert.equal(race.cross(rider,10),null);              // still counting down
+  rider.z=-400+FINISH+1;
+  assert.equal(race.cross(rider,30),null);              // not over the line
+  rider.z=-390;
+  assert.equal(race.cross(rider,40.5),25.5);
+  assert.equal(race.cross(rider,41),null);              // only once
+  race.result('Idan',25.5);
+  assert.ok(race.result('Kushmaro',22.1));
+  assert.ok(!race.result('Kushmaro',20));                // no second result
+  assert.ok(!race.result('Dany',-3));
+  assert.equal(race.place('Kushmaro'),1);
+  assert.equal(race.place('Idan'),2);
+  assert.deepEqual(race.standings().map(r=>r.name),['Kushmaro','Idan','Dany']);
+  assert.ok(!race.done());
+});
+
+test('times and places read well', () => {
+  assert.equal(raceTime(83.456),'1:23.46');
+  assert.deepEqual([1,2,3,4,11,12,13,21,22].map(ordinal),['1st','2nd','3rd','4th','11th','12th','13th','21st','22nd']);
+});

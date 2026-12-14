@@ -7,6 +7,7 @@ import { MountainAudio } from './audio.js';
 import { View } from './view.js';
 import { record, playback } from './ghost.js';
 import { Crew, roomCode, cleanCode, cleanName, inviteLink } from './net.js';
+import { Race, raceId, finishOptions, slot, raceTime, ordinal, COUNTDOWN } from './race.js';
 
 const $ = id => document.getElementById(id);
 const audio = new MountainAudio();
@@ -168,17 +169,165 @@ function freeHud(){
   touch[3].textContent=standing?'Push':'Tuck';
   document.body.classList.toggle('on-lift',!!ride);
   if(run.time>=radarTime){
-    drawRadar($('radar'),course,run,view.others.map(o=>({x:o.state.x,z:o.state.z,color:o.color})));
+    const marks=view.others.map(o=>({x:o.state.x,z:o.state.z,color:o.color}));
+    if(race && race.resort===course.id && (race.joined||race.open(clock())))marks.push({x:race.fx,z:race.fz,color:0xffffff,finish:true});
+    drawRadar($('radar'),course,run,marks);
     radarTime=run.time+.09;
   }
 }
 $('board-lift').onclick=rideLift;
 
 // Ride with friends: a shared room code puts everyone on the same mountain.
-const crew=new Crew({onChange:crewHud,onNotice:text=>{
-  if(state==='riding'&&run)signal('click',text,'Ride with friends');
+const crew=new Crew({onChange:crewHud,onNotice:text=>notice(text,'Ride with friends'),onRace,
+  onPeer:()=>{ if(race?.joined && race.open(clock()))crew.sendRace?.(race.call(clock(),myName())); }});
+const clock=()=>performance.now()/1000;
+const myName=()=>cleanName(prefs.name)||'Rider';
+function notice(text,sub){
+  if(state==='riding'&&run)signal('click',text,sub);
   crewHud();
-}});
+}
+
+// Friend races: one rider calls a race to a lift base below them, everyone who
+// joins lines up at the start and the countdown runs on every device.
+let race=null, lastCount=0;
+function onRace(m){
+  const now=clock();
+  if(m.t==='start'){
+    if(!Race.valid(m)||race?.id===m.id)return;
+    if(race?.joined && race.finished===null && !race.open(now))return;
+    race=new Race(m,now);
+    race.add(m.by);
+    notice(race.by+' called a race to '+race.name,'Press J to join · starts in '+Math.ceil(race.countdown(now))+' s');
+    return;
+  }
+  if(!race||m.id!==race.id||typeof m.name!=='string')return;
+  if(m.t==='join'){race.add(m.name);showResults(true);}
+  else if(m.t==='leave'){if(race.riders.get(cleanName(m.name))?.time===null)race.riders.delete(cleanName(m.name));showResults(true);}
+  else if(m.t==='result' && race.result(m.name,+m.time)){
+    notice(cleanName(m.name)+' finished '+ordinal(race.place(m.name)),raceTime(+m.time));
+    showResults(true);
+  }
+}
+function callRace(option){
+  const now=clock(), heading=Math.atan2(option.fx-run.x,run.z-option.fz);
+  race=new Race({id:raceId(),by:myName(),resort:course.id,x:run.x,z:run.z,yaw:heading,lift:option.lift,
+    name:option.name,fx:option.fx,fz:option.fz,startsIn:COUNTDOWN},now);
+  crew.sendRace?.(race.call(now,myName()));
+  joinRace();
+}
+async function joinRace(){
+  const now=clock();
+  if(!race||!race.open(now)||race.joined)return;
+  let world;
+  try{world=await loadResort(race.resort);}catch{return;}
+  if(!race?.open(clock()))return;
+  if(!run?.free||course!==world)start(world);
+  const n=race.add(myName());
+  race.joined=true;lastCount=0;
+  $('callout').textContent=$('sub').textContent='';noticeUntil=0;
+  const p=slot(race,n);
+  run.place(p.x,p.z,p.yaw);
+  view.reset();
+  crew.sendRace?.({t:'join',id:race.id,name:myName()});
+  if(panel.open)resume();
+}
+function leaveRace(){
+  if(!race)return;
+  if(race.joined&&race.finished===null)crew.sendRace?.({t:'leave',id:race.id,name:myName()});
+  race=null;
+}
+function raceMenu(){
+  const options=finishOptions(course,run.x,run.z,run.altitude);
+  const list=options.map((o,i)=>'<button class="trail-row" data-finish="'+i+'"><span><b></b><small>'+
+    Math.round(o.drop)+' m drop</small></span><span>'+(o.distance/1000).toFixed(1)+' km</span></button>').join('');
+  modal('Race friends','<p>Pick a lift base below you as the finish. Everyone in your room gets '+COUNTDOWN+' seconds to join, then you all start together from here. Any line counts.</p>'+
+    (options.length?'<div class="trail-list">'+list+'</div>':'<p class="caption">No lift base below you within 3.5 km. Ride a lift up first.</p>')+
+    (crew.status==='offline'?'<p class="caption">You are not in a room, so this is a race against the clock. Open Ride with friends to invite people.</p>':''),pauseMenu);
+  panel.querySelectorAll('[data-finish]').forEach(b=>{
+    const o=options[+b.dataset.finish];
+    b.querySelector('b').textContent=o.name;
+    b.onclick=()=>callRace(o);
+  });
+}
+let resultsOpen=false;
+function showResults(refresh=false){
+  if(refresh && !(resultsOpen && $('race-results')))return;
+  if(!race)return;
+  if(!refresh){clearKeys();state='paused';audio.update({active:false});}
+  resultsOpen=true;
+  const close=()=>{resultsOpen=false;resume();};
+  const rematch=race.finished!==null||race.done();
+  modal('Race to '+race.name.replace(/[<&>]/g,''),'<div id="race-results"></div>'+
+    (rematch?action('rematch','Rematch'):action('race-close','Keep riding'))+
+    '<div class="actions"><button id="race-leave" class="secondary">'+(rematch?'Keep riding':'Leave race')+'</button></div>',close);
+  const box=$('race-results');
+  race.standings().forEach((r,i)=>{
+    const row=document.createElement('div'), pos=document.createElement('b'), who=document.createElement('span'), t=document.createElement('span');
+    row.className='standing'+(r.name===myName()?' me':'');
+    pos.textContent=r.time===null?'–':String(i+1);
+    who.textContent=r.name;
+    t.textContent=r.time===null?'racing…':raceTime(r.time);
+    if(r.time!==null && i)t.append(Object.assign(document.createElement('small'),{textContent:'  +'+(r.time-race.standings()[0].time).toFixed(2)}));
+    row.append(pos,who,t);
+    box.append(row);
+  });
+  if(rematch)$('rematch').onclick=()=>{
+    const old=race;
+    resultsOpen=false;
+    race=null;
+    callRaceFrom(old);
+  };
+  else $('race-close').onclick=close;
+  $('race-leave').onclick=()=>{if(!rematch)leaveRace();close();};
+}
+function callRaceFrom(old){
+  const now=clock();
+  race=new Race({id:raceId(),by:myName(),resort:old.resort,x:old.x,z:old.z,yaw:old.yaw,lift:old.lift,
+    name:old.name,fx:old.fx,fz:old.fz,startsIn:COUNTDOWN},now);
+  crew.sendRace?.(race.call(now,myName()));
+  joinRace();
+}
+let raceLabel='';
+function raceHud(){
+  const chip=$('race-chip'), now=clock();
+  let text='', call=false;
+  if(race && run?.free){
+    const holding=race.joined&&race.open(now);
+    if(!race.joined && race.open(now)){text='🏁 '+race.by+': race to '+race.name+' · '+Math.ceil(race.countdown(now))+' s · J to join';call=true;}
+    else if(holding)text='🏁 Starts in '+Math.ceil(race.countdown(now))+' s';
+    else if(race.joined && race.finished===null)text='🏁 '+raceTime(race.elapsed(now))+' · '+Math.round(race.left(run.x,run.z))+' m to '+race.name;
+    else if(race.finished!==null && now-race.startAt-race.finished<45)text='🏁 '+ordinal(race.place(myName()))+' · '+raceTime(race.finished);
+    else if(!race.joined && race.elapsed(now)>600)race=null;
+  }
+  if(text!==raceLabel){raceLabel=text;$('race-text').textContent=text;}
+  chip.hidden=!text;
+  chip.classList.toggle('call',call);
+}
+$('race-chip').onclick=()=>{
+  if(race && !race.joined && race.open(clock()))joinRace();
+  else if(race){ if(active())pauseMenu(); showResults(); }
+};
+function raceFrame(){
+  if(!race?.joined)return false;
+  const now=clock();
+  if(race.open(now)){
+    const n=Math.ceil(race.countdown(now));
+    if(n!==lastCount && n<=5)signal('count',String(n),'Race to '+race.name);
+    lastCount=n;
+    run.speed=0;
+    return true;
+  }
+  if(lastCount){lastCount=0;signal('start','Go!','Race to '+race.name);}
+  const time=race.cross(run,now);
+  if(time!==null){
+    race.result(myName(),time);
+    crew.sendRace?.({t:'result',id:race.id,name:myName(),time});
+    audio.play('finish');
+    signal('trick','Finish · '+raceTime(time),ordinal(race.place(myName()))+' · Race to '+race.name);
+    setTimeout(()=>{ if(race?.finished===time && state==='riding')showResults(); },2200);
+  }
+  return false;
+}
 function crewHud(){
   const chip=$('crew-chip'), live=crew.status!=='offline';
   chip.hidden=!live;
@@ -357,7 +506,10 @@ function pauseMenu(){
   if(!active()&&!paused())return;
   clearKeys(); state='paused'; audio.update({active:false});
   modal('Paused','<p>'+(run.free?course.name+' · Free ride':course.resort+' · '+course.name)+' · '+(board?'Snowboarder':'Skier')+'</p>'+
-    action('resume','Resume')+'<div class="actions">'+(run.free?'<button id="crew-open" class="secondary">'+(crew.status==='offline'?'Ride with friends':'Friends ('+crew.size+')')+'</button>':'')+'<button id="restart" class="secondary">Restart</button><button id="run-map" class="secondary">Open map</button><button id="controls" class="secondary">How to play</button><button id="quit" class="secondary">Main menu</button></div>'+
+    action('resume','Resume')+'<div class="actions">'+(run.free?'<button id="crew-open" class="secondary">'+(crew.status==='offline'?'Ride with friends':'Friends ('+crew.size+')')+'</button>'+
+      (race&&!race.joined&&race.open(clock())?'<button id="race-join" class="secondary">Join race</button>':
+       race?.joined?'<button id="race-view" class="secondary">'+(race.finished===null?'Race standings':'Race results')+'</button>':
+       '<button id="race-call" class="secondary">Race friends</button>'):'')+'<button id="restart" class="secondary">Restart</button><button id="run-map" class="secondary">Open map</button><button id="controls" class="secondary">How to play</button><button id="quit" class="secondary">Main menu</button></div>'+
     (best?'<button id="toggle-ghost" class="record">Personal best ghost <b>'+(prefs.hideGhost?'Off':'On')+'</b></button>':''),resume);
   if(best) $('toggle-ghost').onclick=()=>{
     prefs.hideGhost=!prefs.hideGhost;
@@ -366,7 +518,12 @@ function pauseMenu(){
   };
   $('resume').onclick=resume; $('restart').onclick=()=>start(course,run.start); $('quit').onclick=home;
   $('run-map').onclick=map; $('controls').onclick=help;
-  if(run.free)$('crew-open').onclick=friends;
+  if(run.free){
+    $('crew-open').onclick=friends;
+    if($('race-join'))$('race-join').onclick=joinRace;
+    if($('race-view'))$('race-view').onclick=()=>showResults();
+    if($('race-call'))$('race-call').onclick=raceMenu;
+  }
 }
 function map(){
   if(!paused()) pauseMenu();
@@ -431,6 +588,7 @@ const keyNames={ArrowLeft:'Left',ArrowRight:'Right',ArrowUp:'Up',ArrowDown:'Down
   KeyA:'A',KeyD:'D',KeyW:'W',KeyS:'S',Space:'Space',KeyX:'Grab',KeyG:'Grab',
   KeyZ:'Trick',KeyT:'Trick',KeyQ:'Back',KeyE:'Front'};
 function press(key){
+  if(race?.joined && race.open(clock()))return;
   if(run.free && key==='Front' && !run.air)return rideLift();
   if(run.free && !run.speed && !run.ride && !run.crash && !run.air &&
      (key==='W'||key==='Up'&&!keys.has('Trick')&&!keys.has('Grab')))run.speed=4;
@@ -462,6 +620,7 @@ window.addEventListener('keydown',e=>{
     pauseMenu();
   }
   if(e.code==='KeyC')changeCamera();
+  if(e.code==='KeyJ'&&run.free)joinRace();
   if(e.code==='KeyM')map();
   if(e.code==='KeyR'&&state==='riding'){run.recover();view.reset();}
 });
@@ -530,13 +689,16 @@ function frame(now) {
     if(countdown<=0){ state='riding';signal('start','Go!'); }
     else if(n!==Math.ceil(countdown))signal('count',Math.ceil(countdown),course.resort+'  /  '+course.name);
   } else {
-    const steps=Math.ceil(dt*90);
+    const holding=run.free&&raceFrame();
+    const steps=holding?0:Math.ceil(dt*90);
     for(let i=0;i<steps;i++)run.step(dt/steps,input);
     audio.update({active:active(),speed:run.speed,board,brake:run.brake,air:run.air,turn:run.turn,ride:!!run.ride,powder:run.powder});
     if(!run.free)record(samples,run);
     hud();
   }
   view.others=run.free&&crew.room?crew.visible(course.id):[];
+  view.race=run.free?race:null;
+  raceHud();
   const ghost=best && !prefs.hideGhost && playback(best,run.time,course);
   view.draw(run,dt,mode,ghost);
 }

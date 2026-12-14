@@ -45,6 +45,10 @@ Your skis point one way and you travel another. Ease into a turn and the edges h
 
 Choose **With friends** on the main menu, or **Ride with friends** in the pause menu during a free ride. Enter your name and a room code, then share the invite link. Everyone in the same room sees each other live on the same mountain, with name tags and distances on the slope and coloured dots on the small map. Friends off the edge of the map sit on its rim and point the way. **Go to** in the friends list puts you a few metres behind someone, even on the other resort.
 
+### Race friends
+
+In a free ride, open the pause menu and choose **Race friends**. Pick one of the lift bases below you as the finish. Everyone in your room gets 15 seconds to press J or tap the red banner to join, and they all line up next to you. After the countdown it's a free-for-all down to the chequered arch. Any line counts and off-piste shortcuts are fair game. Each rider is timed on their own device, so lag never costs anyone time. Results come in as people cross the line, and **Rematch** restarts the same race.
+
 Browsers find each other through public Nostr relays ([Trystero](https://github.com/dmotz/trystero)) and then talk directly over WebRTC, so there is still no server to run. Very strict networks, such as some mobile carriers or office firewalls, can block direct connections.
 
 ## Tricks and grabs
