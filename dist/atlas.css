@@ -1,0 +1,52 @@
+#panel:has(#atlas){width:min(1080px,96vw);padding:clamp(20px,3vw,34px)}
+#panel:has(#atlas) h2{margin-bottom:14px}
+#atlas{display:grid;grid-template-columns:minmax(0,1fr) clamp(215px,24vw,255px);gap:clamp(18px,2.4vw,32px);margin:14px 0}
+#atlas .terrain{position:relative;min-height:clamp(315px,54dvh,575px);overflow:hidden;background:#d7e9f1;border-radius:6px}
+#atlas canvas{width:100%;height:100%;cursor:grab}
+#atlas canvas:active{cursor:grabbing}
+#atlas .map-name{position:absolute;top:11px;left:16px;pointer-events:none;font:400 1.6rem var(--d);text-transform:uppercase;transform:skewX(-8deg);paint-order:stroke;-webkit-text-stroke:5px #fff}
+#atlas .map-tools{position:absolute;top:10px;right:10px;display:grid;gap:4px}
+#atlas .map-tools button{width:37px;height:37px;border-radius:4px;background:var(--ink);color:var(--paper);font:600 1.55rem Barlow,sans-serif}
+#atlas .map-tools button:hover{background:#155193}
+#atlas .map-tools svg{width:19px;height:19px}
+#atlas .map-options{display:flex;flex-direction:column;justify-content:center;gap:12px;min-width:0}
+#atlas .switcher{grid-column:1/-1;width:100%;max-width:none;padding:3px}
+#atlas .switcher button{padding:7px}
+#atlas .map-key{display:grid;grid-template-columns:1fr 1fr;gap:8px 15px;border-bottom:1px solid #c9cfcf;padding-bottom:18px;margin-bottom:5px;font-size:.95rem}
+#atlas .map-key span,#atlas .map-info{display:flex;align-items:center;gap:7px;text-transform:capitalize}
+#atlas .map-key span:before,#atlas .map-info:before{content:'';flex:none;width:11px;height:11px;border-radius:50%;background:var(--key)}
+#atlas .map-key span:last-child:before{background:none;width:15px;height:0;border-top:3px dashed var(--ink);border-radius:0}
+#atlas label{font-size:.875rem;letter-spacing:.1em;text-transform:uppercase;font-weight:800}
+#atlas select{appearance:none;display:block;width:100%;margin-top:7px;height:47px;border:2px solid var(--ink);border-radius:4px;padding:0 33px 0 11px;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 10'%3E%3Cpath d='M2 2l6 6 6-6' fill='none' stroke='%2308264b' stroke-width='2.5'/%3E%3C/svg%3E") right 12px center/15px no-repeat;font:800 1.1rem Barlow,sans-serif;color:inherit;text-overflow:ellipsis;cursor:pointer}
+#atlas .map-info{margin-top:-4px;font-size:.96rem}
+#atlas .map-actions{display:grid;gap:12px;margin:6px 4px}
+#atlas .action{margin:0;width:100%;height:51px;font-size:1.4rem}
+#atlas .secondary{min-height:43px}
+@media(max-width:760px){
+  #panel:has(#atlas){padding:20px 15px}
+  #panel:has(#atlas) h2{font-size:1.85rem}
+  #atlas{grid-template-columns:minmax(0,1fr);gap:10px;margin:10px 0}
+  #atlas .terrain{min-height:clamp(240px,45dvh,480px)}
+  #atlas .map-name{font-size:1.25rem}
+  #atlas .map-options{display:grid;grid-template-columns:1fr auto;gap:8px 10px}
+  #atlas .map-key{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 11px;font-size:.8rem;margin:0;padding:0 0 8px}
+  #atlas .map-key span{gap:4px}
+  #atlas .map-key span:before{width:8px;height:8px}
+  #atlas label{min-width:0;grid-column:1/-1;grid-row:3}
+  #atlas select{margin-top:5px;height:43px;font-size:1rem}
+  #atlas .map-info{grid-row:3;grid-column:2;align-self:start;margin:0;font-size:.88rem}
+  #atlas .map-actions{grid-column:1/-1;grid-auto-flow:column;grid-auto-columns:1fr;margin:1px 5px 5px}
+  #atlas .action{height:45px;font-size:1.24rem}
+}
+@media(max-height:520px) and (orientation:landscape){
+  #panel:has(#atlas){padding:13px 20px}
+  #panel:has(#atlas) h2{font-size:1.65rem;margin-bottom:9px}
+  #atlas{grid-template-columns:minmax(0,1fr) 205px;margin:10px 0;gap:16px}
+  #atlas .terrain{min-height:245px}
+  #atlas .map-options{display:flex;gap:8px}
+  #atlas .map-key{display:flex;flex-wrap:wrap;gap:4px 11px;margin:0;font-size:.81rem;padding-bottom:8px}
+  #atlas select{height:39px;margin-top:3px}
+  #atlas .map-info{font-size:.89rem}
+  #atlas .map-actions{grid-auto-flow:column;gap:9px;margin:0 3px 5px}
+  #atlas .action,#atlas .secondary{height:39px;min-height:39px;font-size:1rem}
+}

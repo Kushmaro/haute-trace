@@ -1,0 +1,224 @@
+import { clamp, RiderMotion } from './course.js';
+import { prepareLifts } from './lifts.js';
+
+export const resorts={
+  tignes:{name:'Tignes', first:'Double M'},
+  'les-arcs':{name:'Les Arcs', first:'Aiguille Rouge', forest:true}
+};
+const loaded=new Map();
+export async function loadResort(id) {
+  if(!loaded.has(id)) {
+    const read=async (suffix,type)=>{
+      const response=await fetch('./data/'+id+suffix);
+      if(!response.ok) throw Error('Map unavailable');
+      return response[type]();
+    };
+    loaded.set(id, Promise.all([read('.json','json'),read('-elevation.bin','arrayBuffer')])
+      .then(([data,grid])=>makeResort(id,data,new Int16Array(grid)))
+      .catch(error=>{loaded.delete(id);throw error;}));
+  }
+  return loaded.get(id);
+}
+
+const {sin,cos,hypot,floor,atan2,abs}=Math;
+const cell=(x,z)=>floor(x/80)+512*floor(z/80);
+
+function contains(points,x,z){
+  let inside=false;
+  for(let i=0,j=points.length-1;i<points.length;j=i++){
+    const [a,b]=points[i], [c,d]=points[j];
+    if((b>z)!==(d>z) && x<(c-a)*(z-b)/(d-b)+a) inside=!inside;
+  }
+  return inside;
+}
+
+export function makeResort(id,data,heights) {
+  const world={id,...resorts[id],...data,free:true};
+  world.start=data.pistes.find(p=>p.name===world.first);
+  // Grid origin is 9 km northwest of the projection centre. Rows point south.
+  world.ground=(x,z)=>{
+    const u=clamp(x/20+450,0,900), v=clamp(z/20+450,0,900);
+    const i=Math.min(899,floor(u)), j=Math.min(899,floor(v)), k=j*901+i;
+    const a=heights[k]+(heights[k+1]-heights[k])*(u-i);
+    const b=heights[k+901]+(heights[k+902]-heights[k+901])*(u-i);
+    return a+(b-a)*(v-j);
+  };
+
+  // Expand each cell by the widest groomed corridor so nearby queries need one lookup.
+  const paths=new Map(), cables=new Map(), polygons=new Map(), segments=[];
+  function insert(grid,item,x0,z0,x1,z1){
+    for(let i=floor(x0/80);i<=floor(x1/80);i++) for(let j=floor(z0/80);j<=floor(z1/80);j++){
+      const key=i+512*j;
+      if(!grid.has(key)) grid.set(key,[]);
+      grid.get(key).push(item);
+    }
+  }
+  for(const area of data.areas){
+    const xs=area.points.map(p=>p[0]), zs=area.points.map(p=>p[1]);
+    insert(polygons,area,Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs));
+  }
+  for(const line of [...data.pistes,...data.lifts]){
+    const {points,type,level}=line;
+    if(!type) line.width=({novice:19,easy:17,intermediate:15,freeride:6})[level]||12;
+    for(let i=1;i<points.length;i++){
+      const [x,z]=points[i-1],[a,b]=points[i], dx=a-x, dz=b-z, len2=dx*dx+dz*dz;
+      if(!len2)continue;
+      const segment={x,z,dx,dz,len2,piste:line,yaw:atan2(dx,-dz)};
+      if(!type)segments.push(segment);
+      insert(type?cables:paths,segment,Math.min(x,a)-32,Math.min(z,b)-32,Math.max(x,a)+32,Math.max(z,b)+32);
+    }
+  }
+  function nearest(lines,x,z,limit){
+    let best=null, dist=limit*limit;
+    if(!lines)return null;
+    for(const s of lines){
+      const t=clamp(((x-s.x)*s.dx+(z-s.z)*s.dz)/s.len2,0,1);
+      const a=s.x+t*s.dx,b=s.z+t*s.dz;
+      const d=(x-a)**2+(z-b)**2;
+      if(d<=dist){
+        best={piste:s.piste,x:a,z:b,yaw:s.yaw,distance:Math.sqrt(d)};
+        dist=d;
+      }
+    }
+    return best;
+  }
+  world.nearest=(x,z,limit=32)=>nearest(limit>32?segments:paths.get(cell(x,z)),x,z,limit);
+  world.area=(x,z)=>polygons.get(cell(x,z))?.find(area=>contains(area.points,x,z));
+  const stops=data.lifts.flatMap(({points})=>[points[0],points.at(-1)]);
+  const atTerminal=(x,z,r)=>stops.some(([a,b])=>(a-x)**2+(b-z)**2<r*r);
+  world.cleared=(x,z)=>{
+    const path=world.nearest(x,z,24);
+    return !!(path && path.distance<path.piste.width+5 || world.area(x,z) ||
+      nearest(cables.get(cell(x,z)),x,z,12) || atTerminal(x,z,32));
+  };
+  // Sample actual lines around the terminal. Prefer a nearby downhill exit
+  // with enough space behind the rider for the chase camera.
+  world.exit=lift=>{
+    const [a,b]=lift.points.at(-1);
+    let best,score=Infinity;
+    for(let r=14;r<=62;r+=8)for(let k=0;k<24;k++){
+      const angle=k*Math.PI/12;
+      const path=world.nearest(a+r*sin(angle),b-r*cos(angle),7);
+      if(!path)continue;
+      const {x,z,yaw,piste}=path, dx=sin(yaw), dz=-cos(yaw);
+      if(atTerminal(x,z,11)||atTerminal(x-dx*6,z-dz*6,7))continue;
+      const drop=world.ground(x,z)-world.ground(x+dx*18,z+dz*18);
+      const cost=hypot(x-a,z-b)+(piste.name?0:8)-clamp(drop,-5,2)*9;
+      if(cost<score){score=cost;best=path;}
+    }
+    if(best){
+      const {x,z,yaw}=best;
+      const ahead=angle=>world.ground(x+18*sin(angle),z-18*cos(angle));
+      // On a crest, turn across the width of the same piste to avoid a short uphill start.
+      if(ahead(yaw)>world.ground(x,z)){
+        for(const offset of [-.35,.35,-.65,.65]){
+          if(ahead(yaw+offset)<ahead(best.yaw))best.yaw=yaw+offset;
+        }
+      }
+      return best;
+    }
+    const yaw=atan2(world.ground(a-8,b)-world.ground(a+8,b),world.ground(a,b+8)-world.ground(a,b-8));
+    return {x:a+16*sin(yaw),z:b-16*cos(yaw),yaw};
+  };
+  return prepareLifts(world);
+}
+
+export const liftName=(world,lift)=>lift.name||'Lift '+(world.lifts.indexOf(lift)+1);
+
+export class FreeRide extends RiderMotion {
+  constructor(course,board,signal=()=>{},start=course.start){
+    super();
+    Object.assign(this,{course,board,signal,free:true,time:0,falls:0,score:0,topSpeed:0,start});
+    const [[x,z],[a,b]]=start.points;
+    const yaw=atan2(a-x,z-b);
+    if(start.type){
+      this.place(x-18*sin(yaw)+2.8*cos(yaw),z+18*cos(yaw)+2.8*sin(yaw),yaw);
+      this.station=start;
+    }else{this.place(x,z,yaw);this.piste=start;}
+  }
+  place(x,z,yaw){
+    Object.assign(this,{x,z,yaw,speed:0,crash:0,immune:1,air:0,vy:0,grab:0,spin:0,flip:0,
+      turn:0,brake:false,tuck:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null});
+    this.locate();
+  }
+  locate(){
+    const {course:c,x,z}=this;
+    const path=c.nearest(x,z);
+    this.piste=path && path.distance<=path.piste.width ? path.piste : c.area(x,z);
+    this.altitude=c.ground(x,z)+this.air;
+    if(this.station && this.speed===0)return;
+    let closest=45**2;
+    this.station=null;
+    for(const lift of c.lifts){
+      const [a,b]=lift.points[0], d=(a-x)**2+(b-z)**2;
+      if(d<closest){ this.station=lift; closest=d; }
+    }
+  }
+  recover(){
+    if(this.ride)return;
+    const {x,z,yaw}=this.course.nearest(this.x,this.z,Infinity);
+    this.place(x,z,yaw);
+  }
+  boardLift(){
+    if(this.ride){this.unload();return;}
+    if(!this.station||this.air||this.crash)return;
+    const lift=this.station;
+    this.place(...lift.points[0],lift.at(0).yaw);
+    this.ride={lift,t:0,seconds:clamp(lift.length/52,7,55)};
+    this.travel(0);
+  }
+  travel(dt){
+    const r=this.ride;
+    r.t=Math.min(1,r.t+dt/r.seconds);
+    const {x,y,z,yaw}=r.lift.at(r.t);
+    Object.assign(this,{x,z,yaw,altitude:y});
+    if(r.t>=1)this.unload();
+  }
+  unload(){
+    const {lift}=this.ride;
+    const {x,z,yaw}=this.course.exit(lift);
+    this.place(x,z,yaw);
+    this.signal('land','Summit',liftName(this.course,lift));
+  }
+  step(dt,keys){
+    this.time+=dt;
+    if(this.ride)return this.travel(dt);
+    const {course:c,board,x,z}=this;
+    const steer=keys.steer||0;
+    this.immune-=dt;
+    if(this.crash){
+      this.crash=Math.max(0,this.crash-dt);
+      if(!this.crash)this.recover();
+      return;
+    }
+    const surface=a=>c.ground(x+a*sin(this.yaw),z-a*cos(this.yaw));
+    const grade=(surface(-5)-surface(5))/10;
+    if(this.air)this.inAir(dt,keys,steer);
+    else{
+      this.turn+=(steer-this.turn)*(1-Math.exp(-dt*(board?6:9)));
+      this.yaw+=this.turn*dt*(board?1.88:1.75)/(1+.031*this.speed);
+      this.brake=!!keys.brake;
+      this.tuck+=((keys.tuck&&!keys.brake?1:0)-this.tuck)*(1-Math.exp(-dt*5));
+      const drag=.32+(this.piste?0:.8)+abs(this.turn)*1.6+this.speed**2*(.009-.004*this.tuck);
+      // A push sustains a slow traverse over flats and small uphill DEM steps.
+      const accel=10*grade/hypot(1,grade)-drag+(keys.tuck?1.6+Math.max(0,12-2*this.speed):0);
+      if(this.brake)this.speed=Math.max(0,this.speed-dt*20);
+      else if(this.speed||keys.tuck)this.speed=clamp(this.speed+dt*accel,0,39);
+      if(this.speed<5)this.charge=0;
+      else if(keys.jump)this.charge=Math.min(1,this.charge+dt*1.6);
+      if(!keys.jump&&this.previousJump&&this.charge)this.launch(4.5+this.charge*3.1,0);
+    }
+    this.previousJump=!!keys.jump;
+    this.previousTurn=steer;
+    this.topSpeed=Math.max(this.speed,this.topSpeed);
+    if(!this.speed)return;
+    const ds=this.speed*dt/hypot(1,grade);
+    this.x+=sin(this.yaw)*ds;
+    this.z-=cos(this.yaw)*ds;
+    if(Math.max(abs(this.x),abs(this.z))>8900){
+      this.recover();this.signal('click','Map edge','Back on piste');return;
+    }
+    this.locate();
+    if(this.immune<=0 && this.air<1.6 && c.obstacle?.(this.x,this.z))this.fall();
+  }
+}

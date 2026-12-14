@@ -1,5 +1,6 @@
 import * as T from './vendor/three.module.js';
 import { createRider } from './rider.js';
+import { buildTerrain } from './terrain.js';
 import { buildMountain } from './mountain.js';
 import { rampHeight } from './course.js';
 
@@ -20,6 +21,7 @@ function powder(scene) {
   particles.frustumCulled=false;
   scene.add(particles);
   const velocity = Array.from({length:count},()=>new T.Vector3());
+  const up=new T.Vector3(0,1,0);
   let n=0;
   return (run,y,dt)=>{
     const {x,s,speed,turn,air,brake,crash}=run;
@@ -28,10 +30,12 @@ function powder(scene) {
     for(let i=0;i<amount;i++){
       n=(n+1)%count;
       const side=Math.abs(turn)<.1?(i%2?1:-1):-Math.sign(turn);
-      flakes[3*n]=x+side*(.04+Math.random()*.24);
+      const dx=side*(.04+Math.random()*.24),dz=.1+Math.random()*speed*dt;
+      const a=run.free?run.yaw:0;
+      flakes[3*n]=x+dx*Math.cos(a)-dz*Math.sin(a);
       flakes[3*n+1]=y+.1;
-      flakes[3*n+2]=-s+.1+Math.random()*speed*dt;
-      velocity[n].set(side*(.35+Math.random()*(1.1+intensity*5)),(1.6+intensity*3.6)*Math.random(),Math.random()*1.7);
+      flakes[3*n+2]=(run.free?run.z:-s)+dx*Math.sin(a)+dz*Math.cos(a);
+      velocity[n].set(side*(.35+Math.random()*(1.1+intensity*5)),(1.6+intensity*3.6)*Math.random(),Math.random()*1.7).applyAxisAngle(up,-a);
     }
     for(let i=0;i<count;i++){
       const v=velocity[i];
@@ -76,14 +80,15 @@ export class View {
       }
     });
     resources.forEach(r=>r.dispose());
-    this.scene=null;
+    this.scene=this.mountain=null;
   }
 
   load(c,board) {
     this.dispose();
     const scene=this.scene=new T.Scene();
-    scene.fog=new T.FogExp2(c.forest?0xd4c0db:0xd3e6fb,.0068);
-    this.mountain=buildMountain(c,scene);
+    scene.fog=new T.FogExp2(c.forest?0xd4c0db:0xd3e6fb,c.free?.000235:.0068);
+    this.camera.far=c.free?12500:360;
+    this.mountain=c.free?buildTerrain(c,scene):buildMountain(c,scene);
     const sun=this.sun=new T.DirectionalLight(c.forest?0xffcca2:0xfff1de,c.forest?2.45:1.95);
     sun.castShadow=true;
     sun.shadow.mapSize.set(1536,1536);
@@ -126,7 +131,57 @@ export class View {
     this.ghost.pose(frame);
   }
 
+  drawFree(run,dt,mode,grab){
+    const {x,z,yaw,turn,ride,air,speed,crash,course:c}=run;
+    const {camera,pivot,sun}=this, {sin,cos,atan2,atan,max}=Math;
+    this.mountain(run);
+    const y=c.ground(x,z), fx=sin(yaw), fz=-cos(yaw);
+    const slope=d=>(c.ground(x+fx*d,z+fz*d)-c.ground(x-fx*d,z-fz*d))/(2*d);
+    const pitch=atan(slope(2)), roll=atan((c.ground(x-fz*2,z+fx*2)-c.ground(x+fz*2,z-fx*2))*.25*cos(pitch));
+    const trickRise=Math.min(1,air*2);
+    pivot.visible=!ride;
+    pivot.position.set(x,y+air+.87,z);
+    pivot.rotation.set(pitch*(1-trickRise*.7)+run.flip*tau,-yaw-run.spin*tau,roll*(1-trickRise),'YXZ');
+    if(!air){
+      pivot.position.y=y+.05;
+      pivot.translateY(.83);
+    }
+    this.rider.pose({time:run.time,turn,tuck:max(run.tuck,run.charge*.72),brake:+run.brake,air,
+      grab:grab*trickRise,crash:Math.min(1,crash*3),speed});
+    this.spray(run,y,dt);
+    const init=this.camX===null||this.onLift!==!!ride||Math.hypot(x-this.camX,z-this.camZ)>12;
+    this.onLift=!!ride;
+    this.camX=x;this.camZ=z;
+    const delta=yaw-this.camYaw;
+    this.camYaw=init?yaw:this.camYaw+ease(0,atan2(sin(delta),cos(delta)),10,dt);
+    const u=sin(this.camYaw),v=cos(this.camYaw);
+    if(ride){
+      const size=[1,.72,1.65][mode];
+      const px=x-(9*u+6*v)*size,pz=z+(9*v-6*u)*size;
+      camera.position.set(px,max(c.ground(px,pz)+2.2,run.altitude+3.1*size),pz);
+      camera.lookAt(x+u*3,run.altitude+.9,z-v*3);
+      this.lean=0;
+    }else{
+      const back=[6.15,3.8,10][mode],rise=[3.05,1.92,4.7][mode];
+      const px=x-u*back,pz=z+v*back;
+      const ref=atan(slope(10));
+      this.camPitch=init?ref:ease(this.camPitch,ref,7,dt);
+      this.camJump=init?0:ease(this.camJump,air*.66,9,dt);
+      this.lean=ease(this.lean,turn*.043,5,dt);
+      const py=max(c.ground(px,pz)+1.55,y+rise-this.camPitch*back+this.camJump);
+      camera.position.set(px,py,pz);
+      camera.rotation.set(atan2(y+rise*.66+this.camJump*1.12-py,back),-this.camYaw,-this.lean,'YXZ');
+    }
+    camera.fov=ease(camera.fov,(camera.aspect<.87?69:56)+speed*.26,5,dt);
+    camera.updateProjectionMatrix();
+    this.sky.style.transform='translate3d('+(-u*17)+'%, '+(Math.max(-.25,Math.min(.25,camera.rotation.x))*45)+'%,0) rotate('+this.lean+'rad)';
+    sun.target.position.set(x+fx*10,run.altitude-3,z+fz*10);
+    sun.position.set(c.forest?68:-56,c.forest?65:75,c.forest?-18:27).add(sun.target.position);
+    this.renderer.render(this.scene,camera);
+  }
+
   draw(run,dt,mode=0,grab=false,ghost) {
+    if(run.free)return this.drawFree(run,dt,mode,grab);
     const {course:c,s,x,turn,yaw,time,board,air,speed,crash}=run;
     const {camera,renderer,pivot,rider,sun}=this;
     const ramp=c.ramps[run.nextRamp];

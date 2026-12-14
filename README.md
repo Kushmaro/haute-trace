@@ -1,6 +1,14 @@
 # Haute Trace
 
-A browser-based downhill game with four arcade courses inspired by Tignes and Les Arcs in the French Alps. Pick skis or a snowboard, thread the gates and land tricks. Consecutive gates earn up to 5× points. Time saved at the finish adds a speed bonus.
+Explore Tignes and Les Arcs in a browser on skis or a snowboard. Free ride starts on Double M in Tignes or Aiguille Rouge in Les Arcs. Open the mountain map to start somewhere else.
+
+## Free ride
+
+Push off, steer through intersections and take any line across the snow. The small map turns with the rider. Coloured lines follow pistes, dashed lines show lifts and yellow dots mark lift bases. Ski within 45 m of a base and press E or tap Ride. Lifts run at an accelerated speed and unload automatically. Press E again to go straight to the top.
+
+Open the map with M or tap the small map. Zoom, pan or choose a route by name. Lifts highlights the nearest base during a run. Choose Go to lift to relocate there, or Resume to keep skiing from your current position.
+
+Try a full loop on Bollin in Tignes or Combettes in Les Arcs. Ride down to the chairlift with the same name, then take it back up. You can stop, turn in place and push over a rise. There is no finish line.
 
 ## Play locally
 
@@ -16,7 +24,8 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | --- | --- |
 | Start from the menu | Enter |
 | Carve left or right | A / D or left / right |
-| Tuck or brake | W / S or up / down |
+| Push, tuck or brake | W / S or up / down |
+| Board or skip a lift | E on the ground |
 | Jump higher | Hold Space, then release |
 | Spin | Start a new turn in the air |
 | Backflip or frontflip | Q / E while airborne |
@@ -26,15 +35,23 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Recover on the piste | R |
 | Pause | Escape or P |
 
-On touch devices, hold the turn, tuck and brake buttons. Release Jump to take off. Tap a direction in the air to spin or hold Grab. The pause menu opens the current trail map.
+On touch devices, hold Push to get going. Release Jump to take off. Tap a direction in the air to spin or hold Grab. Use the round map button or the pause menu for the mountain map.
+
+## Arcade
+
+The four optional races use fictional terrain, compressed distances and timed gates. Consecutive gates earn up to 5× points. Time saved at the finish adds a speed bonus.
 
 The browser stores records separately for each trail and rider. When you replay a trail, a translucent ghost follows your fastest run. It fades when it overlaps you or falls behind. Disable it in the pause menu. Playback covers the first five minutes.
 
 ## Development
 
-Run `node --test tests/*.test.mjs` with Node.js 22.12 or later. These tests use the same courses, simulation, ghost recorder and scene geometry as the browser.
+Run `node --test tests/*.test.mjs` with Node.js 22.12 or later. The tests include both complete mountain datasets, lift boarding and arrival, two descent and return trips, rider motion, arcade scoring, ghost playback and scene geometry.
 
-The game uses compressed distances and invented terrain. The route diagrams represent gameplay. Resort references include the [Tignes trail list](https://www.tignes.net/ski/domaine-skiable/ouvertures-temps-reel) and [Les Arcs ski area](https://www.lesarcs.com/fr/que-faire-aux-arcs/activites-dhiver-aux-arcs/ski-snowboard-aux-arcs).
+## Map accuracy
+
+Free ride uses [OpenSkiData piste and lift coordinates](MAPS.md) at real scale over [IGN terrain sampled every 20 m](ELEVATION.md). Both the interactive map and the 3D world use the same coordinates. Some paths have mapped area outlines. Where widths are missing, the game estimates them by difficulty. Snow cover, buildings, vegetation, lift equipment, vehicle heights and travel times are simulated. Funiculars follow their map paths above ground. Some mapped routes have small uphill stretches. Hold W to traverse them.
+
+The data is a snapshot for play. For navigation and current conditions consult the official [Tignes](https://www.tignes.net/ski/domaine-skiable/plan-des-pistes) and [Les Arcs](https://www.lesarcs.com/fr/guide-pratique-les-arcs/domaines-et-remontees-mecaniques) maps.
 
 ## Assets
 

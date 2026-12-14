@@ -69,23 +69,7 @@ export function rampHeight(ramp,x,s) {
   return 1.9*((s-ramp.s+10)/10)**2;
 }
 
-export class Run {
-  constructor(course, board, signal = () => {}) {
-    Object.assign(this,{course,board,signal, x:course.center(0),s:0,speed:5,turn:0,
-      offset:0,yaw:Math.atan(course.center(1)-course.center(0)),air:0,vy:0,tuck:0,brake:false,time:0,charge:0,
-      spin:0,flip:0,grab:0,crash:0,previousJump:false,previousTurn:0,immune:0,
-      nextGate:0,nextRamp:0,firstObject:0,hits:0,streak:0,score:0,topSpeed:0,falls:0,finished:false});
-  }
-
-  recover() {
-    this.offset = this.turn = this.air = this.flip = this.spin = this.grab = this.charge = 0;
-    this.x = this.course.center(this.s);
-    this.speed = 6;
-    this.crash = 0;
-    this.immune = 1.2;
-    this.streak = 0;
-  }
-
+export class RiderMotion {
   fall() {
     this.signal('crash','Wipeout');
     this.falls++;
@@ -124,6 +108,25 @@ export class Run {
       this.signal('trick',tricks.join(' + ') + '  +' + points);
     } else this.signal('land');
     this.spin = this.flip = this.grab = 0;
+  }
+}
+
+export class Run extends RiderMotion {
+  constructor(course, board, signal = () => {}) {
+    super();
+    Object.assign(this,{course,board,signal, x:course.center(0),s:0,speed:5,turn:0,
+      offset:0,yaw:Math.atan(course.center(1)-course.center(0)),air:0,vy:0,tuck:0,brake:false,time:0,charge:0,
+      spin:0,flip:0,grab:0,crash:0,previousJump:false,previousTurn:0,immune:0,
+      nextGate:0,nextRamp:0,firstObject:0,hits:0,streak:0,score:0,topSpeed:0,falls:0,finished:false});
+  }
+
+  recover() {
+    this.offset = this.turn = this.air = this.flip = this.spin = this.grab = this.charge = 0;
+    this.x = this.course.center(this.s);
+    this.speed = 6;
+    this.crash = 0;
+    this.immune = 1.2;
+    this.streak = 0;
   }
 
   step(dt,keys) {

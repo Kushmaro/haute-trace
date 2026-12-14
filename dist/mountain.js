@@ -14,7 +14,7 @@ function texture(w,h,draw) {
   return t;
 }
 
-function snowMaterial() {
+export function snowMaterial() {
   const map = texture(512,512,ctx=>{
     const rand = randomSeed(15);
     ctx.fillStyle = '#ffffff';

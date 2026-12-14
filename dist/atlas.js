@@ -1,0 +1,319 @@
+const ink = '#08264b';
+export const colors = { novice:'#14835c', easy:'#056bd9', intermediate:'#df331e',
+  advanced:'#111923', expert:'#632c83', extreme:'#b20966', freeride:'#db7105', lift:ink };
+const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
+
+// Light from the northwest. Cache the relief separately so dragging only redraws the linework.
+function relief(world,cx,cz,spanX,spanZ) {
+  const tile = document.createElement('canvas');
+  const step = Math.max(spanX,spanZ)/1152;
+  const w = tile.width = Math.ceil(spanX/step), h = tile.height = Math.ceil(spanZ/step);
+  const ctx = tile.getContext('2d'), pixels = ctx.createImageData(w,h);
+  const previous = new Float32Array(w);
+  for(let j=0,k=0; j<h; j++) {
+    let left;
+    for(let i=0; i<w; i++) {
+      const x = cx+(i-w/2)*step, z = cz+(j-h/2)*step;
+      const y = world.ground(x,z);
+      const dx = i ? (y-left)/step : 0, dz = j ? (y-previous[i])/step : 0;
+      left = previous[i] = y;
+      const slope = dx*dx+dz*dz;
+      const light = (.7+.5*(dx+dz))/Math.sqrt(1+slope);
+      const contour = Math.max(0,1-Math.abs(y-Math.round(y/100)*100)/(1+step*Math.sqrt(slope)));
+      // Fade to paper near the edge of the 18 km elevation grid.
+      const fade = clamp((9000-Math.max(Math.abs(x),Math.abs(z)))/1800,0,1);
+      const shade = (clamp(.8-light,0,1.3)+contour*.19)*fade;
+      const valley = clamp((2150-y)/650,0,1)*fade;
+      pixels.data[k++] = 249-shade*85-valley*31;
+      pixels.data[k++] = 252-shade*55-valley*13;
+      pixels.data[k++] = 250-shade*28-valley*24;
+      pixels.data[k++] = 255;
+    }
+  }
+  ctx.putImageData(pixels,0,0);
+  return tile;
+}
+
+const paths = new WeakMap();
+function network(world) {
+  if(paths.has(world)) return paths.get(world);
+  const routes = [];
+  for(const [features,lift] of [[world.pistes,false],[world.lifts,true]]) {
+    for(const [index,feature] of features.entries()) {
+      const {points}=feature;
+      const name=feature.name || (lift?'Lift '+(index+1):'');
+      const key = lift?'lift:'+index:'piste:'+name;
+      const path = new Path2D();
+      let length=0, west=Infinity, north=Infinity, east=-Infinity, south=-Infinity;
+      points.forEach(([x,z],i)=>{
+        west=Math.min(west,x); east=Math.max(east,x);
+        north=Math.min(north,z); south=Math.max(south,z);
+        if(!i) return path.moveTo(x,z);
+        path.lineTo(x,z);
+        length+=Math.hypot(x-points[i-1][0],z-points[i-1][1]);
+      });
+      routes.push({feature,name,key,path,lift,length,west,north,east,south,color:colors[lift?'lift':feature.level]||ink});
+    }
+  }
+  paths.set(world,routes);
+  return routes;
+}
+
+function line(ctx,{path,color,lift},scale,detail,active=false) {
+  ctx.lineWidth=(active?9:(lift?3:4)*detail)/scale;
+  ctx.strokeStyle=active?'#ffbf30':'#fffefaee';
+  ctx.stroke(path);
+  ctx.lineWidth=(active?4:(lift?1.4:2.4)*detail)/scale;
+  ctx.strokeStyle=color;
+  if(lift) ctx.setLineDash([4/scale,4/scale]);
+  ctx.stroke(path);
+  ctx.setLineDash([]);
+}
+
+function dot(ctx,[a,b],radius,fill,stroke='#fff',weight=1.6) {
+  ctx.fillStyle=fill; ctx.strokeStyle=stroke; ctx.lineWidth=weight;
+  ctx.beginPath(); ctx.arc(a,b,radius,0,Math.PI*2); ctx.fill(); ctx.stroke();
+}
+
+function rider(ctx,x,z,yaw) {
+  dot(ctx,[x,z],12,'#eb3714','white',2.5);
+  ctx.save(); ctx.translate(x,z); ctx.rotate(yaw);
+  ctx.fillStyle='white'; ctx.beginPath(); ctx.moveTo(0,-8);
+  ctx.lineTo(6,6); ctx.lineTo(0,3); ctx.lineTo(-6,6); ctx.fill();
+  ctx.restore();
+}
+
+export function drawRadar(canvas,world,run) {
+  const ctx=canvas.getContext('2d'), {x,z,yaw}=run, scale=80/260;
+  const density=canvas.width/160;
+  ctx.setTransform(density,0,0,density,canvas.width/2,canvas.height/2);
+  ctx.fillStyle='#dbeaf2';
+  ctx.fillRect(-80,-80,160,160);
+  ctx.save();
+  ctx.rotate(-yaw);
+  ctx.scale(scale,scale);
+  ctx.translate(-x,-z);
+  ctx.lineJoin=ctx.lineCap='round';
+  for(const r of network(world)) {
+    if(r.west>x+280 || r.east<x-280 || r.north>z+280 || r.south<z-280) continue;
+    line(ctx,r,scale,1.4);
+    if(r.lift) {
+      dot(ctx,r.feature.points[0],5/scale,'#ffc635',ink,2/scale);
+      dot(ctx,r.feature.points.at(-1),3/scale,ink,'white',1/scale);
+    }
+  }
+  ctx.restore();
+  rider(ctx,0,0,0);
+}
+
+export function mountAtlas(element,world,run,go,close) {
+  const routes=network(world), named=new Map();
+  let west=run?.x??Infinity, north=run?.z??Infinity, east=run?.x??-Infinity, south=run?.z??-Infinity;
+  for(const r of routes) {
+    west=Math.min(west,r.west); east=Math.max(east,r.east);
+    north=Math.min(north,r.north); south=Math.max(south,r.south);
+    if(r.name && !named.has(r.key)) named.set(r.key,r);
+  }
+  const labels = [...named.values()].sort((a,b)=>b.length-a.length);
+  const cx=(west+east)/2, cz=(north+south)/2;
+  const levels=Object.keys(colors).filter(level=>level==='lift'||world.pistes.some(p=>p.level===level));
+  element.innerHTML=`
+    <div class="terrain">
+      <canvas role="img" aria-label="Pistes, lifts and stations. Choose a start point from the list or tap a route."></canvas>
+      <div class="map-name"></div>
+      <div class="map-tools">
+        <button aria-label="Zoom in" title="Zoom in">+</button>
+        <button aria-label="Zoom out" title="Zoom out">−</button>
+        <button aria-label="Show entire mountain" title="Show entire mountain"><svg><use href="#expand"/></svg></button>
+        ${run?'<button aria-label="Find my position" title="Find my position"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg></button>':''}
+      </div>
+    </div>
+    <div class="map-options">
+      <div class="map-key">${levels.map(l=>'<span style="--key:'+colors[l]+'">'+l+'</span>').join('')}</div>
+      <div class="switcher" role="group" aria-label="Choose start type">
+        <button>Pistes</button><button>Lifts</button>
+      </div>
+      <label>Start point<select></select></label>
+      <div class="map-info"></div>
+      <div class="map-actions">
+        <button class="slant action"></button>
+        ${run?'<button class="secondary">Resume</button>':''}
+      </div>
+    </div>`;
+  const find=s=>element.querySelector(s);
+  find('.map-name').textContent=world.name;
+  const canvas=find('canvas'), ctx=canvas.getContext('2d');
+  const select=find('select'), start=find('.action');
+  const switches=element.querySelectorAll('.switcher button');
+  function showType(lift) {
+    const list=labels.filter(r=>r.lift===lift).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+    select.replaceChildren(...list.map(r=>{
+      const duplicate=lift && list.some(s=>s!==r && s.name===r.name);
+      const suffix=duplicate?' · '+Math.round(world.ground(...r.feature.points[0]))+' m':'';
+      return new Option(r.name+suffix,r.key);
+    }));
+    switches.forEach((b,i)=>b.setAttribute('aria-pressed',!!i===lift));
+  }
+
+  let width,height,scale,base,terrain,zoom=1,x=cx,z=cz,selected;
+  const project=([a,b])=>[(a-x)*scale+width/2,(b-z)*scale+height/2];
+  const boxes=[];
+  function draw() {
+    scale=zoom*base;
+    const [u,v]=project([cx,cz]);
+    const w=width*zoom, h=height*zoom;
+    ctx.drawImage(terrain,u-w,v-h,2*w,2*h);
+    ctx.save();
+    ctx.translate(width/2,height/2);
+    ctx.scale(scale,scale);
+    ctx.translate(-x,-z);
+    ctx.lineJoin=ctx.lineCap='round';
+    const detail=clamp(scale*16,.65,1.3);
+    for(const r of routes) if(r.key!==selected.key) line(ctx,r,scale,detail);
+    for(const r of routes) if(r.key===selected.key) line(ctx,r,scale,detail,true);
+    ctx.restore();
+
+    for(const {points} of world.lifts) {
+      dot(ctx,project(points[0]),3*detail,ink);
+      dot(ctx,project(points.at(-1)),3*detail,ink);
+    }
+    const startPoint=project(selected.feature.points[0]);
+    dot(ctx,startPoint,7,ink,'#ffbf30');
+    dot(ctx,startPoint,2,'white');
+
+    boxes.length=0;
+    boxes.push([0,0,135,52],[width-56,0,width,run?187:148],[0,height-47,120,height],[width-40,height-47,width,height]);
+    if(run) {
+      const [a,b]=project([run.x,run.z]);
+      boxes.push([a-17,b-17,a+17,b+17]);
+      rider(ctx,a,b,run.yaw);
+    }
+    ctx.font='800 14px Barlow, sans-serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.lineJoin='round';
+    function label(route,[a,b],active) {
+      if(a<0||b<0||a>width||b>height||boxes.some(box=>box[4]?.name===route.name)) return;
+      const text=route.name, pad=Math.min(ctx.measureText(text).width/2+7,width/2-5);
+      a=clamp(a,pad+4,width-pad-4);
+      for(const y of active?[b-21,b+21,b-42,b+42]:[b-13,b+13]) {
+        if(y<13||y>height-13||boxes.some(([l,t,r,d])=>a+pad>l && a-pad<r && y+19>t && y-19<d)) continue;
+        boxes.push([a-pad,y-12,a+pad,y+12,route]);
+        if(active) {
+          ctx.fillStyle=ink; ctx.fillRect(a-pad,y-11,pad*2,22);
+        } else {
+          ctx.strokeStyle='#fffffc'; ctx.lineWidth=4; ctx.strokeText(text,a,y);
+        }
+        ctx.fillStyle=active?'white':ink;
+        ctx.fillText(text,a,y,2*pad-12);
+        break;
+      }
+    }
+    label(selected,startPoint,true);
+    for(const route of labels.filter(r=>r.lift===selected.lift)) {
+      const p=route.feature.points, i=Math.floor((p.length-1)/2);
+      const [a,b]=p[i], [c,d]=p[p.length-1-i];
+      if(route!==selected && route.name.length<=24 && route.feature.name && route.length*scale>45)
+        label(route,project([(a+c)/2,(b+d)/2]),false);
+    }
+    const m=[2000,1000,500,200,100,50,20,10].find(d=>d*scale<96)||10;
+    ctx.fillStyle=ink; ctx.strokeStyle='white'; ctx.lineWidth=4;
+    ctx.strokeText('N',width-19,height-16); ctx.fillText('N',width-19,height-16);
+    ctx.beginPath(); ctx.moveTo(width-19,height-37); ctx.lineTo(width-24,height-25);
+    ctx.lineTo(width-14,height-25); ctx.fill(); ctx.textAlign='left';
+    const text=m>=1000?m/1000+' km':m+' m';
+    ctx.strokeText(text,14,height-27); ctx.fillText(text,14,height-27);
+    ctx.fillRect(14,height-16,m*scale,3);
+  }
+
+  function choose(route,focus=false) {
+    if(route.lift!==selected?.lift)showType(route.lift);
+    selected=route;
+    select.value=route.key;
+    const {points,level}=route.feature, [a,b]=points[0];
+    const info=find('.map-info');
+    const kind=route.lift?route.feature.type.replaceAll('_',' '):level;
+    info.textContent=kind+' · '+Math.round(world.ground(a,b))+' m';
+    info.style.setProperty('--key',route.color);
+    start.textContent=route.lift?'Go to lift':'Start here';
+    if(focus) { x=a; z=b; zoom=Math.max(2,zoom); }
+    if(terrain) draw();
+  }
+  const current=run?.ride?.lift || run?.station || run?.piste || run?.start;
+  const here=routes.find(r=>r.feature===current);
+  choose(named.get(here?.key)||named.get('piste:'+world.start?.name)||labels[0]);
+  // When on the hill, one tap on Lifts should find the nearest base.
+  switches.forEach((button,i)=>button.onclick=()=>{
+    if(!!i===selected.lift)return;
+    if(!i)return choose(named.get('piste:'+world.start.name),true);
+    const [a,b]=run?[run.x,run.z]:world.start.points.at(-1);
+    const distance=({feature:{points:[[u,v]]}})=>(a-u)**2+(b-v)**2;
+    choose(labels.filter(r=>r.lift).sort((r,s)=>distance(r)-distance(s))[0],true);
+  });
+  select.onchange=()=>choose(named.get(select.value),true);
+  start.onclick=()=>go(selected.feature);
+  if(run) find('.secondary').onclick=close;
+  const observer=new ResizeObserver(()=>{
+    if(!canvas.isConnected) return observer.disconnect();
+    if(!canvas.clientWidth) return;
+    width=canvas.clientWidth; height=canvas.clientHeight;
+    const dpr=Math.min(devicePixelRatio,2);
+    canvas.width=width*dpr; canvas.height=height*dpr;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    base=Math.min((width-108)/(east-west),(height-66)/(south-north));
+    terrain=relief(world,cx,cz,2*width/base,2*height/base);
+    draw();
+  });
+  observer.observe(canvas);
+
+  function transform([a,b],[c,d],ratio) {
+    zoom=clamp(zoom*ratio,1,16);
+    x=clamp(x+(a-width/2)/scale-(c-width/2)/(zoom*base),west,east);
+    z=clamp(z+(b-height/2)/scale-(d-height/2)/(zoom*base),north,south);
+    draw();
+  }
+  const [plus,minus,fit,locate]=element.querySelectorAll('.map-tools button');
+  plus.onclick=()=>{ zoom=Math.min(16,zoom*1.6); draw(); };
+  minus.onclick=()=>{ zoom=Math.max(1,zoom/1.6); draw(); };
+  fit.onclick=()=>{ zoom=1; x=cx; z=cz; draw(); };
+  if(run) locate.onclick=()=>{ zoom=5; x=run.x; z=run.z; draw(); };
+  canvas.onwheel=e=>{
+    e.preventDefault();
+    const p=[e.offsetX,e.offsetY];
+    transform(p,p,Math.exp(-e.deltaY*.002));
+  };
+  function pick([a,b]) {
+    const box=boxes.find(([l,t,r,d,route])=>route && a>=l && a<=r && b>=t && b<=d);
+    if(box) return choose(box[4]);
+    ctx.save(); ctx.resetTransform();
+    let route;
+    for(const size of [4,10,20]) {
+      ctx.lineWidth=size/scale;
+      const hit=r=>r.name && ctx.isPointInStroke(r.path,x+(a-width/2)/scale,z+(b-height/2)/scale);
+      route=routes.find(r=>r.lift===selected.lift && hit(r))||routes.find(hit);
+      if(route) break;
+    }
+    ctx.restore();
+    if(route) choose(named.get(route.key));
+  }
+  const fingers=new Map();
+  let tap;
+  function gesture() {
+    const [[a,b],[c,d]=[a,b]]=[...fingers.values()];
+    return [[(a+c)/2,(b+d)/2],Math.hypot(a-c,b-d)||1];
+  }
+  canvas.onpointerdown=e=>{
+    canvas.setPointerCapture(e.pointerId);
+    const p=[e.offsetX,e.offsetY];
+    fingers.set(e.pointerId,p);
+    tap=fingers.size===1?p:null;
+  };
+  canvas.onpointermove=e=>{
+    if(!fingers.has(e.pointerId)) return;
+    const [from,before]=gesture();
+    fingers.set(e.pointerId,[e.offsetX,e.offsetY]);
+    const [to,after]=gesture();
+    if(tap && Math.hypot(tap[0]-to[0],tap[1]-to[1])>5) tap=null;
+    transform(from,to,after/before);
+  };
+  canvas.onpointerup=()=>{ if(tap) pick(tap); };
+  canvas.onlostpointercapture=e=>{ fingers.delete(e.pointerId); tap=null; };
+}
