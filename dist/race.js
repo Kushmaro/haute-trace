@@ -6,6 +6,8 @@ import { cleanName } from './net.js';
 
 export const COUNTDOWN=15;   // seconds from the call to the start
 export const FINISH=40;      // metres from the lift base: you can board the lift from 45 m
+export const TOP_SPEED=40;   // m/s, above the rider's 39 m/s cap: no real run beats the straight line at this speed
+export const ME='me';        // this device's key in the standings; peers are keyed by their stable user ID
 const {hypot,sin,cos,atan2,round,ceil}=Math;
 
 export const raceId=()=>Math.random().toString(36).slice(2,8);
@@ -18,6 +20,11 @@ export function finishOptions(world,x,z,altitude,limit=4){
     return distance>180 && distance<3600 && drop>45 ? {lift:index,name:lift.name||'Lift '+(index+1),fx,fz,distance,drop} : null;
   }).filter(Boolean).sort((a,b)=>a.distance-b.distance).slice(0,limit);
 }
+
+// A ride can be reused for a race or a jump to a friend only while the scene is
+// live on that mountain. From the menu the view is disposed and must be rebuilt.
+export const resumable=(state,run,course,world,scene)=>
+  !!(scene && run?.free && course===world && (state==='riding'||state==='paused'));
 
 // Riders line up side by side behind the start, alternating left and right.
 export function slot(race,n){
@@ -36,8 +43,9 @@ export class Race {
     Object.assign(this,{id:call.id,by:cleanName(call.by)||'Rider',resort:call.resort,x:+call.x,z:+call.z,
       yaw:+call.yaw,lift:call.lift|0,name:String(call.name||'Lift').slice(0,40),fx:+call.fx,fz:+call.fz});
     this.startAt=now+Math.max(0,Math.min(COUNTDOWN,+call.startsIn||0));
-    this.riders=new Map();   // name -> {time|null}
-    this.joined=false;this.finished=null;
+    this.riders=new Map();   // user ID -> {name, time|null}
+    this.joined=false;this.finished=null;this.withdrawn=false;this.dismissed=false;
+    this.minTime=hypot(this.fx-this.x,this.fz-this.z)/TOP_SPEED;
   }
   static valid(call){
     return call && typeof call.id==='string' && typeof call.resort==='string' &&
@@ -51,34 +59,47 @@ export class Race {
   open(now){return now<this.startAt;}
   elapsed(now){return Math.max(0,now-this.startAt);}
   left(x,z){return hypot(this.fx-x,this.fz-z);}
-  add(name){
-    name=cleanName(name)||'Rider';
-    if(!this.riders.has(name))this.riders.set(name,{time:null});
-    return this.riders.size-1;
+  // Keyed by ID so two riders called Sam keep their own slot and time.
+  add(id,name){
+    id=String(id);
+    if(!this.riders.has(id))this.riders.set(id,{name:cleanName(name)||'Rider',time:null});
+    return [...this.riders.keys()].indexOf(id);
   }
-  result(name,time){
-    name=cleanName(name)||'Rider';
-    if(!Number.isFinite(time)||time<=0||time>3600)return false;
-    const r=this.riders.get(name)||{time:null};
+  remove(id){
+    if(this.riders.get(String(id))?.time===null)return this.riders.delete(String(id));
+    return false;
+  }
+  result(id,time,name){
+    id=String(id);
+    if(!Number.isFinite(time)||time<this.minTime||time>3600)return false;
+    const r=this.riders.get(id)||{name:cleanName(name)||'Rider',time:null};
     if(r.time!==null)return false;
     r.time=time;
-    this.riders.set(name,r);
+    this.riders.set(id,r);
+    return true;
+  }
+  // Moving by map, Go to, restart or resort change ends your run. You stay on
+  // the board as a non-finisher and can no longer post a time.
+  withdraw(){
+    if(!this.joined||this.finished!==null)return false;
+    this.joined=false;this.withdrawn=true;
+    this.riders.delete(ME);
     return true;
   }
   // Check the finish once per frame. Returns the time on the frame you cross.
   cross(run,now){
     if(!this.joined||this.finished!==null||this.open(now)||run.ride)return null;
-    if(this.left(run.x,run.z)>FINISH)return null;
+    if(this.left(run.x,run.z)>FINISH||this.elapsed(now)<this.minTime)return null;
     this.finished=this.elapsed(now);
     return this.finished;
   }
-  place(name){
-    const time=this.riders.get(cleanName(name)||'Rider')?.time;
+  place(id){
+    const time=this.riders.get(String(id))?.time;
     if(time===null||time===undefined)return 0;
     return 1+[...this.riders.values()].filter(r=>r.time!==null&&r.time<time).length;
   }
   standings(){
-    return [...this.riders].map(([name,{time}])=>({name,time}))
+    return [...this.riders].map(([id,{name,time}])=>({id,name,time}))
       .sort((a,b)=>(a.time??Infinity)-(b.time??Infinity)||a.name.localeCompare(b.name));
   }
   done(){return [...this.riders.values()].every(r=>r.time!==null);}

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blend, snapshot, cleanCode, cleanName } from '../dist/net.js';
+import { Crew, blend, snapshot, cleanCode, cleanName } from '../dist/net.js';
+import { createRider } from '../dist/rider.js';
 import { makeResort, FreeRide } from '../dist/resort.js';
 
 const flat = makeResort('tignes', {
@@ -48,4 +49,97 @@ test('a hard pivot at speed skids and loses more speed than a patient carve', ()
   assert.ok(pivot.speed<carve.speed);
   assert.ok(Math.abs(pivot.edge)>Math.abs(carve.edge));
   assert.ok(Math.abs(pivot.heading-pivot.yaw)>0);
+});
+
+// A stand-in for Trystero: rooms that record what happens to them.
+function fakeNetwork(){
+  const rooms=[];
+  const joinRoom=(config,name)=>{
+    const room={name,left:false,handlers:{},actions:{},
+      makeAction(kind){ const a={sent:[],send:async d=>{a.sent.push(d);},onMessage:f=>{a.receive=f;}}; this.actions[kind]=a; return a; },
+      onUserJoin(f){this.handlers.join=f;}, onUserLeave(f){this.handlers.leave=f;},
+      async leave(){this.left=true;}};
+    rooms.push(room);
+    return room;
+  };
+  return {rooms,joinRoom};
+}
+
+test('an unknown grab or trick direction from a peer is dropped and the rider still renders', () => {
+  const crew = new Crew();
+  crew.receive('peer',{n:'Dany',r:'tignes',x:0,z:0,alt:0,air:1,gd:'sideways',td:'__proto__',l:-1},10);
+  crew.receive('peer',{n:'Dany',r:'tignes',x:1,z:0,alt:0,air:1,gd:'toString',td:{evil:1},l:-1},10.08);
+  const [rider] = crew.visible('tignes',10.3);
+  assert.equal(rider.state.gd,'');
+  assert.equal(rider.state.td,'');
+  for (const board of [false,true]) {
+    const {pose} = createRider(board);
+    assert.doesNotThrow(()=>pose({air:2,speed:30,grab:1,grabDir:rider.state.gd,trickDir:rider.state.td}));
+    assert.doesNotThrow(()=>pose({air:2,speed:30,grab:1,grabDir:'sideways'}));
+  }
+  crew.receive('peer',{n:'Dany',r:'tignes',x:2,z:0,alt:0,air:1,gd:'up-left',td:'down',l:-1},10.16);
+  assert.equal(crew.visible('tignes',10.5)[0].state.gd,'up-left');
+});
+
+test('leaving while a join is still loading keeps the room closed and the join reports nothing', async () => {
+  const net = fakeNetwork();
+  let release;
+  const crew = new Crew({load:()=>new Promise(r=>{release=()=>r(net);})});
+  const pending = crew.join('ABC','Idan');
+  assert.equal(crew.status,'connecting');
+  crew.leave();
+  release();
+  assert.equal(await pending,false);
+  assert.equal(net.rooms.length,0);
+  assert.equal(crew.status,'offline');
+  // Switching rooms mid-join: only the last room opens.
+  let first;
+  const switching = new Crew({load:()=>first?Promise.resolve(net):new Promise(r=>{first=()=>r(net);})});
+  const a = switching.join('ONE','Idan');
+  const b = switching.join('TWO','Idan');
+  first();
+  assert.equal(await b,true);
+  assert.equal(await a,false);
+  assert.deepEqual(net.rooms.map(r=>r.name),['ride-TWO']);
+  assert.equal(switching.code,'TWO');
+});
+
+test('a failed connection returns to a state you can retry from', async () => {
+  const net = fakeNetwork();
+  let fail = true;
+  const crew = new Crew({load:async()=>{ if(fail)throw Error('blocked'); return net; }});
+  await assert.rejects(crew.join('ABC','Idan'));
+  assert.equal(crew.status,'offline');
+  assert.equal(crew.error,'blocked');
+  fail = false;
+  assert.equal(await crew.join('ABC','Idan'),true);
+  assert.equal(crew.status,'online');
+  // Messages from a room you already left are ignored.
+  const old = net.rooms[0];
+  await crew.join('XYZ','Idan');
+  old.actions.rider.receive({n:'Ghost',r:'tignes',x:0,z:0},{userId:'ghost'});
+  assert.equal(crew.riders.size,0);
+});
+
+test('the list, count, map and Go to agree on who is here, and redraw only on real changes', () => {
+  let changes = 0;
+  const crew = new Crew({onChange:()=>changes++});
+  crew.receive('peer',{n:'Dany',r:null},0);               // in the menu
+  assert.equal(crew.list(0)[0].state,null);
+  const before = changes;
+  crew.receive('peer',{n:'Dany',r:'tignes',x:0,z:0,l:-1},1);   // starts skiing: Go to appears
+  assert.equal(changes,before+1);
+  assert.ok(crew.list(1)[0].state);
+  for (let t=1.1;t<2;t+=.08) crew.receive('peer',{n:'Dany',r:'tignes',x:t,z:0,l:-1},t);
+  assert.equal(changes,before+1);                          // moving alone never redraws
+  crew.receive('peer',{n:'Dany',r:'tignes',x:2,z:0,l:3},2);    // boards a lift
+  assert.equal(changes,before+2);
+  // Seven quiet seconds: gone from the list, the count and the slope together.
+  crew.publish(null,'tignes',9);
+  assert.equal(changes,before+3);
+  assert.equal(crew.list(9).length,0);
+  assert.equal(crew.count(9),0);
+  assert.equal(crew.visible('tignes',9).length,0);
+  crew.receive('peer',{n:'Dany',r:'tignes',x:2,z:0,l:-1},9.5);  // back
+  assert.equal(crew.list(9.5).length,1);
 });

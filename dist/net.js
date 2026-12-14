@@ -1,12 +1,15 @@
 // Ride with friends. Browsers find each other through public Nostr relays
 // (Trystero) and then stream rider state to each other over WebRTC, so the
 // game stays a set of static files with no server of its own.
+import { moves } from './freestyle.js';
+
 const APP='haute-trace.free-ride';
 const RATE=1/12;            // seconds between state messages
 const DELAY=.14;            // render remote riders this far in the past
 const STALE=6;              // seconds without a message before a rider disappears
 const palette=[0x7d3cff,0x00a86b,0xf2b705,0xe83e8c,0x1f6fff,0x00b3b3,0xff7a00,0x6b8e23];
 const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const direction=d=>typeof d==='string' && Object.hasOwn(moves,d) ? d : '';
 
 export const roomCode=()=>Array.from({length:5},()=>alphabet[Math.floor(Math.random()*alphabet.length)]).join('');
 export const cleanCode=code=>String(code||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);
@@ -56,46 +59,70 @@ export function blend(samples,at){
 }
 
 export class Crew {
-  constructor({onChange=()=>{},onNotice=()=>{},onRace=()=>{},onPeer=()=>{}}={}){
-    Object.assign(this,{onChange,onNotice,onRace,onPeer,room:null,code:'',name:'Rider',riders:new Map(),sent:0,status:'offline'});
-    addEventListener('pagehide',()=>this.leave());
+  // `load` resolves to Trystero; tests pass a stand-in so they never touch the network.
+  constructor({onChange=()=>{},onNotice=()=>{},onRace=()=>{},onPeer=()=>{},load=()=>import('./vendor/trystero.js')}={}){
+    Object.assign(this,{onChange,onNotice,onRace,onPeer,load,room:null,code:'',name:'Rider',riders:new Map(),sent:0,swept:0,
+      status:'offline',error:'',attempt:0});
+    globalThis.addEventListener?.('pagehide',()=>this.leave());
   }
-  get size(){return [...this.riders.values()].filter(r=>r.name).length;}
+  // One rule for the list, the count, Go to and the slope: a rider is here
+  // while their messages keep arriving.
+  live(r,now=performance.now()/1000){return !!r?.name && now-r.heard<=STALE;}
+  count(now=performance.now()/1000){return [...this.riders.values()].filter(r=>this.live(r,now)).length;}
+  get size(){return this.count();}
   async join(code,name){
     code=cleanCode(code);
     if(!code)throw Error('Enter a room code');
     this.leave();
+    const attempt=this.attempt;   // leave() moved it on; a later leave or join moves it again
     this.name=cleanName(name)||'Rider';
     this.code=code;
-    this.status='connecting';
+    this.status='connecting';this.error='';
     this.onChange();
-    const {joinRoom}=await import('./vendor/trystero.js');
-    if(this.code!==code)return;
-    const room=this.room=joinRoom({appId:APP,identity:'none'},'ride-'+code);
-    const action=room.makeAction('rider');
+    let room;
+    try{
+      const {joinRoom}=await this.load();
+      if(attempt!==this.attempt)return false;
+      room=joinRoom({appId:APP,identity:'none'},'ride-'+code);
+    }catch(error){
+      if(attempt!==this.attempt)return false;
+      this.status='offline';this.error=error?.message||'Connection failed';
+      this.onChange();
+      throw error;
+    }
+    this.room=room;
+    const current=()=>this.room===room;
+    const action=room.makeAction('rider'), race=room.makeAction('race');
     this.send=data=>action.send(data).catch(()=>{});
-    action.onMessage((data,{userId})=>this.receive(userId,data));
-    const race=room.makeAction('race');
     this.sendRace=data=>race.send(data).catch(()=>{});
-    race.onMessage(data=>{ if(data && typeof data==='object')this.onRace(data); });
+    action.onMessage((data,{userId})=>{ if(current())this.receive(userId,data); });
+    race.onMessage((data,{userId})=>{ if(current() && data && typeof data==='object')this.onRace(data,userId); });
     room.onUserJoin(({userId})=>{
+      if(!current())return;
       this.riders.set(userId,this.riders.get(userId)||{id:userId,samples:[],color:this.color(userId)});
       this.sent=0;
       this.onPeer(userId);
       this.onChange();
     });
     room.onUserLeave(({userId})=>{
+      if(!current())return;
       const r=this.riders.get(userId);
       this.riders.delete(userId);
       if(r?.name)this.onNotice(r.name+' left');
       this.onChange();
     });
-    room.onError?.(()=>{});
+    room.onError?.(error=>{
+      if(!current())return;
+      this.error=error?.message||String(error?.code||'Connection problem');
+      this.onNotice('Connection problem · '+this.error);
+    });
     this.status='online';
     this.onChange();
+    return true;
   }
   leave(){
     const room=this.room;
+    this.attempt++;
     this.room=null;this.send=null;this.sendRace=null;this.riders.clear();this.status='offline';
     room?.leave().catch(()=>{});
     this.onChange();
@@ -105,31 +132,44 @@ export class Crew {
     for(const c of id)h=(h*31+c.charCodeAt(0))>>>0;
     return palette[h%palette.length];
   }
-  receive(id,data){
+  receive(id,data,now=performance.now()/1000){
     if(!data || typeof data!=='object')return;
     const rider=this.riders.get(id)||{id,samples:[],color:this.color(id)};
     this.riders.set(id,rider);
-    const name=cleanName(data.n)||'Rider';
-    const fresh=!rider.name;
+    const name=cleanName(data.n)||'Rider', was=rider.key, fresh=!this.live(rider,now);
     rider.name=name;
     rider.board=!!data.b;
     rider.resort=typeof data.r==='string'?data.r:null;
-    rider.heard=performance.now()/1000;
+    rider.heard=now;
     if(rider.resort){
-      const sample={at:rider.heard,l:-1,gd:'',td:''};
+      const sample={at:now};
       for(const k of [...numeric,...angular])sample[k]=Number.isFinite(data[k])?data[k]:0;
       sample.l=Number.isInteger(data.l)?data.l:-1;
-      sample.gd=typeof data.gd==='string'?data.gd.slice(0,12):'';
-      sample.td=typeof data.td==='string'?data.td.slice(0,12):'';
+      // Only directions the rider model can pose. Anything else is neutral.
+      sample.gd=direction(data.gd);
+      sample.td=direction(data.td);
       const last=rider.samples.at(-1);
       if(last && last.l!==sample.l)rider.samples=[];
       rider.samples.push(sample);
       if(rider.samples.length>12)rider.samples.shift();
     }else rider.samples=[];
-    if(fresh){this.onNotice(name+' joined');this.onChange();}
+    // Redraw lists only when something they show changes, never per position.
+    rider.key=[name,rider.board,rider.resort,rider.samples.at(-1)?.l>=0].join('|');
+    if(fresh && !was)this.onNotice(name+' joined');
+    if(fresh || rider.key!==was)this.onChange();
   }
-  // Called every frame. Throttles itself to the send rate.
+  // Called every frame. Throttles itself to the send rate and notices riders
+  // that went quiet, so the list and count drop them at the same moment.
   publish(run,resort,now=performance.now()/1000){
+    if(now-this.swept>1){
+      this.swept=now;
+      let changed=false;
+      for(const r of this.riders.values()){
+        const quiet=!!r.name && !this.live(r,now);
+        if(quiet!==!!r.quiet){r.quiet=quiet;changed=true;}
+      }
+      if(changed)this.onChange();
+    }
     if(!this.send || now-this.sent<RATE)return;
     this.sent=now;
     this.send(snapshot(run,resort,this.name));
@@ -138,14 +178,14 @@ export class Crew {
   visible(resort,now=performance.now()/1000){
     const out=[];
     for(const r of this.riders.values()){
-      if(!r.name || r.resort!==resort || now-r.heard>STALE)continue;
+      if(!this.live(r,now) || r.resort!==resort)continue;
       const state=blend(r.samples,now-DELAY);
       if(state)out.push({id:r.id,name:r.name,board:r.board,color:r.color,state});
     }
     return out;
   }
-  list(){
-    return [...this.riders.values()].filter(r=>r.name).map(r=>({id:r.id,name:r.name,resort:r.resort,
+  list(now=performance.now()/1000){
+    return [...this.riders.values()].filter(r=>this.live(r,now)).map(r=>({id:r.id,name:r.name,resort:r.resort,
       state:r.samples.at(-1)||null}));
   }
 }

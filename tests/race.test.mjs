@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Race, finishOptions, slot, raceTime, ordinal, FINISH } from '../dist/race.js';
+import { Race, finishOptions, slot, raceTime, ordinal, resumable, FINISH, ME } from '../dist/race.js';
 import { makeResort, FreeRide } from '../dist/resort.js';
 
 const read = s => readFileSync(new URL('../dist/data/tignes'+s,import.meta.url));
@@ -35,7 +35,7 @@ test('riders line up apart and the first to cross wins on their own clock', () =
   const race = new Race(call(),0);
   const spots = [0,1,2,3].map(n=>slot(race,n));
   for(let i=1;i<spots.length;i++)assert.ok(Math.hypot(spots[i].x-spots[i-1].x,spots[i].z-spots[i-1].z)>2);
-  race.add('Kushmaro'); race.add('Idan'); race.add('Dany');
+  race.add('peer-k','Kushmaro'); race.add(ME,'Idan'); race.add('peer-d','Dany');
   race.joined=true;
   const rider={x:0,z:0,ride:null};
   assert.equal(race.cross(rider,10),null);              // still counting down
@@ -44,14 +44,65 @@ test('riders line up apart and the first to cross wins on their own clock', () =
   rider.z=-390;
   assert.equal(race.cross(rider,40.5),25.5);
   assert.equal(race.cross(rider,41),null);              // only once
-  race.result('Idan',25.5);
-  assert.ok(race.result('Kushmaro',22.1));
-  assert.ok(!race.result('Kushmaro',20));                // no second result
-  assert.ok(!race.result('Dany',-3));
-  assert.equal(race.place('Kushmaro'),1);
-  assert.equal(race.place('Idan'),2);
+  race.result(ME,25.5);
+  assert.ok(race.result('peer-k',22.1));
+  assert.ok(!race.result('peer-k',20));                  // no second result
+  assert.ok(!race.result('peer-d',-3));
+  assert.equal(race.place('peer-k'),1);
+  assert.equal(race.place(ME),2);
   assert.deepEqual(race.standings().map(r=>r.name),['Kushmaro','Idan','Dany']);
   assert.ok(!race.done());
+});
+
+test('two riders with the same name keep their own slot and time', () => {
+  const race = new Race(call(),0);
+  const a = race.add('peer-a','Sam'), b = race.add('peer-b','Sam');
+  assert.notEqual(a,b);
+  const pa = slot(race,a), pb = slot(race,b);
+  assert.ok(Math.hypot(pa.x-pb.x,pa.z-pb.z)>2);
+  assert.equal(race.add('peer-a','Sam'),a);              // a repeated join keeps the slot
+  assert.ok(race.result('peer-a',30));
+  assert.ok(race.result('peer-b',31.5));
+  assert.deepEqual(race.standings().map(r=>[r.id,r.name,r.time]),[['peer-a','Sam',30],['peer-b','Sam',31.5]]);
+  assert.ok(race.remove('peer-x')===false);
+  // Leaving removes only that rider, and never a finisher.
+  const again = new Race(call({id:'xyz789'}),0);
+  again.add('peer-a','Sam'); again.add('peer-b','Sam');
+  assert.ok(again.remove('peer-b'));
+  assert.deepEqual(again.standings().map(r=>r.id),['peer-a']);
+  assert.ok(again.result('peer-a',40) && !again.remove('peer-a'));
+});
+
+test('jumping to the finish cannot post a time, skiing to it still does', () => {
+  // 400 m race: nothing on skis covers it in under 10 s.
+  const race = new Race(call(),0);
+  race.add(ME,'Idan'); race.joined=true;
+  const rider={x:0,z:-395,ride:null};                    // a map jump lands inside the finish radius
+  assert.equal(race.cross(rider,15.1),null);
+  assert.ok(!race.result('peer-cheat',.1,'Cheat'));       // a peer's impossible time is refused too
+  // Moving by map, Go to, restart or resort change withdraws you first.
+  assert.ok(race.withdraw());
+  assert.ok(!race.withdraw());
+  assert.ok(race.withdrawn && !race.joined);
+  assert.equal(race.cross(rider,60),null);
+  assert.equal(race.place(ME),0);
+  // A fresh joined race to the same lift, skied down, finishes normally.
+  const ski = new Race(call({id:'ski001'}),0);
+  ski.add(ME,'Idan'); ski.joined=true;
+  const skier={x:0,z:0,ride:null};
+  for(let t=15;t<60 && ski.finished===null;t+=.1){ skier.z-=1.6; ski.cross(skier,t); }
+  assert.ok(ski.finished>20 && ski.finished<30);
+});
+
+test('a ride is reused only while its scene is live on the same mountain', () => {
+  const world={}, other={}, run={free:true}, scene={};
+  assert.ok(resumable('riding',run,world,world,scene));
+  assert.ok(resumable('paused',run,world,world,scene));
+  assert.ok(!resumable('home',run,world,world,scene));    // Main menu, then Go to
+  assert.ok(!resumable('riding',run,world,world,null));   // view disposed
+  assert.ok(!resumable('riding',run,world,other,scene));  // different resort
+  assert.ok(!resumable('riding',{free:false},world,world,scene));
+  assert.ok(!resumable('riding',null,world,world,scene));
 });
 
 test('times and places read well', () => {

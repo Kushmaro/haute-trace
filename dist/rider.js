@@ -184,7 +184,7 @@ export function createRider(board = false, jacket = 0xfa4124) {
     const trick = trickDir ? jump*(1-grab) : 0;
     const spin = trickDir?.includes('left') ? -trick : trickDir?.includes('right') ? trick : 0;
     const flip = trickDir?.includes('up') ? -trick : trickDir?.includes('down') ? trick : 0;
-    const key = grabDir || 'right';
+    const key = boardGrabs[grabDir] ? grabDir : 'right';
     const side = key.includes('left') ? -1 : key.includes('right') ? 1 : 0;
     const end = key.includes('up') ? -1 : key.includes('down') ? 1 : 0;
     const mute = end<0 && side!==0;

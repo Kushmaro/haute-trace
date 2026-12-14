@@ -282,8 +282,10 @@ export class FreeRide extends RiderMotion {
       const drag=.32+resistance+abs(this.turn)*.5+scrub+this.speed**2*(.009-.004*this.tuck);
       // A push sustains a slow traverse over flats and small uphill DEM steps.
       const accel=10*grade/hypot(1,grade)-drag+(keys.tuck?1.6+Math.max(0,12-2*this.speed):0);
-      if(this.brake)this.speed=Math.max(0,this.speed-dt*20);
-      else if(this.speed||keys.tuck)this.speed=clamp(this.speed+dt*accel,0,39);
+      // Braking builds over about a quarter second and fades as you let go,
+      // up to 20 m/s². Gravity and tuck don't push while the key is held.
+      const braking=20*this.brakeAmount;
+      if(this.speed||keys.tuck)this.speed=clamp(this.speed+dt*((this.brake?0:accel)-braking),0,39);
       this.jumpInput(dt,keys,grade);
     }
     this.topSpeed=Math.max(this.speed,this.topSpeed);
