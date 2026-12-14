@@ -17,6 +17,10 @@ Village labels are anchored to nearby lift terminals. Arc 1950 is labelled at it
 
 The source's `operating` flag describes a facility's general status. The game has no live opening, snow or hazard feed. Coverage, grooming and difficulty tags can be incomplete. Use the resort maps for real-world trip planning.
 
+## Fun slopes
+
+Tignes has two free fun slopes that OpenStreetMap does not map: « Animaux super-héros » (bends, whoops and tunnels, from the top of the Bollin chairlift) and the Kästle race track (a parallel slalom, then tunnels and bells, at the foot of the Palafour chairlift at the bottom of the Anémone piste). The descriptions are from the resort's [fun areas page](https://en.tignes.net/skiing/ski-for-all/fun-areas), read on 14 December 2026. The resort publishes no plan of either, so [the game](dist/funslopes.js) draws each beside the real piste it runs along, from the real lift; the features' order and spacing are ours. They are added when the resort loads and are not part of `tignes.json`.
+
 ## Rebuild the extracts
 
 This checkout uses OpenSkiData format `16.0.0` from the build completed on 13 December 2026 at 23:51 UTC. Its OpenStreetMap snapshot is from 01:00 UTC that day. For identical output, use that build's original `runs.geojson` and `lifts.geojson`. The [published metadata](https://tiles.openskimap.org/metadata.json) and files change daily.

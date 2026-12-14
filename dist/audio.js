@@ -195,6 +195,12 @@ export class MountainAudio {
       voice(1650, 4800, 0.31, 0.42, 0, true);
     }
     if (name === 'miss') voice(330, 165, 0.12, 0.26);
+    // A hand bell on the fun course: a bright strike with inharmonic partials.
+    if (name === 'bell') {
+      voice(1180, 1172, 0.16, 1.2);
+      voice(2950, 2935, 0.07, 0.8);
+      voice(1785, 1780, 0.05, 1);
+    }
     // The grip rolling over a tower's sheaves: a quick double clunk.
     if (name === 'tower') {
       voice(190, 85, 0.17, 0.08);

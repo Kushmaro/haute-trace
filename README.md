@@ -72,6 +72,8 @@ Your skis or board leave tracks in the snow, deeper in powder. Powder off the pi
 
 The terrain parks are the real ones from OpenStreetMap (`piste:type=snow_park`), drawn on their real lines: the Snow Park in Tignes and Apocalypse Park and the Snow Park in Les Arcs get table-top kickers (small, medium and large in turn), and the boardercross runs (Boarder Cross and Easy Border in Tignes, the two Boardercross runs in Les Arcs) get rollers, banked turns on their bends and a step-up. Their shapes throw you without pressing jump. Elsewhere you follow the mountain as before.
 
+Tignes also has its two real fun slopes: Animaux Super-Héros from the top of the Bollin chair at Val Claret (bends, whoops and tunnels, with the super-hero mountain animals beside the track) and the Kästle race track at the foot of Palafour (a timed parallel slalom that keeps your best, then tunnels and bells that ring as you pass). See [MAPS.md](MAPS.md#fun-slopes) for what is real and what is drawn.
+
 Groomed pistes sit about 40 cm below the loose snow beside them, with the groomer's low berm along the edge. Off piste you ride down in the powder, rising as you pick up speed. Rocks, crags and trees stop you only if you are lower than their top, and rocks are domes, so a hop clears a low one and riding fast over one pops you into the air.
 
 Piste poles follow French marking: the colour of the run, with an orange top on the right-hand edge going downhill. OpenStreetMap's "expert" and "extreme" runs here (Pâquerettes, Robert Blanc, Génépi and others) are French black runs, so they are black on the poles and the map.

@@ -13,6 +13,7 @@ export const SNOW={depth:.42,berm:.14};
 
 // OpenStreetMap tags these as piste:type=snow_park; the names say which kind.
 export function parkKind(piste){
+  if(piste.fun)return 'fun';
   const name=piste.name||'';
   if(/border|boarder|cross/i.test(name))return 'cross';
   if(/park/i.test(name)&&!/rod[eé]o/i.test(name))return 'park';
@@ -61,6 +62,15 @@ export function parkShape(piste,along,across){
     if(k<0||along>piste.length-30)return 0;
     const lane=smooth(clamp((4.5-side)/1.5,0,1));
     return kicker(s,[1.1,1.6,2.1][k%3])*lane*inside;
+  }
+  if(piste.park==='fun'){
+    // Fun slope: runs of whoops where the slope says, and every bend banked.
+    let h=0;
+    for(const [a,b] of piste.fun.whoops||[])if(along>a&&along<b)h=.42*sin(PI*(along-a)/4.5)**2;
+    h*=smooth(clamp((w-side)/2,0,1));
+    const bend=bendAt(piste,along), out=-across*Math.sign(bend);
+    if(out>0)h+=clamp(abs(bend)*22,0,1)*1.3*clamp(out/w,0,1)**1.4*clamp((w+2-side)/2,0,1);
+    return h;
   }
   // Boardercross: three rollers, then a step-up, every 70 m; banked turns on the bends.
   let h=0;

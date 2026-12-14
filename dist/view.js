@@ -4,6 +4,7 @@ import { createTunnel } from './tunnel.js';
 import * as T from './vendor/three.module.js';
 import { createRider, snowContact, outfit } from './rider.js';
 import { createTraffic } from './traffic.js';
+import { funProps } from './funslopes.js';
 import { buildTerrain } from './terrain.js';
 import { phone } from './landscape.js';
 import { buildMountain } from './mountain.js';
@@ -259,6 +260,7 @@ export class View {
     scene.add(this.pivot);
     this.spray=powder(scene);
     this.trail=c.free?tracks(scene):null;
+    this.fun=c.free?funProps(c,scene):null;
     this.puffs=c.free?cloud(scene):null;
     this.sky.classList.toggle('forest',!!c.forest);
     this.reset();

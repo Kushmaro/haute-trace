@@ -183,7 +183,10 @@ const tips=[
   {id:'map',when:()=>run.time>60,keys:'M opens the mountain map. Pick any lift or piste to go there.',touch:'Tap the map to go to any lift or piste.'},
   {id:'shout',when:()=>crew.size>0&&run.time>8,keys:'Keys 1 to 4 (or the Shout button) call your friends: Hey, Follow me, Wait up, Race you. M shows where they are.',touch:'Tap Shout under the friends chip to call your crew. The map shows where they are.'},
   {id:'friends',when:()=>run.time>90&&crew.status==='offline',keys:'Press F to ride with friends, then J to race them.',touch:'Pause, then Ride with friends to invite people.'},
-  {id:'park',when:()=>!!run.piste?.park,text:()=>run.piste.park==='park'?
+  {id:'fun',when:()=>run.piste?.park==='fun',text:()=>run.piste.fun.slalom?
+    'The real Kästle race track: race the parallel slalom against the clock, then the tunnels and bells below.':
+    'The real Animaux Super-Héros slope: bends, whoops and tunnels, with the mountain animals watching from the side.'},
+  {id:'park',when:()=>!!run.piste?.park&&run.piste.park!=='fun',text:()=>run.piste.park==='park'?
     'This is the real '+run.piste.name+'. The kickers throw you on their own: add a trick or a grab in the air.':
     run.piste.name+' is a real boardercross: rollers, banked turns and a step-up. Stay on the line and pump for speed.'},
   {id:'venue',when:()=>venueNear(),text:()=>{const v=venueNear();return v.name+' is a real '+(v.kind==='party'?'après-ski bar':'mountain restaurant')+' in '+course.name+'.';}},
@@ -644,7 +647,7 @@ function help(){
     <h3>With friends</h3>
     <p>Press F, or With friends on the main menu, and send the invite link. Everyone with the same room code rides the same mountain. Press J to race: pick a lift below you as the finish, and everyone gets 15 seconds to join. Keys 1 to 4 shout Hey, Follow me, Wait up or Race you. Friends show on the map (M) and the minimap, and an arrow at the edge of the screen points to anyone out of sight. Tap a friend on the map to go to them.</p>
     <h3>On the mountain</h3>
-    <p>The snow parks and boardercross runs are the real ones too, with kickers, rollers and banked turns. Groomed pistes sit lower than the deep snow beside them; in powder you ride lower and slower. Ride over a low rock fast and it pops you up; jump high enough and you clear it. Piste poles are the run's colour, and the ones on your right going down have an orange top.</p>
+    <p>The snow parks and boardercross runs are the real ones too, with kickers, rollers and banked turns. In Tignes the two fun slopes are there as well: Animaux Super-Héros off the Bollin chair at Val Claret, and the Kästle race track at the foot of Palafour, with a timed parallel slalom. Groomed pistes sit lower than the deep snow beside them; in powder you ride lower and slower. Ride over a low rock fast and it pops you up; jump high enough and you clear it. Piste poles are the run's colour, and the ones on your right going down have an orange top.</p>
     <p>Restaurants and après-ski bars are the real ones, where they really are. In menus, the letter on a button is its shortcut, and the arrow keys move between buttons.</p></div>
     </div>`+action('okay','Got it')+'<div class="actions"><button id="tips-again" class="secondary">Show the tips again</button></div>',leave,true);
   $('okay').onclick=leave;
@@ -968,7 +971,19 @@ function frame(now) {
   raceHud();
   const ghost=best && !prefs.hideGhost && playback(best,run.time,course);
   view.draw(run,dt,mode,ghost);
+  funSlope(view.fun?.(run,dt));
   edges();
+}
+// Bells ring as you pass them; the Kästle parallel slalom times you to the line.
+function funSlope(e){
+  if(!e)return;
+  if(e.bell)audio.play('bell');
+  if(e.start)signal('gate','Parallel slalom','Go!');
+  if(e.dnf)signal('miss','Missed the finish');
+  if(e.finish!==undefined){
+    const best=e.best===null||e.finish<e.best;
+    signal(best?'trick':'gate',e.finish.toFixed(2)+' s',best?(e.best===null?'Parallel slalom':'Best on the slalom'):'Best '+e.best.toFixed(2)+' s');
+  }
 }
 requestAnimationFrame(frame);
 

@@ -5,6 +5,7 @@ import { chalets, placeVenues } from './venues.js';
 import { contains, wallDistance, firstWall, blocksLine } from './footprints.js';
 import { slopeTraffic } from './traffic.js';
 import { prepareParks, snowLayer } from './parks.js';
+import { addFunSlopes } from './funslopes.js';
 
 export const resorts={
   tignes:{name:'Tignes', first:'Double M'},
@@ -63,6 +64,7 @@ function waterMask(lakes){
 }
 
 export function makeResort(id,data,heights) {
+  addFunSlopes(id,data);
   const world={id,buildings:[],lakes:[],...resorts[id],...data,venues:[],free:true};
   world.water=waterMask(world.lakes);
   world.start=data.pistes.find(p=>p.name===world.first);
@@ -95,7 +97,7 @@ export function makeResort(id,data,heights) {
   for(const line of [...data.pistes,...data.lifts]){
     if(line.underground)continue;
     const {points,type,level}=line;
-    if(!type) line.width=({novice:19,easy:17,intermediate:15,freeride:6})[level]||12;
+    if(!type) line.width=line.track||({novice:19,easy:17,intermediate:15,freeride:6})[level]||12;
     let along=0;
     for(let i=1;i<points.length;i++){
       const [x,z]=points[i-1],[a,b]=points[i], dx=a-x, dz=b-z, len2=dx*dx+dz*dz;
