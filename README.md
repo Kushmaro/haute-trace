@@ -6,7 +6,7 @@ Explore Tignes and Les Arcs in a browser on skis or a snowboard. Free ride start
 
 Push off, steer through intersections and take any line across the snow. The small map turns with the rider. Coloured lines follow pistes, dashed lines show lifts and yellow dots mark lift bases. Ski within 45 m of a base and press E or tap Ride. Lifts run at an accelerated speed and unload automatically. Press E again to go straight to the top.
 
-Open the map with M or tap the small map. Zoom, pan or choose a route by name. Tap a village label to select a nearby lift. During a run, the Lifts tab highlights the nearest base. Choose Go to lift to relocate there, or Resume to keep skiing from your current position.
+Open the map with M or tap the small map. Zoom, pan or choose a route by name. Tap a village label to select a nearby lift. In Arc 1950 a pink marker shows Le Hameau des Oursons at the foot of the Marmottes chairlift. During a run, the Lifts tab highlights the nearest base. Choose Go to lift to relocate there, or Resume to keep skiing from your current position.
 
 Try a full loop on Bollin in Tignes or Combettes in Les Arcs. Ride down to the chairlift with the same name, then take it back up. You can stop, turn in place and push over a rise. There is no finish line.
 
