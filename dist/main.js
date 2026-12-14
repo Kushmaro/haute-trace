@@ -173,14 +173,14 @@ function hints(standing,available){
 // First rides: short tips, one at a time, each shown once (Show the tips again resets them).
 const touchUI=()=>matchMedia('(max-width:860px),(pointer:coarse)').matches;
 const tips=[
-  {id:'push',when:()=>!run.speed&&!run.ride&&run.time>1.5,keys:'Press ↑ to push off, or hold Shift to skate and pick up speed fast.',touch:'Tap Push to get going. Hold it over flat ground.'},
-  {id:'carve',when:()=>run.speed>8&&run.time>4,keys:'← → to turn. Hard turns skid and slow you down. Hold V to lock your edges and carve clean, keeping your speed.',touch:'Hold ‹ › to turn. Gentle turns carve, hard ones skid and slow you down.'},
+  {id:'push',when:()=>!run.speed&&!run.ride&&run.time>1.5,keys:'Press ↑ to push off, or hold Shift to skate and pick up speed fast.',touch:'Tap Push to get going. Hold Skate to pick up speed fast.'},
+  {id:'carve',when:()=>run.speed>8&&run.time>4,keys:'← → to turn. Hard turns skid and slow you down. Hold V to lock your edges and carve clean, keeping your speed.',touch:'Hold ‹ › to turn. Hard turns skid and slow you down. Hold Carve while you turn to lock your edges and keep your speed.'},
   {id:'brake',when:()=>run.speed>24,keys:'Going fast? Hold ↓ to brake.',touch:'Going fast? Hold Brake.'},
   {id:'lift',when:()=>!!run.station&&!run.ride,keys:'You are at a lift. Press E to ride it to the top.',touch:'You are at a lift. Tap Ride to go up.'},
   {id:'powder',when:()=>!run.piste&&run.speed>4&&run.time>6,keys:'Off piste the powder is deep and slow. R takes you back to the nearest piste.',touch:'Off piste the powder is deep and slow. Steer back to a marked piste.'},
   {id:'jump',when:()=>run.time>35&&run.piste,keys:'Hold Space to charge a jump, then Z or X with an arrow for a trick.',touch:'Hold Jump to charge, then drag Trick or Grab for a trick.'},
   {id:'map',when:()=>run.time>60,keys:'M opens the mountain map. Pick any lift or piste to go there.',touch:'Tap the map to go to any lift or piste.'},
-  {id:'shout',when:()=>crew.size>0&&run.time>8,keys:'Keys 1 to 4 shout to your friends: Hey, Follow me, Wait up, Race you. M shows where they are.',touch:'Pause, then Friends to shout to your crew. The map shows where they are.'},
+  {id:'shout',when:()=>crew.size>0&&run.time>8,keys:'Keys 1 to 4 (or the Shout button) call your friends: Hey, Follow me, Wait up, Race you. M shows where they are.',touch:'Tap Shout under the friends chip to call your crew. The map shows where they are.'},
   {id:'friends',when:()=>run.time>90&&crew.status==='offline',keys:'Press F to ride with friends, then J to race them.',touch:'Pause, then Ride with friends to invite people.'},
   {id:'park',when:()=>!!run.piste?.park,text:()=>run.piste.park==='park'?
     'This is the real '+run.piste.name+'. The kickers throw you on their own: add a trick or a grab in the air.':
@@ -440,9 +440,15 @@ function raceFrame(){
 function crewHud(){
   const chip=$('crew-chip'), live=crew.status!=='offline';
   chip.hidden=!live;
-  chip.classList.toggle('alone',!crew.size);
-  $('crew-text').textContent=crew.status==='connecting'?'Connecting…':
-    crew.size?(crew.size+1)+' riding · '+crew.code:'Room '+crew.code+' · waiting';
+  const health=crew.health();
+  chip.classList.toggle('alone',health!=='live');
+  chip.classList.toggle('trouble',health==='lost'||health==='no-internet');
+  $('crew-text').textContent={connecting:'Connecting…','no-internet':'No internet · rejoins by itself',
+    lost:'Reconnecting…',live:(crew.size+1)+' riding · '+crew.code}[health]||'Room '+crew.code+' · waiting';
+  // Shouts sit next to the chip while someone can hear them.
+  const bar=$('shout-bar'), open=health==='live';
+  bar.hidden=!open;
+  if(!open)bar.classList.remove('open');
   const list=$('crew-list');
   if(list)fillCrew(list);
 }
@@ -455,7 +461,7 @@ function fillCrew(list){
     const where=f.resort?resorts[f.resort]?.name||f.resort:'In the menu';
     text.append(f.name);
     const small=document.createElement('small');
-    small.textContent=where+(f.state?.l>=0?' · on a lift':'');
+    small.textContent=where+(f.state?.l>=0?' · on a lift':'')+(f.lost?' · reconnecting':'');
     text.append(small);
     row.append(dot,text);
     if(f.resort&&f.state){
@@ -533,6 +539,17 @@ async function goTo(id){
 }
 $('friends').onclick=friends;
 $('crew-chip').onclick=()=>{if(active())pauseMenu();friends();};
+// The shout bar: one tap opens the four calls, a second sends one without pausing.
+{
+  const bar=$('shout-bar');
+  bar.append(...SHOUTS.map((text,i)=>{
+    const b=document.createElement('button');
+    b.className='say';b.innerHTML='<kbd>'+(i+1)+'</kbd>';b.append(text);
+    b.onclick=()=>{shout(i);bar.classList.remove('open');};
+    return b;
+  }));
+  $('shout-open').onclick=()=>bar.classList.toggle('open');
+}
 {
   const invited=cleanCode(new URLSearchParams(location.search).get('ride'));
   if(invited){prefs.room=invited;save();history.replaceState(null,'',location.pathname);friends();}

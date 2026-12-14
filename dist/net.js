@@ -7,6 +7,11 @@ const APP='haute-trace.free-ride';
 const RATE=1/12;            // seconds between state messages
 const DELAY=.14;            // render remote riders this far in the past
 const STALE=6;              // seconds without a message before a rider disappears
+const QUIET=1.5;            // seconds without a message before a rider shows as reconnecting
+// Relays used to find each other. Everyone shuffles the same public list the
+// same way, so a client on Trystero's default of 5 still shares the first 5;
+// the extra 3 keep a room working while a few public relays are down.
+export const RELAYS=8;
 const palette=[0x7d3cff,0x00a86b,0xf2b705,0xe83e8c,0x1f6fff,0x00b3b3,0xff7a00,0x6b8e23];
 const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const direction=d=>typeof d==='string' && Object.hasOwn(moves,d) ? d : '';
@@ -76,12 +81,22 @@ export class Crew {
     Object.assign(this,{onChange,onNotice,onRace,onPeer,onPeerLeave,onLeave,onShout,load,room:null,code:'',name:'Rider',riders:new Map(),sent:0,swept:0,
       status:'offline',error:'',attempt:0,said:null,seq:0});
     globalThis.addEventListener?.('pagehide',()=>this.leave());
+    for(const e of ['online','offline'])globalThis.addEventListener?.(e,()=>this.onChange());
   }
   // One rule for the list, the count, Go to and the slope: a rider is here
   // while their messages keep arriving.
   live(r,now=performance.now()/1000){return !!r?.name && now-r.heard<=STALE;}
   count(now=performance.now()/1000){return [...this.riders.values()].filter(r=>this.live(r,now)).length;}
   get size(){return this.count();}
+  // What the room feels like right now, for the chip: offline, connecting,
+  // no-internet, waiting (nobody else yet), lost (everyone went quiet) or live.
+  health(now=performance.now()/1000){
+    if(this.status!=='online')return this.status;
+    if(globalThis.navigator?.onLine===false)return 'no-internet';
+    const here=[...this.riders.values()].filter(r=>this.live(r,now));
+    if(!here.length)return 'waiting';
+    return here.every(r=>now-r.heard>QUIET)?'lost':'live';
+  }
   async join(code,name){
     code=cleanCode(code);
     if(!code)throw Error('Enter a room code');
@@ -95,7 +110,7 @@ export class Crew {
     try{
       const {joinRoom}=await this.load();
       if(attempt!==this.attempt)return false;
-      room=joinRoom({appId:APP,identity:'none'},'ride-'+code);
+      room=joinRoom({appId:APP,identity:'none',relayConfig:{redundancy:RELAYS}},'ride-'+code);
     }catch(error){
       if(attempt!==this.attempt)return false;
       this.status='offline';this.error=error?.message||'Connection failed';
@@ -187,9 +202,12 @@ export class Crew {
       this.swept=now;
       let changed=false;
       for(const r of this.riders.values()){
-        const quiet=!!r.name && !this.live(r,now);
+        const quiet=!!r.name && !this.live(r,now), lost=!quiet && now-r.heard>QUIET;
         if(quiet!==!!r.quiet){r.quiet=quiet;changed=true;}
+        if(lost!==!!r.lost){r.lost=lost;changed=true;}
       }
+      const health=this.health(now);
+      if(health!==this.felt){this.felt=health;changed=true;}
       if(changed)this.onChange();
     }
     if(!this.send || now-this.sent<RATE)return;
@@ -210,12 +228,12 @@ export class Crew {
       if(!this.live(r,now) || r.resort!==resort)continue;
       const state=blend(r.samples,now-DELAY);
       const say=r.shout && now-r.shout.at<HEARD ? r.shout.text : '';
-      if(state)out.push({id:r.id,name:r.name,board:r.board,color:r.color,state,say});
+      if(state)out.push({id:r.id,name:r.name,board:r.board,color:r.color,state,say,lost:now-r.heard>QUIET});
     }
     return out;
   }
   list(now=performance.now()/1000){
     return [...this.riders.values()].filter(r=>this.live(r,now)).map(r=>({id:r.id,name:r.name,resort:r.resort,
-      state:r.samples.at(-1)||null}));
+      state:r.samples.at(-1)||null,lost:now-r.heard>QUIET}));
   }
 }

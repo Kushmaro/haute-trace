@@ -339,7 +339,7 @@ export class View {
     }
   }
   label(m,o,distance){
-    const text=o.say?o.name+': '+o.say:o.name+(distance>40?'  ·  '+(distance<1000?Math.round(distance/10)*10+' m':(distance/1000).toFixed(1)+' km'):'');
+    const text=o.say?o.name+': '+o.say:o.lost?o.name+'  ·  reconnecting':o.name+(distance>40?'  ·  '+(distance<1000?Math.round(distance/10)*10+' m':(distance/1000).toFixed(1)+' km'):'');
     if(text===m.text)return;
     m.text=text;
     const ctx=m.canvas.getContext('2d');

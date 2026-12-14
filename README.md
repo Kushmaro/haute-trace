@@ -29,8 +29,8 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Start from the menu | Enter |
 | Carve left or right | A / D or left / right |
 | Push, tuck or brake | W / S or up / down |
-| Skate to pick up speed | Shift |
-| Lock the edges for a clean carve | Hold V |
+| Skate to pick up speed | Shift (Skate on a phone) |
+| Lock the edges for a clean carve | Hold V (Carve on a phone) |
 | Board or skip a lift | E on the ground |
 | Jump higher | Hold Space, then release |
 | Trick | Z + one or two arrows |
@@ -40,7 +40,7 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Trail map | M |
 | Recover on the piste | R |
 | Pause | Escape or P |
-| Shout to friends | 1 to 4 |
+| Shout to friends | 1 to 4, or the Shout button |
 
 ## Carving
 
@@ -48,7 +48,7 @@ Your skis point one way and you travel another. Ease into a turn and the edges h
 
 ## Ride with friends
 
-Choose **With friends** on the main menu, or **Ride with friends** in the pause menu during a free ride. Enter your name and a room code, then share the invite link. Everyone in the same room sees each other live on the same mountain, with name tags and distances on the slope and coloured dots on the small map. Friends off the edge of the small map sit on its rim and point the way, and anyone out of sight gets an arrow at the edge of the screen with their name and distance. The mountain map (M) shows everyone live with their name: tap one to **Go to** them. Keys 1 to 4 shout Hey, Follow me, Wait up or Race you, shown over your head and as a callout on their screens. **Go to** in the friends list puts you a few metres behind someone, even on the other resort.
+Choose **With friends** on the main menu, or **Ride with friends** in the pause menu during a free ride. Enter your name and a room code, then share the invite link. Everyone in the same room sees each other live on the same mountain, with name tags and distances on the slope and coloured dots on the small map. Friends off the edge of the small map sit on its rim and point the way, and anyone out of sight gets an arrow at the edge of the screen with their name and distance. The mountain map (M) shows everyone live with their name: tap one to **Go to** them. Keys 1 to 4, or the Shout button under the friends chip, shout Hey, Follow me, Wait up or Race you, shown over your head and as a callout on their screens. Rooms look for each other on 8 public relays, so a room keeps working while a few are down. The chip says when you are waiting, reconnecting or offline, and a friend whose messages stop shows as reconnecting until they come back or drop off after six seconds. **Go to** in the friends list puts you a few metres behind someone, even on the other resort.
 
 ### Race friends
 

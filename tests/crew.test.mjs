@@ -201,3 +201,40 @@ test('on the map a lift rider is where their chair is', () => {
   const lift={name:'Chair',at:t=>({x:0,z:-500*t,yaw:0})};
   assert.equal(placeOf({lifts:[lift]},s).z,-250);
 });
+
+test('a room asks for 8 relays and the first 5 are the ones older clients use', async () => {
+  const net=fakeNetwork(), configs=[];
+  const crew=new Crew({load:async()=>({joinRoom:(config,name)=>{configs.push(config);return net.joinRoom(config,name);}})});
+  await crew.join('HTQA7','Dana');
+  assert.equal(configs[0].relayConfig.redundancy,8);
+  assert.equal(configs[0].appId,'haute-trace.free-ride');   // same shuffle, so old and new share relays
+  crew.leave();
+});
+
+test('the chip tells waiting, live, reconnecting and no internet apart, and a quiet friend is marked', async () => {
+  const net=fakeNetwork();
+  let changes=0;
+  const crew=new Crew({load:async()=>net,onChange:()=>changes++});
+  assert.equal(crew.health(0),'offline');
+  await crew.join('HTQA7','Dana');
+  assert.equal(crew.health(0),'waiting');
+  crew.receive('peer',{n:'Idan',r:'tignes',x:0,z:0,l:-1},10);
+  assert.equal(crew.health(10.5),'live');
+  assert.equal(crew.visible('tignes',10.5)[0].lost,false);
+  // Two quiet seconds: still on the slope and in the list, marked as reconnecting.
+  assert.equal(crew.health(12),'lost');
+  assert.equal(crew.visible('tignes',12)[0].lost,true);
+  assert.equal(crew.list(12)[0].lost,true);
+  const before=changes;
+  crew.publish(null,'tignes',12);
+  assert.equal(changes,before+1);                          // the sweep redraws the chip once
+  crew.publish(null,'tignes',13.2);
+  assert.equal(changes,before+1);
+  crew.receive('peer',{n:'Idan',r:'tignes',x:1,z:0,l:-1},13.5);
+  assert.equal(crew.health(13.6),'live');
+  const online=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{value:{onLine:false},configurable:true});
+  try{ assert.equal(crew.health(13.6),'no-internet'); }
+  finally{ online?Object.defineProperty(globalThis,'navigator',online):delete globalThis.navigator; }
+  crew.leave();
+});
