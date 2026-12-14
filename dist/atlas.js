@@ -1,6 +1,8 @@
 const ink = '#08264b';
+// French pistes are green, blue, red or black. OpenStreetMap's expert and
+// extreme runs here are blacks too (Pâquerettes, Robert Blanc, Génépi).
 export const colors = { novice:'#14835c', easy:'#056bd9', intermediate:'#df331e',
-  advanced:'#111923', expert:'#632c83', extreme:'#b20966', freeride:'#db7105', lift:ink };
+  advanced:'#111923', expert:'#111923', extreme:'#111923', freeride:'#db7105', lift:ink };
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 
 // Labels follow the village-side lift terminals unless a place gives its own
@@ -180,7 +182,7 @@ export function mountAtlas(element,world,run,go,close,mates=null) {
   const places=[...villages[world.id].map(place(false)),...(residences[world.id]||[]).map(place(true))]
     .filter(Boolean);
   const cx=(west+east)/2, cz=(north+south)/2;
-  const levels=Object.keys(colors).filter(level=>level==='lift'||world.pistes.some(p=>p.level===level));
+  const levels=Object.keys(colors).filter(level=>level==='lift'||level!=='expert'&&level!=='extreme'&&world.pistes.some(p=>p.level===level));
   element.innerHTML=`
     <div class="terrain">
       <canvas role="img" aria-label="Pistes, lifts and stations. Choose a start point from the list or tap a route."></canvas>

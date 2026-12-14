@@ -63,15 +63,26 @@ function populate(world,i,j,distant) {
   return points;
 }
 
-function collides(p,x,z) {
+// Footprints (in model units) and heights of what you can hit. Rocks and
+// crags are domes: lower toward their edge, so a small hop clears a low one.
+const tops={rock:1.2,crag:1.41,pine:7,fir:7};
+function reach(p,x,z) {
   const dx=(x-p.x)/p.scale, dz=(z-p.z)/p.scale;
   if(p.kind==='crag') {
     const c=Math.cos(p.angle), s=Math.sin(p.angle);
     const u=dx*c-dz*s, v=dx*s+dz*c;
-    return (u/2.1)**2+(v/.91)**2<1;
+    return (u/2.1)**2+(v/.91)**2;
   }
-  return dx*dx+dz*dz < (p.kind==='rock'?1.04:.46)**2;
+  return (dx*dx+dz*dz)/(p.kind==='rock'?1.04:.46)**2;
 }
+export function obstacleTop(p,x,z) {
+  const r=reach(p,x,z);
+  if(r>=1)return -Infinity;
+  const dome=p.kind==='rock'||p.kind==='crag';
+  return p.y-.08+tops[p.kind]*p.scale*stretch(p)*(dome?Math.sqrt(1-r):1);
+}
+// Crags are drawn squashed or stretched; everything else at its model height.
+const stretch=p=>p.kind==='crag'?.55+.38*Math.sin(p.x*3.71+p.z):1;
 
 export function createLandscape(world,scene,models) {
   const material=new T.MeshLambertMaterial({vertexColors:true});
@@ -105,7 +116,18 @@ export function createLandscape(world,scene,models) {
     scene.add(mesh);
   }
   const nearby=[];
-  world.obstacle=(x,z)=>world.houseAt(x,z)||nearby.some(p=>collides(p,x,z));
+  // What you would hit at (x,z) flying at height y: its top and kind, or null.
+  // What stops you at a point, if you are lower than its top. obstacle(x,z)
+  // is the same test for anyone on the snow, whatever their height.
+  world.obstacleAt=(x,z,y=-Infinity)=>{
+    if(world.houseAt(x,z))return {top:Infinity,kind:'house'};
+    for(const p of nearby){
+      const top=obstacleTop(p,x,z);
+      if(y<top)return {top,kind:p.kind};
+    }
+    return null;
+  };
+  world.obstacle=(x,z)=>world.obstacleAt(x,z);
   let lastX=Infinity,lastZ=Infinity,patches=new Map();
   return ({x,z})=>{
     if((lastX-x)**2+(lastZ-z)**2<24**2) return;
@@ -154,7 +176,7 @@ export function createLandscape(world,scene,models) {
         if(mesh.count===mesh.instanceMatrix.count) continue;
         const c=p.scale*Math.cos(p.angle), s=p.scale*Math.sin(p.angle);
         const cliff=p.kind==='crag';
-        const height=cliff?.55+.38*Math.sin(p.x*3.71+p.z):1;
+        const height=stretch(p);
         const lean=cliff?.22*Math.cos(p.z):0;
         matrix.set(c,0,s,p.x, lean*c,p.scale*height,-lean*s,p.y-.08, -s,0,c,p.z, 0,0,0,1);
         mesh.setMatrixAt(mesh.count++,matrix);

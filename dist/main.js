@@ -182,6 +182,9 @@ const tips=[
   {id:'map',when:()=>run.time>60,keys:'M opens the mountain map. Pick any lift or piste to go there.',touch:'Tap the map to go to any lift or piste.'},
   {id:'shout',when:()=>crew.size>0&&run.time>8,keys:'Keys 1 to 4 shout to your friends: Hey, Follow me, Wait up, Race you. M shows where they are.',touch:'Pause, then Friends to shout to your crew. The map shows where they are.'},
   {id:'friends',when:()=>run.time>90&&crew.status==='offline',keys:'Press F to ride with friends, then J to race them.',touch:'Pause, then Ride with friends to invite people.'},
+  {id:'park',when:()=>!!run.piste?.park,text:()=>run.piste.park==='park'?
+    'This is the real '+run.piste.name+'. The kickers throw you on their own: add a trick or a grab in the air.':
+    run.piste.name+' is a real boardercross: rollers, banked turns and a step-up. Stay on the line and pump for speed.'},
   {id:'venue',when:()=>venueNear(),text:()=>{const v=venueNear();return v.name+' is a real '+(v.kind==='party'?'après-ski bar':'mountain restaurant')+' in '+course.name+'.';}},
 ];
 let tipUntil=0,tipNext=0,venueCheck=0,venueSeen=null;
@@ -555,6 +558,7 @@ function help(){
     <h3>With friends</h3>
     <p>Press F, or With friends on the main menu, and send the invite link. Everyone with the same room code rides the same mountain. Press J to race: pick a lift below you as the finish, and everyone gets 15 seconds to join. Keys 1 to 4 shout Hey, Follow me, Wait up or Race you. Friends show on the map (M) and the minimap, and an arrow at the edge of the screen points to anyone out of sight. Tap a friend on the map to go to them.</p>
     <h3>On the mountain</h3>
+    <p>The snow parks and boardercross runs are the real ones too, with kickers, rollers and banked turns. Groomed pistes sit lower than the deep snow beside them; in powder you ride lower and slower. Ride over a low rock fast and it pops you up; jump high enough and you clear it. Piste poles are the run's colour, and the ones on your right going down have an orange top.</p>
     <p>Restaurants and après-ski bars are the real ones, where they really are. In menus, the letter on a button is its shortcut, and the arrow keys move between buttons.</p></div>
     </div>`+action('okay','Got it')+'<div class="actions"><button id="tips-again" class="secondary">Show the tips again</button></div>',leave,true);
   $('okay').onclick=leave;
@@ -712,7 +716,8 @@ function hud(){
   $('view').hidden=!!run.ride?.lift.underground;
   if(run.time>noticeUntil) { $('callout').textContent=''; $('sub').textContent=''; }
   $('charge').style.width=run.charge*100+'%';
-  const preparing=run.air>0||run.charge>0;
+  // Little hops off rollers don't need the air panel; real airs and charges do.
+  const preparing=run.charge>0||run.air>0&&(!run.natural||run.airTime>.3);
   $('aerial').hidden=!preparing;
   if(preparing){
     $('move').textContent=run.moveName||(run.air?'Airborne':'Release to jump');

@@ -90,7 +90,7 @@ export function tracks(scene){
       let k=q*12;
       for(const [px,pz] of [[last.x,last.z],[x,z]])for(const side of [-1,1]){
         const u=px+nx*(off+side*half), v=pz+nz*(off+side*half);
-        positions[k]=u;positions[k+1]=c.ground(u,v)+.03;positions[k+2]=v;
+        positions[k]=u;positions[k+1]=(c.surface||c.ground)(u,v)+.03;positions[k+2]=v;
         colors.set(shade,k);
         k+=3;
       }
@@ -285,7 +285,7 @@ export class View {
     if(ride){
       const size=[1,.72,.82,1.65][mode];
       const px=x-(9*u+6*v)*size,pz=z+(9*v-6*u)*size;
-      camera.position.set(px,max(c.ground(px,pz)+2.2,run.altitude+3.1*size),pz);
+      camera.position.set(px,max((c.surface||c.ground)(px,pz)+2.2,run.altitude+3.1*size),pz);
       camera.lookAt(x+u*3,run.altitude+.9,z-v*3);
       this.lean=0;
     }else{
@@ -297,7 +297,7 @@ export class View {
       const dip=run.charge*.16+run.tuck*.09+thud*.7;
       const bumps=run.piste?.surface==='mogul'?.052:.009;
       const hum=strength*(air?0:bumps)*(sin(run.time*37)+.5*sin(run.time*62));
-      const ground=c.ground(px,run.free?pz:-pz);
+      const ground=run.free?c.surface(px,pz):c.ground(px,-pz);
       if(helmet){
         camera.position.set(px,y+rise+this.camJump-dip+hum,pz);
         camera.rotation.set(this.camPitch-.245-hum*.18,-this.camYaw,-this.lean,'YXZ');
@@ -355,7 +355,7 @@ export class View {
     m.map.needsUpdate=true;
   }
   drawCrew(run,others=[]){
-    const c=run.course, seen=new Set(), {atan}=Math;
+    const c=run.course, seen=new Set(), {atan}=Math, h=c.surface;
     const eye=this.camera.position;
     for(const o of others){
       seen.add(o.id);
@@ -363,7 +363,7 @@ export class View {
       if(m && m.board!==o.board){this.dropMate(m);m=null;}
       if(!m){m=this.makeMate(o);this.crew.set(o.id,m);}
       const s=o.state, {pivot,rider,tag}=m;
-      let x=s.x, z=s.z, y=c.ground(x,z)+.05, body=true;
+      let x=s.x, z=s.z, y=h(x,z)+.05, body=true;
       if(s.l>=0){
         const lift=c.lifts[s.l];
         if(!lift || lift.underground){pivot.visible=tag.visible=false;continue;}
@@ -376,8 +376,8 @@ export class View {
         if(!body)y=p.y-2.4;
       }else{
         const fx=Math.sin(s.yaw), fz=-Math.cos(s.yaw);
-        const pitch=atan((c.ground(x+fx*3,z+fz*3)-c.ground(x-fx*3,z-fz*3))/6);
-        const roll=atan((c.ground(x-fz*3,z+fx*3)-c.ground(x+fz*3,z-fx*3))/6*Math.cos(pitch));
+        const pitch=atan((h(x+fx*3,z+fz*3)-h(x-fx*3,z-fz*3))/6);
+        const roll=atan((h(x-fz*3,z+fx*3)-h(x+fz*3,z-fx*3))/6*Math.cos(pitch));
         const rise=Math.min(1,s.air*2);
         pivot.position.set(x,y+s.air+.82,z);
         pivot.rotation.set(pitch*(1-rise*.7)+s.flip*tau,-s.yaw-s.spin*tau,roll*(1-rise)+s.cork,'YXZ');
@@ -443,11 +443,14 @@ export class View {
     }
     const {pivot,sun}=this, {sin,cos,atan}=Math;
     this.mountain(run);
-    const y=c.ground(x,z), fx=sin(yaw), fz=-cos(yaw);
-    const slope=d=>(c.ground(x+fx*d,z+fz*d)-c.ground(x-fx*d,z-fz*d))/(2*d);
+    // In deep powder you ride in the snow, not on it, rising as you pick up speed.
+    const h=c.surface;
+    this.sink=ease(this.sink||0,run.powder&&!air?.3-.18*Math.min(1,run.speed/22):0,4,dt);
+    const y=h(x,z)-this.sink, fx=sin(yaw), fz=-cos(yaw);
+    const slope=d=>(h(x+fx*d,z+fz*d)-h(x-fx*d,z-fz*d))/(2*d);
     // The terrain is bilinear over a 20 m grid, so its slope jumps at cell edges.
     // Sample wider and ease the board's tilt so the rider rolls over them.
-    const rawPitch=atan(slope(3)), rawRoll=atan((c.ground(x-fz*3,z+fx*3)-c.ground(x+fz*3,z-fx*3))/6*cos(rawPitch));
+    const rawPitch=atan(slope(3)), rawRoll=atan((h(x-fz*3,z+fx*3)-h(x+fz*3,z-fx*3))/6*cos(rawPitch));
     const snap=!this.tilt||Math.hypot(x-this.tilt.x,z-this.tilt.z)>12;
     this.tilt=snap?{x,z,pitch:rawPitch,roll:rawRoll}:{x,z,pitch:ease(this.tilt.pitch,rawPitch,9,dt),roll:ease(this.tilt.roll,rawRoll,9,dt)};
     const {pitch,roll}=this.tilt;

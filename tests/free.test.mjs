@@ -136,7 +136,7 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
       assert.ok(!world.houseAt(run.x,run.z));
       const offset=Math.hypot(run.x-x,run.z-z);
       assert.ok(offset>=11 && offset<=70, liftName(world,lift));
-      assert.equal(run.altitude,world.ground(run.x,run.z));
+      assert.equal(run.altitude,world.surface(run.x,run.z));
       assert.equal(run.speed,0);
       assert.deepEqual(events,[['land','Summit',liftName(world,lift)]]);
     }

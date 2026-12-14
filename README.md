@@ -64,6 +64,14 @@ The lifts are the real models. Tommeuses is an eight-seat chair, Lanches a four-
 
 Your skis or board leave tracks in the snow, deeper in powder. Powder off the piste throws up a cloud on every turn and landing, and the snow crystals sparkle as you move.
 
+### Parks, snow and rocks
+
+The terrain parks are the real ones from OpenStreetMap (`piste:type=snow_park`), drawn on their real lines: the Snow Park in Tignes and Apocalypse Park and the Snow Park in Les Arcs get table-top kickers (small, medium and large in turn), and the boardercross runs (Boarder Cross and Easy Border in Tignes, the two Boardercross runs in Les Arcs) get rollers, banked turns on their bends and a step-up. Their shapes throw you without pressing jump. Elsewhere you follow the mountain as before.
+
+Groomed pistes sit about 40 cm below the loose snow beside them, with the groomer's low berm along the edge. Off piste you ride down in the powder, rising as you pick up speed. Rocks, crags and trees stop you only if you are lower than their top, and rocks are domes, so a hop clears a low one and riding fast over one pops you into the air.
+
+Piste poles follow French marking: the colour of the run, with an orange top on the right-hand edge going downhill. OpenStreetMap's "expert" and "extreme" runs here (Pâquerettes, Robert Blanc, Génépi and others) are French black runs, so they are black on the poles and the map.
+
 ## Getting started
 
 The bar at the bottom of the screen shows the few keys that matter right now, and short tips appear on your first rides: pushing off, carving, braking, lifts, powder, jumps, the map and friends. **How to play** has a button to show them again. In menus, the letter on each button is its shortcut and the arrow keys move between buttons. H opens the guide and F the friends panel from anywhere.
