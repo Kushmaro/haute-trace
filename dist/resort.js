@@ -26,6 +26,33 @@ export async function loadResort(id) {
 const {sin,cos,hypot,floor,atan2,abs,exp,min}=Math;
 const wrap=a=>atan2(sin(a),cos(a));
 const cell=(x,z)=>floor(x/80)+512*floor(z/80);
+// Village streets are mapped as pistes, so a building may stand this close to a centreline.
+const street=4;
+
+// Riders join a lift a few metres behind and beside its base.
+function queue({points:[[x,z],[a,b]]}){
+  const yaw=atan2(a-x,z-b);
+  return [x-18*sin(yaw)+2.8*cos(yaw),z+18*cos(yaw)+2.8*sin(yaw),yaw];
+}
+
+// Distance from segment p–q to the axis-aligned box |x|<=w, |z|<=d.
+function boxDistance([px,pz],[qx,qz],w,d){
+  let t0=0,t1=1;
+  const dx=qx-px,dz=qz-pz;
+  for(const [delta,offset] of [[-dx,px+w],[dx,w-px],[-dz,pz+d],[dz,d-pz]]){
+    if(!delta){if(offset<0){t0=2;break;}continue;}
+    const t=offset/delta;
+    if(delta<0)t0=Math.max(t0,t);else t1=Math.min(t1,t);
+  }
+  if(t0<=t1)return 0;
+  const toBox=(x,z)=>hypot(Math.max(abs(x)-w,0),Math.max(abs(z)-d,0));
+  const len2=dx*dx+dz*dz||1;
+  const toSegment=(x,z)=>{
+    const t=clamp(((x-px)*dx+(z-pz)*dz)/len2,0,1);
+    return hypot(px+t*dx-x,pz+t*dz-z);
+  };
+  return Math.min(toBox(px,pz),toBox(qx,qz),...[[w,d],[-w,d],[w,-d],[-w,-d]].map(([x,z])=>toSegment(x,z)));
+}
 
 function contains(points,x,z){
   let inside=false;
@@ -81,9 +108,12 @@ export function makeResort(id,data,heights) {
       grid.get(key).push(item);
     }
   }
+  const bounds=new Map();
   for(const area of data.areas){
     const xs=area.points.map(p=>p[0]), zs=area.points.map(p=>p[1]);
-    insert(polygons,area,Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs));
+    const box=[Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs)];
+    bounds.set(area,box);
+    insert(polygons,area,...box);
   }
   for(const line of [...data.pistes,...data.lifts]){
     if(line.underground)continue;
@@ -114,27 +144,70 @@ export function makeResort(id,data,heights) {
     return best;
   }
   world.nearest=(x,z,limit=32)=>nearest(limit>32?segments:paths.get(cell(x,z)),x,z,limit);
-  world.area=(x,z)=>polygons.get(cell(x,z))?.find(area=>contains(area.points,x,z));
-  const stops=new Map();
-  for(const {points} of data.lifts)for(const p of [points[0],points.at(-1)]){
-    const [x,z]=p;
-    insert(stops,p,x-32,z-32,x+32,z+32);
+  world.area=(x,z)=>polygons.get(cell(x,z))?.find(area=>{
+    const [west,north,east,south]=bounds.get(area);
+    return x>=west && x<=east && z>=north && z<=south && contains(area.points,x,z);
+  });
+  const stops=new Map(), queues=new Map();
+  // Village carpets and tows have no station building to keep clear.
+  for(const lift of data.lifts){
+    const reach=['magic_carpet','rope_tow'].includes(lift.type)?12:32;
+    for(const [x,z] of [lift.points[0],lift.points.at(-1)])insert(stops,{x,z,reach},x-32,z-32,x+32,z+32);
+    const [x,z]=queue(lift);
+    insert(queues,[x,z],x,z,x,z);
   }
-  const atTerminal=(x,z,r)=>stops.get(cell(x,z))?.some(([a,b])=>(a-x)**2+(b-z)**2<r*r);
+  const atTerminal=(x,z,r)=>stops.get(cell(x,z))?.some(p=>(p.x-x)**2+(p.z-z)**2<r*r);
   const corridor=(x,z)=>{
     const path=world.nearest(x,z,24);
     return !!(path && path.distance<path.piste.width+5 || world.area(x,z) ||
       nearest(cables.get(cell(x,z)),x,z,12) || atTerminal(x,z,32));
   };
+  function near(grid,{x,z,w,d}){
+    const r=hypot(w,d)+street, found=new Set();
+    for(let i=floor((x-r)/80);i<=floor((x+r)/80);i++) for(let j=floor((z-r)/80);j<=floor((z+r)/80);j++)
+      for(const item of grid.get(i+512*j)||[])found.add(item);
+    return [...found];
+  }
+  function blocked({x,z,c,s,w,d},{streets,lines,terminals,spots}){
+    const local=(a,b)=>[(a-x)*c-(b-z)*s,(a-x)*s+(b-z)*c];
+    const within=(a,b,limit)=>boxDistance(local(a,b),local(a,b),w,d)<limit;
+    const reaches=(segment,limit)=>boxDistance(local(segment.x,segment.z),
+      local(segment.x+segment.dx,segment.z+segment.dz),w,d)<limit;
+    return streets.some(segment=>reaches(segment,street)) || lines.some(segment=>reaches(segment,12))
+      || terminals.some(p=>within(p.x,p.z,p.reach)) || spots.some(([a,b])=>within(a,b,street))
+      || [-w,0,w].some(u=>[-d,0,d].some(v=>world.area(x+c*u+s*v,z-s*u+c*v)));
+  }
+  // Fitted rectangles overhang notched and stepped façades. Before dropping a
+  // building, pull in the sides that reach a street or lift, by up to a third.
+  function trims(half){
+    const step=Math.max(2,half*.14), result=[];
+    for(let a=0;a<=half*.7;a+=step)for(let b=0;a+b<=half*.7;b+=step)
+      if(half-(a+b)/2>=1.75)result.push([a,b]);
+    return result;
+  }
+  function fit(box){
+    const nearby={streets:near(paths,box),lines:near(cables,box),terminals:near(stops,box),spots:near(queues,box)};
+    if(!blocked(box,nearby))return box;
+    if(blocked({...box,w:0,d:0},nearby))return null;
+    const {x,z,c,s,w,d}=box, candidates=[];
+    for(const [front,back] of trims(w))for(const [left,right] of trims(d)){
+      const u=(back-front)/2, v=(right-left)/2;
+      const width=w-(front+back)/2, depth=d-(left+right)/2;
+      candidates.push({x:x+c*u+s*v,z:z-s*u+c*v,c,s,w:width,d:depth});
+    }
+    candidates.sort((a,b)=>b.w*b.d-a.w*a.d);
+    return candidates.find(candidate=>!blocked(candidate,nearby));
+  }
   // Keep the playable pistes, lift structures and exits clear where simplified
   // building envelopes would otherwise extend onto the snow.
   const blocks=new Map();
   world.houses=[];
   world.houseAt=(x,z,margin=0)=>blocks.get(cell(x,z))?.some(p=>
     abs((x-p.x)*p.c-(z-p.z)*p.s)<p.w+margin && abs((x-p.x)*p.s+(z-p.z)*p.c)<p.d+margin);
-  const addHouse=([x,z,width,depth,angle,height,venue=false])=>{
-    const c=cos(angle),s=sin(angle),w=width/2,d=depth/2;
-    if([-w,0,w].some(u=>[-d,0,d].some(v=>corridor(x+c*u+s*v,z-s*u+c*v))))return;
+  const addHouse=([x0,z0,width,depth,angle,height,venue=false])=>{
+    const box=fit({x:x0,z:z0,c:cos(angle),s:sin(angle),w:width/2,d:depth/2});
+    if(!box)return;
+    const {x,z,c,s,w,d}=box;
     const r=hypot(w,d)+2;
     const house={x,z,w,d,c,s,height,angle,venue};
     world.houses.push(house);
@@ -184,12 +257,14 @@ export class FreeRide extends RiderMotion {
   constructor(course,board,signal=()=>{},start=course.start){
     super();
     Object.assign(this,{course,board,signal,free:true,time:0,falls:0,score:0,topSpeed:0,start});
-    const [[x,z],[a,b]]=start.points;
-    const yaw=atan2(a-x,z-b);
     if(start.type){
-      this.place(x-18*sin(yaw)+2.8*cos(yaw),z+18*cos(yaw)+2.8*sin(yaw),yaw);
+      this.place(...queue(start));
       this.station=start;
-    }else{this.place(x,z,yaw);this.piste=start;}
+    }else{
+      const [[x,z],[a,b]]=start.points;
+      this.place(x,z,atan2(a-x,z-b));
+      this.piste=start;
+    }
   }
   place(x,z,yaw){
     this.clearMoves();

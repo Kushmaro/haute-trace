@@ -27,6 +27,11 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
         assert.ok(!world.houseAt(x+t*(u-x),z+t*(v-z)),name);
       }
     }
+    if(id!=='les-arcs')return;
+    // Arc 1950's streets are mapped as pistes. Its residences and Le Hameau des Oursons still stand.
+    const village=world.houses.filter(h=>h.x>1250 && h.x<1430 && h.z>-1030 && h.z<-700);
+    assert.ok(village.reduce((area,h)=>area+4*h.w*h.d,0)>18000);
+    assert.ok(world.houseAt(1226,-908));
   });
 
   test(id+' · lake outlines agree with local terrain heights',()=>{
