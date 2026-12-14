@@ -363,7 +363,7 @@ export class View {
       if(m && m.board!==o.board){this.dropMate(m);m=null;}
       if(!m){m=this.makeMate(o);this.crew.set(o.id,m);}
       const s=o.state, {pivot,rider,tag}=m;
-      let x=s.x, z=s.z, y=h(x,z)+.05, body=true;
+      let x=s.x, z=s.z, y=h(x,z)+.012, body=true;
       if(s.l>=0){
         const lift=c.lifts[s.l];
         if(!lift || lift.underground){pivot.visible=tag.visible=false;continue;}
@@ -381,7 +381,9 @@ export class View {
         const rise=Math.min(1,s.air*2);
         pivot.position.set(x,y+s.air+.82,z);
         pivot.rotation.set(pitch*(1-rise*.7)+s.flip*tau,-s.yaw-s.spin*tau,roll*(1-rise)+s.cork,'YXZ');
-        if(!s.air){pivot.position.y=y;pivot.translateY(.83);}
+        // Friends sink into deep powder like you do (not the groomed edge berm), less when fast.
+        const deep=c.snow&&!s.air?Math.min(1,Math.max(0,(c.snow(x,z)-.15)/.25)):0;
+        if(!s.air){pivot.position.y=y-deep*(.3-.18*Math.min(1,(s.speed||0)/22));pivot.translateY(.83);}
         rider.pose({time:run.time,turn:s.edge,tuck:s.tuck,brake:s.brake,air:s.air,grab:s.grip,bank:roll,
           grabDir:s.gd,trickDir:s.td,crash:Math.min(1,s.crash*3),speed:s.speed});
       }
@@ -459,7 +461,8 @@ export class View {
     pivot.position.set(x,y+air+.87,z);
     pivot.rotation.set(pitch*(1-trickRise*.7)+run.flip*tau,-yaw-run.spin*tau,roll*(1-trickRise)+run.cork,'YXZ');
     if(!air){
-      pivot.position.y=y+.05;
+      // The base of the skis or board rests on the snow (a centimetre clears the mesh).
+      pivot.position.y=y+.012;
       pivot.translateY(.83);
     }
     this.pose(run);
