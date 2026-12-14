@@ -53,6 +53,113 @@ function powder(scene) {
   };
 }
 
+// Tracks pressed into the snow behind free riders: two grooves for skis, one
+// wide one for a board, deeper and darker in powder. A ring of quads, so the
+// oldest track gives way to the newest.
+export const TRACK={segments:1600,step:.7,gap:3};
+function tracks(scene){
+  const {segments}=TRACK, quads=segments*2;
+  const positions=new Float32Array(quads*12), colors=new Float32Array(quads*12), index=new Uint32Array(quads*6);
+  for(let q=0;q<quads;q++)index.set([q*4,q*4+2,q*4+1,q*4+1,q*4+2,q*4+3],q*6);
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage));
+  geo.setAttribute('color',new T.BufferAttribute(colors,3).setUsage(T.DynamicDrawUsage));
+  geo.setIndex(new T.BufferAttribute(index,1));
+  const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.5,depthWrite:false,
+    polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4}));
+  mesh.frustumCulled=false;
+  mesh.renderOrder=1;
+  scene.add(mesh);
+  let last=null, next=0;
+  return run=>{
+    const {x,z,course:c}=run;
+    if(run.air||run.ride||run.speed<1.5||run.crash){last=null;return;}
+    if(!last){last={x,z};return;}
+    const d=Math.hypot(x-last.x,z-last.z);
+    if(d<TRACK.step)return;
+    if(d>TRACK.gap){last={x,z};return;}
+    const nx=-(z-last.z)/d, nz=(x-last.x)/d, deep=run.powder;
+    const lines=run.board?[[0,deep?.3:.16]]:[[-.13,deep?.09:.05],[.13,deep?.09:.05]];
+    const shade=deep?[.55,.66,.82]:[.72,.8,.9];
+    for(let l=0;l<2;l++){
+      const q=next*2+l, line=lines[l];
+      if(!line){positions.fill(0,q*12,q*12+12);continue;}
+      const [off,half]=line;
+      let k=q*12;
+      for(const [px,pz] of [[last.x,last.z],[x,z]])for(const side of [-1,1]){
+        const u=px+nx*(off+side*half), v=pz+nz*(off+side*half);
+        positions[k]=u;positions[k+1]=c.ground(u,v)+.03;positions[k+2]=v;
+        colors.set(shade,k);
+        k+=3;
+      }
+    }
+    for(const name of ['position','color']){
+      const attr=geo.attributes[name];
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(next*24,24);
+      attr.needsUpdate=true;
+    }
+    next=(next+1)%segments;
+    last={x,z};
+  };
+}
+
+// Soft clouds of powder: a rooster tail off-piste, puffs on hard edging and a
+// burst when landing or crashing. Each puff grows and fades over its life.
+function cloud(scene){
+  const count=260;
+  const position=new Float32Array(count*3), size=new Float32Array(count), alpha=new Float32Array(count);
+  const velocity=Array.from({length:count},()=>new T.Vector3()), life=new Float32Array(count), age=new Float32Array(count).fill(9);
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.BufferAttribute(position,3));
+  geo.setAttribute('size',new T.BufferAttribute(size,1));
+  geo.setAttribute('alpha',new T.BufferAttribute(alpha,1));
+  const material=new T.ShaderMaterial({transparent:true,depthWrite:false,
+    uniforms:{scale:{value:600}},
+    vertexShader:`attribute float size; attribute float alpha; varying float fade; uniform float scale;
+      void main(){ vec4 mv=modelViewMatrix*vec4(position,1.); fade=alpha; gl_PointSize=size*scale/-mv.z; gl_Position=projectionMatrix*mv; }`,
+    fragmentShader:`varying float fade;
+      void main(){ vec2 p=gl_PointCoord-.5; float r=dot(p,p)*4.; if(r>1.)discard;
+        // Lit tops, cool shaded undersides: white powder still reads against white snow.
+        float soft=(1.-r)*(1.-r), lit=clamp(.5-p.y*1.6,0.,1.);
+        gl_FragColor=vec4(mix(vec3(.66,.75,.88),vec3(1.),lit*(1.-r*.5)),soft*fade); }`});
+  const points=new T.Points(geo,material);
+  points.frustumCulled=false;
+  scene.add(points);
+  let n=0, debt=0, airborne=0;
+  const emit=(run,y,spread,lift)=>{
+    n=(n+1)%count;
+    const a=run.yaw, back=.4+Math.random()*.8, side=(Math.random()-.5)*spread;
+    position[3*n]=run.x-Math.sin(a)*back+Math.cos(a)*side;
+    position[3*n+1]=y+.2;
+    position[3*n+2]=run.z+Math.cos(a)*back+Math.sin(a)*side;
+    velocity[n].set((Math.random()-.5)*2.4,lift*(.8+Math.random()*1.2),(Math.random()-.5)*2.4);
+    velocity[n].x-=Math.sin(a)*run.speed*.25;velocity[n].z+=Math.cos(a)*run.speed*.25;
+    life[n]=1.1+Math.random()*.9;age[n]=0;
+  };
+  return (run,y,dt,height)=>{
+    material.uniforms.scale.value=height*.5/Math.tan(T.MathUtils.degToRad(57)/2);
+    const landing=airborne>.35&&!run.air;
+    airborne=run.air?airborne+dt:0;
+    const edge=Math.min(1,Math.abs(run.slip||0)*2.5+Math.abs(run.turn)*.6+(run.brakeAmount||0)*.7);
+    const rate=run.air||run.ride||run.speed<4?0:(run.powder?18+run.speed*2.2:0)+edge*run.speed*(run.powder?1.6:.55);
+    debt+=rate*dt;
+    for(;debt>=1;debt--)emit(run,y,1.6,1.2+edge*1.6);
+    if(landing||run.crash>.5&&Math.random()<.3)for(let i=0;i<(landing?26:8);i++)emit(run,y,3,2.2);
+    for(let i=0;i<count;i++){
+      age[i]+=dt;
+      const t=age[i]/life[i];
+      if(t>=1){alpha[i]=0;continue;}
+      const v=velocity[i], drag=Math.exp(-2.2*dt);
+      v.x*=drag;v.z*=drag;v.y=v.y*drag-.6*dt;
+      position[3*i]+=v.x*dt;position[3*i+1]+=v.y*dt;position[3*i+2]+=v.z*dt;
+      size[i]=.5+2.2*Math.sqrt(t);
+      alpha[i]=(run.powder?.62:.4)*(1-t)**1.5*Math.min(1,t*8);
+    }
+    for(const name of ['position','size','alpha'])geo.attributes[name].needsUpdate=true;
+  };
+}
+
 export class View {
   constructor(canvas,sky) {
     this.sky=sky;
@@ -118,6 +225,8 @@ export class View {
     this.pivot.add(this.rider.group);
     scene.add(this.pivot);
     this.spray=powder(scene);
+    this.trail=c.free?tracks(scene):null;
+    this.puffs=c.free?cloud(scene):null;
     this.sky.classList.toggle('forest',!!c.forest);
     this.reset();
   }
@@ -343,6 +452,8 @@ export class View {
     this.drawCrew(run,this.others);
     this.drawGate(run);
     this.spray(run,y,dt);
+    this.trail?.(run);
+    this.puffs?.(run,y,dt,this.renderer.domElement.height);
     sun.target.position.set(x+fx*10,run.altitude-3,z+fz*10);
     sun.position.copy(this.lightOffset).add(sun.target.position);
     this.follow(run,dt,mode,y,atan(slope(10)),run.heading??yaw);

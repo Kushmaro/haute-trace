@@ -7,6 +7,7 @@ import { MountainAudio } from './audio.js';
 import { View } from './view.js';
 import { record, playback } from './ghost.js';
 import { Crew, roomCode, cleanCode, cleanName, inviteLink } from './net.js';
+import { partyLevel } from './venues.js';
 import { Race, raceId, finishOptions, slot, raceTime, ordinal, resumable, COUNTDOWN, ME } from './race.js';
 
 const $ = id => document.getElementById(id);
@@ -722,7 +723,8 @@ function frame(now) {
     const holding=run.free&&raceFrame();
     const steps=holding?0:Math.ceil(dt*90);
     for(let i=0;i<steps;i++)run.step(dt/steps,input);
-    audio.update({active:active(),speed:run.speed,board,brake:run.brake,air:run.air,turn:run.turn,ride:!!run.ride,powder:run.powder});
+    audio.update({active:active(),speed:run.speed,board,brake:run.brake,air:run.air,turn:run.turn,ride:!!run.ride,powder:run.powder,
+      party:run.free?partyLevel(course,run.x,run.z):0});
     if(!run.free)record(samples,run);
     hud();
   }

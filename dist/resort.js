@@ -1,6 +1,7 @@
 import { RiderMotion } from './freestyle.js';
 import { clamp } from './course.js';
 import { prepareLifts } from './lifts.js';
+import { chalets, placeVenues } from './venues.js';
 
 export const resorts={
   tignes:{name:'Tignes', first:'Double M'},
@@ -15,8 +16,8 @@ export async function loadResort(id) {
       return response[type]();
     };
     loaded.set(id, Promise.all([read(id+'.json'),read(id+'-elevation.bin','arrayBuffer'),
-      read(id+'-buildings.json'),read('lakes.json')])
-      .then(([data,grid,buildings,lakes])=>makeResort(id,{...data,buildings,lakes:lakes[id]},new Int16Array(grid)))
+      read(id+'-buildings.json'),read('lakes.json'),read(id+'-venues.json').catch(()=>[])])
+      .then(([data,grid,buildings,lakes,venues])=>makeResort(id,{...data,buildings,lakes:lakes[id],venues},new Int16Array(grid)))
       .catch(error=>{loaded.delete(id);throw error;}));
   }
   return loaded.get(id);
@@ -58,7 +59,7 @@ function waterMask(lakes){
 }
 
 export function makeResort(id,data,heights) {
-  const world={id,buildings:[],lakes:[],...resorts[id],...data,free:true};
+  const world={id,buildings:[],lakes:[],...resorts[id],...data,venues:[],free:true};
   world.water=waterMask(world.lakes);
   world.start=data.pistes.find(p=>p.name===world.first);
   // Grid origin is 9 km northwest of the projection centre. Rows point south.
@@ -129,16 +130,20 @@ export function makeResort(id,data,heights) {
   // building envelopes would otherwise extend onto the snow.
   const blocks=new Map();
   world.houses=[];
-  for(const [x,z,width,depth,angle,height] of world.buildings){
-    const c=cos(angle),s=sin(angle),w=width/2,d=depth/2;
-    if([-w,0,w].some(u=>[-d,0,d].some(v=>corridor(x+c*u+s*v,z-s*u+c*v))))continue;
-    const r=hypot(w,d)+2;
-    const house={x,z,w,d,c,s,height,angle};
-    world.houses.push(house);
-    insert(blocks,house,x-r,z-r,x+r,z+r);
-  }
   world.houseAt=(x,z,margin=0)=>blocks.get(cell(x,z))?.some(p=>
     abs((x-p.x)*p.c-(z-p.z)*p.s)<p.w+margin && abs((x-p.x)*p.s+(z-p.z)*p.c)<p.d+margin);
+  const addHouse=([x,z,width,depth,angle,height,venue=false])=>{
+    const c=cos(angle),s=sin(angle),w=width/2,d=depth/2;
+    if([-w,0,w].some(u=>[-d,0,d].some(v=>corridor(x+c*u+s*v,z-s*u+c*v))))return;
+    const r=hypot(w,d)+2;
+    const house={x,z,w,d,c,s,height,angle,venue};
+    world.houses.push(house);
+    insert(blocks,house,x-r,z-r,x+r,z+r);
+  };
+  world.buildings.forEach(addHouse);
+  // Restaurants and bars whose building is gone get a chalet beside the run.
+  const venues=data.venues||[];
+  chalets(world,venues,(x,z)=>world.water(x,z)||corridor(x,z)).forEach(addHouse);
   world.cleared=(x,z)=>world.water(x,z)||world.houseAt(x,z,1.3)||corridor(x,z);
   // Sample actual lines around the terminal. Prefer a nearby downhill exit
   // with enough space behind the rider for the chase camera.
@@ -169,6 +174,7 @@ export function makeResort(id,data,heights) {
     const yaw=atan2(world.ground(a-8,b)-world.ground(a+8,b),world.ground(a,b+8)-world.ground(a,b-8));
     return {x:a+16*sin(yaw),z:b-16*cos(yaw),yaw};
   };
+  world.venues=placeVenues(world,venues);
   return world;
 }
 

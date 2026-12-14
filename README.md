@@ -51,6 +51,12 @@ In a free ride, open the pause menu and choose **Race friends**. Pick one of the
 
 Browsers find each other through public Nostr relays ([Trystero](https://github.com/dmotz/trystero)) and then talk directly over WebRTC, so there is still no server to run. Very strict networks, such as some mobile carriers or office firewalls, can block direct connections.
 
+## Mountain life
+
+The real mountain restaurants and après-ski bars from OpenStreetMap stand where they are on the slopes, each with its name on a sign. Restaurants have sunny terraces with parasols, deckchairs and skis in the rack. Bars like La Folie Douce have a DJ, string lights and a dancing crowd, and you hear the music before you see them. Names appear over the nearest few as you ride. See [VENUES.md](VENUES.md) for the data.
+
+Your skis or board leave tracks in the snow, deeper in powder. Powder off the piste throws up a cloud on every turn and landing, and the snow crystals sparkle as you move.
+
 ## Tricks and grabs
 
 Hold Space to build height. While holding it, tap Z + ←, let go of those two keys, then tap X + ↑. Release Space to launch a left 360 with a nose grab. You can also pick moves in the air. Start early enough to land upright. The jump indicator shows your chosen moves and the charge or time in the air.
@@ -73,7 +79,7 @@ Run `node --test tests/*.test.mjs` with Node.js 22.12 or later. `dist/vendor/try
 
 Free ride uses [OpenSkiData piste and lift coordinates](MAPS.md) at real scale over [IGN terrain sampled every 20 m](ELEVATION.md). Both the interactive map and the 3D world use the same coordinates. Some paths have mapped area outlines. Where widths are missing, the game estimates them by difficulty. Some mapped routes have small uphill stretches. Hold W to traverse them.
 
-The map uses [building footprints](BUILDINGS.md) and [lake outlines](LAKES.md) from IGN BD TOPO®. The 3D view fits chalet and apartment models to those footprints, omitting buildings that would obstruct pistes or lifts. Snow cover, forests, rock formations, façades, lift equipment and travel times are simulated. The [Perce-Neige funicular in Tignes runs in a tunnel](https://etf.fr/mobilite-ferroviaire/a-2-800-metres-daltitude-etf-est-intervenue-dans-le-tunnel-du-funiculaire-perce-neige-de-tignes/). Its cab view uses a modelled interior and interpolates altitude between the stations.
+The map uses [building footprints](BUILDINGS.md) and [lake outlines](LAKES.md) from IGN BD TOPO® and [restaurants and bars](VENUES.md) from OpenStreetMap. The 3D view fits chalet and apartment models to those footprints, omitting buildings that would obstruct pistes or lifts. Snow cover, forests, rock formations, façades, lift equipment and travel times are simulated. The [Perce-Neige funicular in Tignes runs in a tunnel](https://etf.fr/mobilite-ferroviaire/a-2-800-metres-daltitude-etf-est-intervenue-dans-le-tunnel-du-funiculaire-perce-neige-de-tignes/). Its cab view uses a modelled interior and interpolates altitude between the stations.
 
 The data is a snapshot for play. For navigation and current conditions consult the official [Tignes](https://www.tignes.net/ski/domaine-skiable/plan-des-pistes) and [Les Arcs](https://www.lesarcs.com/fr/guide-pratique-les-arcs/domaines-et-remontees-mecaniques) maps.
 

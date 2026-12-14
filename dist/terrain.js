@@ -3,6 +3,7 @@ import { makeScenery } from './scenery.js';
 import { alpineSnow, reliefShadows } from './alpine.js';
 import { createLandscape } from './landscape.js';
 import { buildLifts } from './lifts.js';
+import { createVenues } from './venue-view.js';
 import { colors } from './atlas.js';
 import { clamp } from './course.js';
 
@@ -129,7 +130,7 @@ function markers(world,scene){
 
 export function buildTerrain(world,scene,noise,light){
   const models=makeScenery(),land=createLandscape(world,scene,models);
-  const lifts=buildLifts(world,scene,models), posts=markers(world,scene);
+  const lifts=buildLifts(world,scene,models), posts=markers(world,scene), venues=createVenues(world,scene);
   const tiles=new Map(), material=alpineSnow(noise), shadeAt=reliefShadows(world,light);
   let ix,iz;
   function refresh(){
@@ -157,6 +158,6 @@ export function buildTerrain(world,scene,noise,light){
   return run=>{
     const a=floor(run.x/size),b=floor(run.z/size);
     if(a!==ix||b!==iz){ix=a;iz=b;refresh();}
-    land(run);posts(run);lifts(run);
+    land(run);posts(run);lifts(run);venues(run);
   };
 }
