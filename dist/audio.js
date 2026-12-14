@@ -63,7 +63,7 @@ export class MountainAudio {
     return { source, filter, gain: gain.gain };
   }
 
-  update({ speed, turn = 0, air = 0, brake, board, active, ride, powder }) {
+  update({ speed, turn = 0, air = 0, brake, board, active, ride, powder, party = 0 }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     if (!active || this.muted) {
@@ -71,6 +71,7 @@ export class MountainAudio {
         for (const layer of [this.wind, ...this.gusts, this.snow, this.edge]) {
           layer.gain.setTargetAtTime(0, t, 0.03);
         }
+        this.music?.gain.setTargetAtTime(0, t, 0.05);
       }
       this.active = false;
       this.peak = 0;
@@ -105,6 +106,60 @@ export class MountainAudio {
     this.edge.filter.frequency.setTargetAtTime(scrape * (powder ? 0.62 : 1), t, 0.05);
     this.edge.gain.setTargetAtTime(contact * (0.045 + 0.21*cut) * chatter * (powder ? 0.38 : 1), t, 0.018);
     this.pan.pan.setTargetAtTime(-turn * 0.52, t, 0.06);
+    this.party(party, t);
+  }
+
+  // Après-ski music from a terrace nearby: a muffled four-on-the-floor kick,
+  // off-beat hats and a bass line, scheduled a little ahead of the clock.
+  party(level, t) {
+    if (!this.music) {
+      if (level < 0.01) return;
+      const gain = this.ctx.createGain(), muffle = this.ctx.createBiquadFilter();
+      muffle.type = 'lowpass';
+      muffle.frequency.value = 900;
+      gain.gain.value = 0;
+      gain.connect(muffle).connect(this.master);
+      this.music = { gain: gain.gain, input: gain, muffle, next: Math.ceil(t * 2.1) / 2.1, step: 0 };
+    }
+    const m = this.music, beat = 60 / 126;
+    m.gain.setTargetAtTime(level * 0.42, t, 0.25);
+    m.muffle.frequency.setTargetAtTime(500 + 2200 * level, t, 0.25);
+    if (level < 0.01) { m.next = t + beat; return; }
+    const notes = [55, 55, 65.4, 49];
+    // Resume on the current beat without replaying missed beats after a pause.
+    const at = Math.max(m.next, t);
+    if (at < t + 0.2) {
+      const bar = Math.floor(m.step / 4) % notes.length;
+      this.tone(m.input, 150, 42, 0.9, 0.24, at);
+      this.tone(m.input, notes[bar], notes[bar], 0.22, beat * 0.45, at + beat / 2, 'sawtooth');
+      this.hat(m.input, at + beat / 2);
+      m.next = at + beat;
+      m.step++;
+    }
+  }
+
+  tone(output, hz, end, volume, duration, at, type = 'sine') {
+    const osc = this.ctx.createOscillator(), amp = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(hz, at);
+    osc.frequency.exponentialRampToValueAtTime(end, at + duration);
+    amp.gain.setValueAtTime(volume, at);
+    amp.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+    osc.connect(amp).connect(output);
+    osc.start(at);
+    osc.stop(at + duration);
+  }
+
+  hat(output, at) {
+    const source = this.ctx.createBufferSource(), filter = this.ctx.createBiquadFilter(), amp = this.ctx.createGain();
+    source.buffer = this.noise;
+    filter.type = 'highpass';
+    filter.frequency.value = 7000;
+    amp.gain.setValueAtTime(0.12, at);
+    amp.gain.exponentialRampToValueAtTime(0.0001, at + 0.05);
+    source.connect(filter).connect(amp).connect(output);
+    source.start(at, Math.random() * 5);
+    source.stop(at + 0.06);
   }
 
   play(name) {

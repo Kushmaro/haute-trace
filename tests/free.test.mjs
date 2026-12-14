@@ -136,6 +136,26 @@ for(const board of [false,true]) {
     assert.ok(Math.abs(run.z+150)<.001);
   });
 
+  test(sport+' · braking builds up, holds the rider and fades out on release', () => {
+    const run = new FreeRide(flat,board);
+    run.place(0,-150,Math.PI/2);
+    run.speed=20;
+    const decel=keys=>{const before=run.speed;run.step(dt,keys);return (before-run.speed)/dt;};
+    const first=decel({brake:true});
+    assert.ok(first<6,'first step brakes gently: '+first.toFixed(1)+' m/s²');
+    advance(run,.3,{brake:true});
+    const held=decel({brake:true});
+    assert.ok(held>14,'held brake reaches near full: '+held.toFixed(1)+' m/s²');
+    assert.ok(run.brakeAmount>.9);
+    const released=decel({});
+    assert.ok(released>0 && released<held,'release fades rather than snapping off');
+    advance(run,.5,{});
+    assert.ok(run.brakeAmount<.02);
+    run.speed=20;
+    advance(run,2,{brake:true});
+    assert.equal(run.speed,0);
+  });
+
   test(sport+' · a charged jump blocks boarding until landing and riding has no countdown', () => {
     const events=[];
     const run = new FreeRide(flat,board,e=>events.push(e));

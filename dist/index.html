@@ -31,6 +31,7 @@
     <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="5" stroke-linecap="butt" d="M8 4v16m8-16v16"/></symbol>
     <symbol id="camera" viewBox="0 0 24 24"><path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/></symbol>
     <symbol id="flag" viewBox="0 0 24 24"><path d="M5 21V3c6-3 9 4 15 1v10c-6 3-9-4-15-1"/></symbol>
+ <symbol id="crew" viewBox="0 0 24 24"><circle cx="8" cy="7" r="3.2"/><circle cx="17" cy="9" r="2.6"/><path d="M2 20c0-4 3-7 6-7s6 3 6 7m1-6c3 0 7 2 7 6"/></symbol>
     <symbol id="turn" viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></symbol>
   </svg>
   <main>
@@ -54,6 +55,7 @@
           <button id="start" class="slant action"><svg><use href="#play"/></svg>Free ride</button>
           <div class="links">
             <button id="help"><svg><use href="#gamepad"/></svg>How to play</button>
+            <button id="friends"><svg><use href="#crew"/></svg>With friends</button>
             <button id="arcade"><svg><use href="#trophy"/></svg>Arcade</button>
           </div>
         </div>
@@ -67,6 +69,8 @@
           <div><small id="area"></small><b id="location"></b></div>
           <div><small>Altitude</small><b id="elevation"></b></div>
         </div>
+        <button id="race-chip" hidden><span id="race-text"></span></button>
+        <button id="crew-chip" hidden><svg><use href="#crew"/></svg><span id="crew-text"></span></button>
         <button id="mini" aria-label="Mountain map" title="Mountain map (M)">
           <canvas width="320" height="320" id="radar"></canvas>
           <span><svg><use href="#map"/></svg> Map</span>

@@ -1,0 +1,176 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Crew, blend, snapshot, cleanCode, cleanName } from '../dist/net.js';
+import { createRider } from '../dist/rider.js';
+import { makeResort, FreeRide } from '../dist/resort.js';
+
+const flat = makeResort('tignes', {
+  pistes:[{name:'Double M',points:[[0,0],[0,-500]]}],
+  lifts:[{name:'Chair',type:'chair_lift',points:[[0,0],[0,-500]]}], areas:[]
+}, new Int16Array(901*901).fill(2100));
+
+const sample=(at,x,extra={})=>({at,x,z:0,alt:0,yaw:0,heading:0,speed:10,edge:0,tuck:0,brake:0,air:0,
+  spin:0,flip:0,cork:0,grip:0,crash:0,lt:0,l:-1,gd:'',td:'',...extra});
+
+test('room codes and names are cleaned before they reach the network or the screen', () => {
+  assert.equal(cleanCode(' ab-c 12<script> '), 'ABC12SCRIPT');
+  assert.equal(cleanName('  Dany   Poltzek the very long name  '), 'Dany Poltzek the');
+});
+
+test('remote riders blend between messages, wrap angles and never slide across a respawn', () => {
+  const mid = blend([sample(0,0,{yaw:3.1}),sample(.1,10,{yaw:-3.1})],.05);
+  assert.ok(Math.abs(mid.x-5)<1e-9);
+  assert.ok(Math.abs(Math.abs(mid.yaw)-Math.PI)<.01);
+  const jump = blend([sample(0,0),sample(.1,500)],.05);
+  assert.equal(jump.x,500);
+  const ahead = blend([sample(0,0),sample(.1,10)],.2);
+  assert.ok(ahead.z<0 && ahead.x===10);
+});
+
+test('a snapshot carries everything a friend needs to draw the rider', () => {
+  const run = new FreeRide(flat,true);
+  const s = snapshot(run,'tignes','Kushmaro');
+  assert.equal(s.r,'tignes'); assert.equal(s.b,1); assert.equal(s.l,-1);
+  for(const k of ['x','z','alt','yaw','heading','speed','edge','air','spin','flip'])assert.ok(Number.isFinite(s[k]),k);
+  run.boardLift();
+  assert.equal(snapshot(run,'tignes','K').l,0);
+  assert.equal(snapshot(null,'tignes','K').r,null);
+});
+
+test('a hard pivot at speed skids and loses more speed than a patient carve', () => {
+  const ride = steer => {
+    const run = new FreeRide(flat,false);
+    run.speed=20;
+    for(let i=0;i<60;i++)run.step(1/60,{steer});
+    return run;
+  };
+  const carve=ride(.35), pivot=ride(1);
+  assert.ok(Math.abs(pivot.slip)>Math.abs(carve.slip));
+  assert.ok(pivot.speed<carve.speed);
+  assert.ok(Math.abs(pivot.edge)>Math.abs(carve.edge));
+  assert.ok(Math.abs(pivot.heading-pivot.yaw)>0);
+});
+
+// A stand-in for Trystero: rooms that record what happens to them.
+function fakeNetwork(){
+  const rooms=[];
+  const joinRoom=(config,name)=>{
+    const room={name,left:false,handlers:{},actions:{},
+      makeAction(kind){ const a={sent:[],send:async (data,{target}={})=>{a.sent.push({data,target});},onMessage:f=>{a.receive=f;}}; this.actions[kind]=a; return a; },
+      onUserJoin(f){this.handlers.join=f;}, onUserLeave(f){this.handlers.leave=f;},
+      async leave(){this.left=true;}};
+    rooms.push(room);
+    return room;
+  };
+  return {rooms,joinRoom};
+}
+
+test('switching or leaving a room ends the race on the old connection only', async () => {
+  const net = fakeNetwork(), departures = [];
+  let raceId = null;
+  const crew = new Crew({load:async()=>net,
+    onLeave(){
+      if(raceId)crew.sendRace({t:'leave',id:raceId});
+      raceId=null;
+    },
+    onPeer(userId){if(raceId)crew.sendRace({t:'start',id:raceId},userId);},
+    onPeerLeave:userId=>departures.push(userId)});
+  await crew.join('ONE','Host');
+  raceId='first';
+  const first=net.rooms[0];
+  first.handlers.join({userId:'guest'});
+  await crew.join('TWO','Host');
+  const second=net.rooms[1];
+  second.handlers.join({userId:'other'});
+  assert.deepEqual(first.actions.race.sent,[
+    {data:{t:'start',id:'first'},target:'guest'},
+    {data:{t:'leave',id:'first'},target:undefined}
+  ]);
+  assert.deepEqual(second.actions.race.sent,[]);
+  first.handlers.leave({userId:'guest'});
+  second.handlers.leave({userId:'other'});
+  assert.deepEqual(departures,['other']);
+  raceId='second';
+  crew.leave();
+  assert.equal(raceId,null);
+  assert.deepEqual(second.actions.race.sent,[{data:{t:'leave',id:'second'},target:undefined}]);
+});
+
+test('an unknown grab or trick direction from a peer is dropped and the rider still renders', () => {
+  const crew = new Crew();
+  crew.receive('peer',{n:'Dany',r:'tignes',x:0,z:0,alt:0,air:1,gd:'sideways',td:'__proto__',l:-1},10);
+  crew.receive('peer',{n:'Dany',r:'tignes',x:1,z:0,alt:0,air:1,gd:'toString',td:{evil:1},l:-1},10.08);
+  const [rider] = crew.visible('tignes',10.3);
+  assert.equal(rider.state.gd,'');
+  assert.equal(rider.state.td,'');
+  for (const board of [false,true]) {
+    const {pose} = createRider(board);
+    assert.doesNotThrow(()=>pose({air:2,speed:30,grab:1,grabDir:rider.state.gd,trickDir:rider.state.td}));
+    assert.doesNotThrow(()=>pose({air:2,speed:30,grab:1,grabDir:'sideways'}));
+  }
+  crew.receive('peer',{n:'Dany',r:'tignes',x:2,z:0,alt:0,air:1,gd:'up-left',td:'down',l:-1},10.16);
+  assert.equal(crew.visible('tignes',10.5)[0].state.gd,'up-left');
+});
+
+test('leaving while a join is still loading keeps the room closed and the join reports nothing', async () => {
+  const net = fakeNetwork();
+  let release;
+  const crew = new Crew({load:()=>new Promise(r=>{release=()=>r(net);})});
+  const pending = crew.join('ABC','Idan');
+  assert.equal(crew.status,'connecting');
+  crew.leave();
+  release();
+  assert.equal(await pending,false);
+  assert.equal(net.rooms.length,0);
+  assert.equal(crew.status,'offline');
+  // Switching rooms mid-join: only the last room opens.
+  let first;
+  const switching = new Crew({load:()=>first?Promise.resolve(net):new Promise(r=>{first=()=>r(net);})});
+  const a = switching.join('ONE','Idan');
+  const b = switching.join('TWO','Idan');
+  first();
+  assert.equal(await b,true);
+  assert.equal(await a,false);
+  assert.deepEqual(net.rooms.map(r=>r.name),['ride-TWO']);
+  assert.equal(switching.code,'TWO');
+});
+
+test('a failed connection returns to a state you can retry from', async () => {
+  const net = fakeNetwork();
+  let fail = true;
+  const crew = new Crew({load:async()=>{ if(fail)throw Error('blocked'); return net; }});
+  await assert.rejects(crew.join('ABC','Idan'));
+  assert.equal(crew.status,'offline');
+  assert.equal(crew.error,'blocked');
+  fail = false;
+  assert.equal(await crew.join('ABC','Idan'),true);
+  assert.equal(crew.status,'online');
+  // Messages from a room you already left are ignored.
+  const old = net.rooms[0];
+  await crew.join('XYZ','Idan');
+  old.actions.rider.receive({n:'Ghost',r:'tignes',x:0,z:0},{userId:'ghost'});
+  assert.equal(crew.riders.size,0);
+});
+
+test('the list, count, map and Go to agree on who is here, and redraw only on real changes', () => {
+  let changes = 0;
+  const crew = new Crew({onChange:()=>changes++});
+  crew.receive('peer',{n:'Dany',r:null},0);               // in the menu
+  assert.equal(crew.list(0)[0].state,null);
+  const before = changes;
+  crew.receive('peer',{n:'Dany',r:'tignes',x:0,z:0,l:-1},1);   // starts skiing: Go to appears
+  assert.equal(changes,before+1);
+  assert.ok(crew.list(1)[0].state);
+  for (let t=1.1;t<2;t+=.08) crew.receive('peer',{n:'Dany',r:'tignes',x:t,z:0,l:-1},t);
+  assert.equal(changes,before+1);                          // moving alone never redraws
+  crew.receive('peer',{n:'Dany',r:'tignes',x:2,z:0,l:3},2);    // boards a lift
+  assert.equal(changes,before+2);
+  // Seven quiet seconds: gone from the list, the count and the slope together.
+  crew.publish(null,'tignes',9);
+  assert.equal(changes,before+3);
+  assert.equal(crew.list(9).length,0);
+  assert.equal(crew.count(9),0);
+  assert.equal(crew.visible('tignes',9).length,0);
+  crew.receive('peer',{n:'Dany',r:'tignes',x:2,z:0,l:-1},9.5);  // back
+  assert.equal(crew.list(9.5).length,1);
+});

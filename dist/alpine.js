@@ -109,7 +109,9 @@ export function alpineSnow(noise){
           float moguls=sin(along*1.93+sin(x*1.62)*1.5)*cos(x*1.61+drift)*.23;
           piste=moguls*stable*(-pisteInfo.z);
         }
-        float glint=smoothstep(.366,.435,grainy);
+        // Crystals catch the sun at some angles only, so they twinkle as you move.
+        float facet=noiseAt(p*53.+vViewPosition.xy*.35);
+        float glint=smoothstep(.366,.435,grainy)+smoothstep(.40,.46,facet)*(1.-smoothstep(6.,32.,depth))*1.3;
         diffuseColor.rgb*=1.+nearSnow*(grainy+piste+drift*.19+glint*.65);
       }
       if(pisteInfo.w<0.){
