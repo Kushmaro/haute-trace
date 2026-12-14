@@ -251,7 +251,7 @@ export function createRider(board = false, jacket = 0xfa4124, simple = false) {
   const shoulder = new THREE.Vector3(), elbow = new THREE.Vector3(), hand = new THREE.Vector3();
   const target = new THREE.Vector3();
   function pose({time=0, turn=0, tuck=0, brake=0, air=0, grab=0, crash=0, speed=0,
-    grabDir, trickDir, bank=0}) {
+    grabDir, trickDir, bank=0, fallSide=1}) {
     const jump = Math.min(1, air*2.7), glide = Math.min(speed/35,1);
     const edge = turn*(1-jump), carve = Math.abs(edge);
     const tuckIn = tuck*(1-jump)*(1-.56*carve);
@@ -270,13 +270,13 @@ export function createRider(board = false, jacket = 0xfa4124, simple = false) {
       + .13*jump + .055*glide + .10*trick;
     const yaw = mix((board ? -1.02+.18*tuckIn : 0) + edge*.38 - spin*.44,
       board ? -1.26+twist*.42 : side*(mute ? .32 : -.22),grab);
-    const lean = mix(-(.27+.24*glide)*edge + crash*1.52, -side*(board ? .41 : .26),grab);
+    const lean = mix(-(.27+.24*glide)*edge + fallSide*crash*1.52, -side*(board ? .41 : .26),grab);
     const pitch = mix(-.14 - (board ? .5 : .72)*tuckIn - .16*glide - .14*jump + flip*.20,
       board ? .52*end : end<0 ? -.51 : end>0 ? .15 : -.46,grab);
     const shift = board ? edge*(.17+.16*glide)-.084*tuckIn : edge*(.26+.19*glide);
     // Let the legs absorb the cross-slope angle while the shoulders stay level.
     const balance=THREE.MathUtils.clamp(bank,-.45,.45)*motion*(1-.5*carve);
-    torso.position.set(mix(shift - crash*.51,side*.08,grab)+.36*balance,
+    torso.position.set(mix(shift - fallSide*crash*.51,side*.08,grab)+.36*balance,
       mix((board ? .938 : .985)-crouch*(1-crash)+bounce-crash*.55, end ? .74 : .67,grab),
       mix(board ? .04+.07*tuckIn : .10+.19*tuckIn+.06*brake, .03+end*.06,grab));
     torso.rotation.set(pitch,yaw,lean-.77*balance,'ZXY');

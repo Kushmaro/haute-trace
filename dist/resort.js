@@ -3,6 +3,7 @@ import { clamp } from './course.js';
 import { prepareLifts } from './lifts.js';
 import { chalets, placeVenues } from './venues.js';
 import { contains, wallDistance, firstWall, blocksLine } from './footprints.js';
+import { slopeTraffic } from './traffic.js';
 
 export const resorts={
   tignes:{name:'Tignes', first:'Double M'},
@@ -225,6 +226,7 @@ export class FreeRide extends RiderMotion {
   constructor(course,board,signal=()=>{},start=course.start){
     super();
     Object.assign(this,{course,board,signal,free:true,time:0,falls:0,score:0,topSpeed:0,start});
+    this.riders=[];
     if(start.type){
       this.place(...queue(start));
       this.station=start;
@@ -281,7 +283,17 @@ export class FreeRide extends RiderMotion {
     this.place(x,z,yaw);
     this.signal('land','Summit',liftName(this.course,lift));
   }
+  setRiders(count){
+    this.riderCount=count;
+    if(count)this.traffic??=slopeTraffic(this.course);
+    if(this.traffic)this.riders=this.traffic(this,0,count);
+  }
   step(dt,keys){
+    const {x,z,ride,crash}=this;
+    this.move(dt,keys);
+    if(this.riderCount)this.traffic(this,dt,this.riderCount,ride||crash?null:{x,z});
+  }
+  move(dt,keys){
     this.time+=dt;
     if(this.ride)return this.travel(dt);
     const {course:c,board,x,z}=this;

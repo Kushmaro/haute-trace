@@ -485,7 +485,7 @@ function settings(){
   output.value=riderCount||'Off';
   slider.oninput=()=>{
     riderCount=prefs.riders=slider.valueAsNumber;
-    if(view)view.riderCount=riderCount;
+    if(paused()&&run.free)run.setRiders(riderCount);
     output.value=riderCount||'Off';
     save();
   };
@@ -525,10 +525,10 @@ function start(selected,feature) {
       return;
     }
   }
-  view.riderCount=riderCount;
   if(!view.scene || run.course!==course || run.board!==board) view.load(course,board);
   else view.reset();
   run=course.free?new FreeRide(course,board,signal,feature):new Run(course,board,signal);
+  if(run.free)run.setRiders(riderCount);
   samples=[];
   best=!run.free && prefs[recordKey(index,board)]?.samples;
   if(run.free){

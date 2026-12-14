@@ -61,6 +61,69 @@ function line(world,r,s){
   return {x,z};
 }
 
+function blocked(world,x,z){
+  return world.houseAt(x,z,.6)||world.water(x,z)||world.obstacle?.(x,z);
+}
+
+// Keep shoulders apart without pushing a rider through a wall.
+function push(world,r,dx,dz){
+  if(blocked(world,r.x+dx,r.z+dz))return false;
+  r.x+=dx;r.z+=dz;
+  return true;
+}
+
+const spacing=.9;
+function contacts(world,riders,run,from,dt){
+  for(let i=0;i<riders.length;i++){
+    const r=riders[i];
+    for(let j=0;j<i;j++){
+      const other=riders[j], x=r.x-other.x,z=r.z-other.z;
+      if(x*x+z*z>=spacing*spacing)continue;
+      const d=hypot(x,z), split=(spacing-d)/2;
+      const dx=d?split*x/d:split,dz=d?split*z/d:0;
+      push(world,r,dx,dz);
+      push(world,other,-dx,-dz);
+    }
+    if(!from || run.ride || run.crash || run.air>1.65*r.size)continue;
+    // Sweep the two moving bodies relative to each other. Use the normal at
+    // first contact so a fast glancing pass doesn't count as a head-on hit.
+    const x=from.x-r.prevX,z=from.z-r.prevZ;
+    const vx=run.x-r.x-x,vz=run.z-r.z-z;
+    const a=vx*vx+vz*vz,b=x*vx+z*vz,c=x*x+z*z-spacing*spacing;
+    const disc=b*b-a*c;
+    if(c>0 && (b>=0 || disc<0))continue;
+    const t=c<=0?0:(-b-Math.sqrt(disc))/a;
+    if(t>1)continue;
+    const dx=x+t*vx,dz=z+t*vz,d=hypot(dx,dz);
+    const nx=d?dx/d:cos(run.heading),nz=d?dz/d:sin(run.heading);
+    const closing=-(vx*nx+vz*nz)/dt;
+    const overlap=spacing-((run.x-r.x)*nx+(run.z-r.z)*nz);
+    if(overlap<=0)continue;
+    const share=run.speed>0 && run.immune<=0 ? .5 : 1;
+    const moved=push(world,r,-nx*overlap*share,-nz*overlap*share);
+    const back=overlap*(moved?1-share:1);
+    if(back)push(world,run,nx*back,nz*back);
+    if(closing>5 && run.speed>1 && run.immune<=0 && !r.crash){
+      run.fall();
+      // Transfer some momentum along the contact normal, then skid to a stop.
+      const kick=min(9,closing*.4);
+      r.slideX=-nx*kick;r.slideZ=-nz*kick;
+      r.fallSide=nx*cos(r.yaw)+nz*sin(r.yaw)>.2?1:-1;
+      r.speed=0;r.turn=0;r.crash=1.3;
+    }else if(closing>0){
+      // Dampen the incoming component and keep the tangential glide.
+      const impulse=min(closing*.65,run.speed);
+      const u=sin(run.heading)*run.speed+nx*impulse;
+      const v=-cos(run.heading)*run.speed+nz*impulse;
+      if(run.speed && u*u+v*v>.01)run.heading=atan2(u,-v);
+      run.speed=min(run.speed,hypot(u,v));
+      if(run.air)run.flightSpeed=min(run.flightSpeed,run.speed);
+      if(!r.crash)r.speed=clamp(r.speed-closing*.45*(sin(r.yaw)*nx-cos(r.yaw)*nz),0,18);
+    }
+    run.locate();
+  }
+}
+
 export function slopeTraffic(world){
   const routes=world.pistes.map(p=>route(world,p)).filter(Boolean);
   const random=randomSeed(world.id==='tignes'?335:952);
@@ -85,18 +148,21 @@ export function slopeTraffic(world){
       const next=line(world,r,s+3);
       if(world.ground(next.x,next.z)>world.ground(x,z)+.45)continue;
       serial++;
-      riders.push({...r,x,z,yaw:atan2(next.x-x,z-next.z),turn:0,pace:r.speed});
+      riders.push({...r,x,z,yaw:atan2(next.x-x,z-next.z),turn:0,pace:r.speed,crash:0});
       return true;
     }
     return false;
   }
-  return (run,dt,count)=>{
+  return (run,dt,count,from)=>{
     if(count!==previousCount){retry=0;previousCount=count;}
-    if(riders.length>count)riders.length=count;
+    if(riders.length>count){
+      const distance=r=>hypot(r.x-run.x,r.z-run.z);
+      riders.sort((a,b)=>distance(a)-distance(b));
+      riders.length=count;
+    }
     if(!count)return riders;
     const distance=hypot(cx-run.x,cz-run.z);
     const initial=distance>250 || !riders.length && retry<=0;
-    if(distance>250)riders.length=0;
     if(distance>25){
       cx=run.x;cz=run.z;paths=nearby(routes,cx,cz);retry=0;
       const current=paths.findIndex(p=>p.path.piste===run.piste && p.distance<20);
@@ -104,8 +170,24 @@ export function slopeTraffic(world){
     }
     for(let i=riders.length-1;i>=0;i--){
       const r=riders[i];
-      if(r.s>=r.path.length || hypot(r.x-run.x,r.z-run.z)>275){riders.splice(i,1);continue;}
+      const range=hypot(r.x-run.x,r.z-run.z);
+      if(range>275 || range>150 && r.stopped){riders.splice(i,1);continue;}
       if(!dt)continue;
+      r.prevX=r.x;r.prevZ=r.z;
+      if(r.crash){
+        const dx=r.slideX*dt,dz=r.slideZ*dt;
+        if(push(world,r,dx,dz)){
+          r.s=clamp(r.s+dx*sin(r.yaw)-dz*cos(r.yaw),0,r.path.length);
+          const drag=Math.exp(-4*dt);
+          r.slideX*=drag;r.slideZ*=drag;
+        }else r.slideX=r.slideZ=0;
+        r.crash=max(0,r.crash-dt);
+        continue;
+      }
+      if(r.s>=r.path.length){
+        r.speed=0;r.turn=0;r.stopped=true;
+        continue;
+      }
       // Yield to slower traffic in front. Steer to the open side before
       // reaching the other rider, then ease back into the original carve.
       const u=sin(r.yaw),v=cos(r.yaw);
@@ -123,23 +205,25 @@ export function slopeTraffic(world){
       r.avoid+=(avoid-r.avoid)*(1-Math.exp(-2.2*dt));
       const next=line(world,r,r.s+5);
       const grade=(world.ground(r.x,r.z)-world.ground(next.x,next.z))/5;
-      const target=clamp(min(r.pace+grade*10,limit),1,18);
+      const target=clamp(min(r.pace+grade*10,limit,Math.sqrt(12*(r.path.length-r.s))),1,18);
       r.speed+=clamp(target-r.speed,-8*dt,2.4*dt);
-      r.s+=r.speed*dt/hypot(1,grade);
-      const p=line(world,r,r.s);
+      const s=min(r.path.length,r.s+r.speed*dt/hypot(1,grade));
+      const p=line(world,r,s);
       const d=hypot(p.x-r.x,p.z-r.z);
       // Limit lateral velocity when a narrowing street cuts off a turn.
       const k=min(1,r.speed*dt*1.25/(d||1));
       const x=r.x+(p.x-r.x)*k,z=r.z+(p.z-r.z)*k;
-      if(world.houseAt(x,z,.6)||world.water(x,z)||world.obstacle?.(x,z)){
-        riders.splice(i,1);continue;
+      if(blocked(world,x,z)){
+        r.speed=0;r.turn=0;r.stopped=true;
+        continue;
       }
       const yaw=atan2(next.x-x,z-next.z);
       const delta=atan2(sin(yaw-r.yaw),cos(yaw-r.yaw));
       r.yaw+=clamp(delta,-1.7*dt,1.7*dt);
       r.turn+=(clamp(delta*4,-.78,.78)-r.turn)*(1-Math.exp(-7*dt));
-      r.x=x;r.z=z;
+      r.x=x;r.z=z;r.s=s;r.stopped=false;
     }
+    if(dt)contacts(world,riders,run,from,dt);
     retry-=dt;
     if(retry<=0){
       while(riders.length<count && spawn(run,initial)){}
@@ -152,7 +236,6 @@ export function slopeTraffic(world){
 // A single articulated model per sport supplies the transforms for every
 // instance. Draw calls depend on the number of moving parts, not the crowd.
 export function createTraffic(world,scene){
-  const update=slopeTraffic(world);
   const models=[false,true].map(board=>{
     const model=createRider(board,0xffffff,true), parts=[];
     const contact=snowContact(board);
@@ -170,11 +253,10 @@ export function createTraffic(world,scene){
     return {...model,parts};
   });
   const color=new T.Color();
-  return (run,dt,count)=>{
+  return run=>{
     for(const model of models)for(const {mesh} of model.parts)mesh.count=0;
-    for(const r of update(run,dt,count)){
+    for(const r of run.riders){
       const {x,z,yaw,speed,turn}=r;
-      if(hypot(x-run.x,z-run.z)<1.7 && !run.ride)continue;
       const {group,pose,parts}=models[+r.board];
       const u=sin(yaw)*2,v=cos(yaw)*2;
       const pitch=atan((world.ground(x+u,z-v)-world.ground(x-u,z+v))/4);
@@ -182,7 +264,8 @@ export function createTraffic(world,scene){
       group.position.set(x,world.ground(x,z)+.05,z);
       group.rotation.set(pitch,-yaw,roll,'YXZ');
       group.scale.setScalar(r.size);
-      pose({time:run.time+r.phase,speed,turn,bank:roll,tuck:clamp((speed-11)/9,0,.7)});
+      pose({time:run.time+r.phase,speed,turn,bank:roll,crash:min(1,r.crash*3),fallSide:r.fallSide,
+        tuck:clamp((speed-11)/9,0,.7)});
       group.updateMatrixWorld(true);
       color.setHex(r.jacket);
       for(const {mesh,part} of parts){

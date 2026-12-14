@@ -454,8 +454,8 @@ export class View {
       pivot.translateY(.83);
     }
     this.pose(run);
-    if(this.riderCount && !this.traffic)this.traffic=createTraffic(c,this.scene);
-    this.traffic?.(run,dt,this.riderCount);
+    if(run.riders.length && !this.traffic)this.traffic=createTraffic(c,this.scene);
+    this.traffic?.(run);
     this.drawCrew(run,this.others);
     this.drawGate(run);
     this.spray(run,y,dt);

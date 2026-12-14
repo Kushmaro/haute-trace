@@ -53,18 +53,102 @@ for(const id of ['tignes','les-arcs']){
 
   test(id+' · more riders reuse the same draw batches and switching off hides every instance',()=>{
     const scene=new Scene(), draw=createTraffic(world,scene), run=new FreeRide(world,false);
-    draw(run,0,4);
+    run.setRiders(4);
+    draw(run);
     const batches=scene.children.length;
     const total=()=>scene.children.filter(m=>m.instanceColor).reduce((n,m)=>n+m.count,0);
     assert.equal(total(),4*3); // jacket and two sleeves
-    draw(run,.05,32);
+    const near=run.riders[0];
+    run.place(near.x+1,near.z,near.yaw);
+    draw(run);
+    assert.equal(total(),4*3,'a rider one metre away still renders');
+    run.setRiders(32);
+    draw(run);
     assert.equal(scene.children.length,batches);
     assert.equal(total(),32*3);
     for(const mesh of scene.children)assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
-    draw(run,.05,0);
+    run.setRiders(0);
+    draw(run);
     assert.ok(scene.children.every(mesh=>!mesh.count));
   });
 }
+
+function encounter(board=false){
+  const world=makeResort('tignes',{
+    pistes:[{name:'Double M',level:'easy',points:[[0,100],[0,-500]]}],areas:[],lifts:[]
+  },new Int16Array(901*901));
+  world.ground=(x,z)=>2000+z*.1;
+  const run=new FreeRide(world,board);
+  run.setRiders(1);
+  const rider=run.riders[0];
+  Object.assign(rider,{x:0,z:0,s:100,yaw:0,amplitude:0,lane:0,speed:5,pace:5});
+  run.place(0,2,0);
+  run.immune=0;
+  return {run,rider,world};
+}
+
+for(const board of [false,true])test((board?'Board':'Skis')+' · a high-speed impact knocks both riders down, then recovers once',()=>{
+  const {run,rider}=encounter(board);
+  run.speed=36;
+  for(let i=0;i<8;i++)run.step(1/90,{});
+  assert.equal(run.falls,1);
+  assert.ok(run.crash>0 && rider.crash>0);
+  assert.ok(run.z>rider.z+.75);
+  const impact=rider.z;
+  for(let i=0;i<30;i++)run.step(1/90,{});
+  assert.ok(rider.z<impact-.5,'momentum carries the fallen rider away from the impact');
+  for(let i=0;i<160;i++)run.step(1/90,{});
+  assert.equal(run.falls,1);
+  assert.equal(run.crash,0);
+  assert.equal(rider.crash,0);
+  assert.equal(run.riders[0],rider);
+  assert.ok(rider.z<0);
+});
+
+test('a slower bump loses speed and separates bodies without a wipeout',()=>{
+  const {run,rider}=encounter();
+  run.speed=8;
+  for(let i=0;i<55;i++)run.step(1/90,{});
+  assert.ok(run.speed<7.5);
+  assert.equal(run.falls,0);
+  assert.ok(Math.hypot(run.x-rider.x,run.z-rider.z)>.75);
+});
+
+test('a hard impact never slides a rider through a wall',()=>{
+  const {run,rider,world}=encounter();
+  world.obstacle=(x,z)=>z<-.8;
+  run.speed=36;
+  for(let i=0;i<50;i++)run.step(1/90,{});
+  assert.equal(run.falls,1);
+  assert.ok(rider.crash && rider.z>=-.8);
+  assert.equal(run.riders[0],rider);
+});
+
+test('close passes, lifts and jumps clear of another rider do not collide',()=>{
+  for(const mode of ['pass','lift','jump']){
+    const {run,rider}=encounter();
+    run.speed=35;
+    if(mode==='pass')run.x=1.2;
+    if(mode==='jump')run.launch(0,3);
+    if(mode==='lift')run.ride={lift:{at:()=>({x:0,y:2006,z:0,yaw:0})},seconds:8,t:0};
+    for(let i=0;i<10;i++)run.step(1/90,{});
+    assert.equal(run.falls,0,mode);
+    assert.ok(!rider.crash);
+    assert.equal(run.riders[0],rider);
+  }
+});
+
+test('a nearby rider stops at a route end or obstruction and remains visible',()=>{
+  for(const end of [true,false]){
+    const {run,rider,world}=encounter();
+    if(end)rider.s=rider.path.length;
+    else world.obstacle=(x,z)=>z<0;
+    for(let i=0;i<180;i++)run.step(1/90,{});
+    assert.equal(run.riders[0],rider);
+    assert.equal(rider.speed,0);
+    assert.equal(rider.z,0);
+  }
+});
 
 test('skier and boarder balance against cross-slope tilt without lifting the equipment',()=>{
   for(const board of [false,true]){
