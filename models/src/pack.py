@@ -44,6 +44,7 @@ for n in ('snow_groomed','snow_powder'):
     relief[...,2]=np.clip(.5+6*(pixels(n+'_color')[...,1]-239/255),0,1)
     write(n+'_normal',relief,91)
 tex('snow_cuts',92)
+tex('snow_banks',94)
 tex('cliff_normal',84)
 tex('cliff_color',84)
 for n in ('spray_fan','spray_puff'): tex(n,84,alpha=True)

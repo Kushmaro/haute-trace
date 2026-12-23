@@ -7,8 +7,9 @@ import { createVenues, labelSprite } from './venue-view.js';
 import { colors, residences } from './atlas.js';
 import { wallDistance } from './footprints.js';
 import { clamp } from './course.js';
+import { SNOW } from './parks.js';
 
-const size=400, rings=phone?6:8;   // 20 m tiles out to 2.6 or 3.4 km, then horizon strips
+const size=400, nearStep=4, rings=phone?6:8;   // 20 m tiles out to 2.6 or 3.4 km, then horizon strips
 const {floor,cos,sin,hypot}=Math;
 
 // Where a triangle straddles two runs, its texture coordinates can turn
@@ -30,9 +31,27 @@ export function groomingMask(piste,faces,step){
   return mask;
 }
 
+// Wind loads broad, broken ridges on top of loose snow. Keep the extra
+// depth out of the surface used for jump trajectories and collisions.
+function drift(x,z,loose){
+  const cover=T.MathUtils.smoothstep(loose,.23,SNOW.depth);
+  if(!cover)return 0;
+  const swell=sin(.15*x+.24*z+1.6*sin(.14*x-.08*z));
+  const ridge=cos(.26*x-.12*z+.9*sin(.21*z+.05*x));
+  return cover*(.11+.30*(.5+.5*swell)**2+.17*(.5+.5*ridge));
+}
+
+// Sample the same diagonal as the terrain triangles under the skis.
+export function driftHeight(field,u,v){
+  const n=Math.sqrt(field.length), i=floor(u),j=floor(v),k=i+n*j;
+  const a=u-i,b=v-j;
+  return a+b<=1?field[k]*(1-a-b)+field[k+1]*a+field[k+n]*b:
+    field[k+n+1]*(a+b-1)+field[k+n]*(1-a)+field[k+1]*(1-b);
+}
+
 // Near tiles subdivide the same 20 m height cells as distant tiles.
 // Both resolutions meet at every edge without skirts or vertical seams.
-function terrainTile(world,shadeAt,left,top,step,edge=-1){
+export function terrainTile(world,shadeAt,left,top,step,edge=-1){
   const horizon=edge>=0;
   const n=horizon?261:size/step+1, rows=horizon?65:n;
   const verts=new Float32Array(n*rows*3), sunlight=new Float32Array(n*rows);
@@ -44,7 +63,7 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
   // Loose snow above the elevation model (groomed pistes sit lower). Far tiles
   // sample it at their 20 m vertices; near tiles everywhere, except along their
   // edges, which follow the same 20 m samples so neighbouring tiles always meet.
-  const loose=new Float32Array(n*rows), at20=(x,z)=>world.snow?.(x,z)||0;
+  const loose=new Float32Array(n*rows), banks=new Float32Array(n*rows), at20=(x,z)=>world.snow?.(x,z)||0;
   if(!horizon||world.snow)for(let j=0,k=0;j<(horizon?1:rows);j++)for(let i=0;i<n;i++,k++){
     if(horizon){
       const depth=(rings+.5)*size,side=(i-130)*depth/130;
@@ -89,7 +108,12 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
       }
       if(powder>.2 && world.area(x,z))powder=.10;
     }
-    piste[4*k+3]=world.water(x,z)?-1:clamp((.91-inv)*3.3+noise*.27,0,1)*powder*1.46;
+    const rock=world.water(x,z)?-1:clamp((.91-inv)*3.3+noise*.27,0,1)*powder*1.46;
+    piste[4*k+3]=rock;
+    if(near&&rock>=0&&rock<.26){
+      const depth=i&&j&&i<n-1&&j<rows-1?loose[k]:at20(x,z);
+      banks[k]=drift(x,z,depth)*(1-T.MathUtils.smoothstep(rock,.04,.26));
+    }
     // Glacial bowls receive less bounced light than exposed crests.
     const bowl=(height(x-70,z)+height(x+70,z)+height(x,z-70)+height(x,z+70)-4*y)/135;
     tint.copy(snow).lerp(shade,powder*.49).multiplyScalar(1-clamp(bowl,-.3,1)*.31).toArray(tints,k*3);
@@ -98,12 +122,21 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
       faces[f++]=k+1;faces[f++]=k+n;faces[f++]=k+n+1;
     }
   }
+  // Slope determines where snow collects, before the banks alter its normal.
+  if(near)for(let j=1;j<rows-1;j++)for(let i=1;i<n-1;i++){
+    const k=j*n+i;
+    if(!banks[k])continue;
+    const scale=normals[k*3+1]/(2*step);
+    normals[k*3]+=(banks[k-1]-banks[k+1])*scale;
+    normals[k*3+2]+=(banks[k-n]-banks[k+n])*scale;
+  }
   const geo=new T.BufferGeometry();
   geo.setAttribute('piste',new T.BufferAttribute(piste,4));
   geo.setAttribute('position',new T.BufferAttribute(verts,3));
   geo.setAttribute('normal',new T.BufferAttribute(normals,3));
   geo.setAttribute('color',new T.BufferAttribute(tints,3));
   geo.setAttribute('sunlight',new T.BufferAttribute(sunlight,1));
+  geo.setAttribute('drift',new T.BufferAttribute(banks,1));
   geo.setAttribute('grooming',new T.BufferAttribute(near?groomingMask(piste,faces,step):new Float32Array(n*rows),1));
   geo.setIndex(new T.BufferAttribute(faces,1));
   return geo;
@@ -225,6 +258,7 @@ function parks(world,scene,noise,shade,shadeAt){
     geo.setAttribute('position',new T.BufferAttribute(verts,3));
     geo.setAttribute('color',new T.BufferAttribute(tints,3));
     geo.setAttribute('sunlight',new T.BufferAttribute(sunlight,1));
+    geo.setAttribute('drift',new T.BufferAttribute(new Float32Array(rows*cols),1));
     geo.setAttribute('grooming',new T.BufferAttribute(new Float32Array(rows*cols).fill(1),1));
     geo.setIndex(new T.BufferAttribute(faces,1));
     geo.computeVertexNormals();
@@ -236,6 +270,7 @@ function parks(world,scene,noise,shade,shadeAt){
 
 export function buildTerrain(world,scene,noise,light){
   const shade=snowShade(light), shadeAt=reliefShadows(world,light), models=makeScenery();
+  shade.boots=new T.Vector4();
   const land=createLandscape(world,scene,models,shade,shadeAt);
   const lifts=buildLifts(world,scene,models), posts=markers(world,scene), venues=createVenues(world,scene);
   const tiles=new Map(), material=alpineSnow(noise,shade);
@@ -255,7 +290,7 @@ export function buildTerrain(world,scene,noise,light){
       const key=a+','+b+','+near;
       keep.add(key);
       if(tiles.has(key))continue;
-      const tile=new T.Mesh(terrainTile(world,shadeAt,a*size,b*size,near?4:20),material);
+      const tile=new T.Mesh(terrainTile(world,shadeAt,a*size,b*size,near?nearStep:20),material);
       tile.receiveShadow=near;
       scene.add(tile);
       tiles.set(key,tile);
@@ -264,9 +299,16 @@ export function buildTerrain(world,scene,noise,light){
       tile.geometry.dispose();scene.remove(tile);tiles.delete(key);
     }
   }
-  return run=>{
+  function update(run){
     const a=floor(run.x/size),b=floor(run.z/size);
     if(a!==ix||b!==iz){ix=a;iz=b;refresh();}
+    if(run.powder&&!run.air&&!run.ride)shade.boots.set(run.x,run.z,sin(run.yaw),-cos(run.yaw));
+    else shade.boots.set(0,0,0,0);
     land(run);posts(run);lifts(run);venues(run);
+  }
+  update.driftAt=(x,z)=>{
+    const a=floor(x/size),b=floor(z/size),tile=tiles.get(a+','+b+',true');
+    return tile?driftHeight(tile.geometry.attributes.drift.array,(x-a*size)/nearStep,(z-b*size)/nearStep):0;
   };
+  return update;
 }

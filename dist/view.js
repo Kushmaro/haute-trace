@@ -27,6 +27,12 @@ function reflections(renderer){
   return target;
 }
 
+// The tips plane higher at speed, while the rider still cuts through the drift.
+function immersion(bank,speed){
+  const pace=Math.min(1,speed/22);
+  return T.MathUtils.smoothstep(bank,0,.11)*(.30-.18*pace)+bank*(.61-.23*pace);
+}
+
 // The snow leaves the ski tail with some forward momentum, then flies
 // outwards from the loaded edge. A skid digs out more snow than a clean carve.
 function wake(run,y){
@@ -36,11 +42,12 @@ function wake(run,y){
   const edge=Math.min(1,load)*Math.min(1,speed/10);
   const side=Math.abs(slip)>.045?-Math.sign(slip):Math.abs(turn)>.1?-Math.sign(turn):0;
   // Fit a tangent plane once at the boots, so spray follows the slope even
-  // on a steep traverse. The tails can be buried in up to 30 cm of powder.
+  // on a steep traverse. Spray breaks out at the top of the loose snow.
   const h=run.free?(run.piste?.park?course.surface:course.ground):(x,z)=>course.ground(x,-z);
   const dx=(h(x+1,z)-h(x-1,z))*.5, dz=(h(x,z+1)-h(x,z-1))*.5;
   const rise=dx*v+dz*u, pitch=dx*u-dz*v;
-  return {x,z,y:run.free?run.altitude-run.air:y,u,v,rise,pitch,edge,side};
+  const deep=run.powder?T.MathUtils.smoothstep(y-run.altitude,0,.4):0;
+  return {x,z,y,u,v,rise,pitch,edge,side,deep};
 }
 
 // Ballistic fragments are sharper and settle faster than the fine mist.
@@ -75,7 +82,7 @@ function powder(scene) {
   return (run,y,dt)=>{
     const {speed,air,ride,crash,powder}=run;
     if(!air&&!ride&&!crash&&speed>2){
-      const w=wake(run,y), force=w.edge+(powder?.42:0);
+      const w=wake(run,y), force=w.edge+(powder?.42+.36*w.deep:0);
       debt+=Math.min(1450,speed*(6+force*57))*dt;
       for(;debt>=1;debt--){
         n=(n+1)%count;
@@ -150,7 +157,7 @@ export function riderPreview(canvas){
 // beneath, so they read the same in sun and shade. A ring of quads, so the
 // oldest track gives way to the newest.
 export const TRACK={segments:1600,step:.7,gap:3};
-export function tracks(scene){
+export function tracks(scene,driftAt=()=>0){
   const {segments}=TRACK, quads=segments*2;
   const positions=new Float32Array(quads*12), colors=new Float32Array(quads*12), index=new Uint32Array(quads*6);
   for(let q=0;q<quads;q++)index.set([q*4,q*4+1,q*4+2,q*4+1,q*4+3,q*4+2],q*6);
@@ -184,7 +191,7 @@ export function tracks(scene){
     const nx=-(z-last.z)/d, nz=(x-last.x)/d, deep=run.powder;
     // A skid smears the groove wide; a carve cuts thin, sharp lines.
     const smear=run.carving?.7:1+Math.min(2.5,Math.abs(run.slip||0)*7);
-    const lines=run.board?[[0,(deep?.3:.16)*Math.min(smear,2)]]:[[-.13,(deep?.09:.05)*smear],[.13,(deep?.09:.05)*smear]];
+    const lines=run.board?[[0,(deep?.33:.16)*Math.min(smear,2)]]:[[-.13,(deep?.125:.05)*smear],[.13,(deep?.125:.05)*smear]];
     const shade=deep?[.50,.61,.80]:run.carving?[.60,.69,.84]:[.68,.76,.88];
     for(let l=0;l<2;l++){
       const q=next*2+l, line=lines[l];
@@ -202,7 +209,7 @@ export function tracks(scene){
       }
       for(const {x:px,z:pz} of join?[run]:[last,run])for(const side of [-1,1]){
         const u=px+nx*(off+side*half), v=pz+nz*(off+side*half);
-        positions[k]=u;positions[k+1]=(c.surface||c.ground)(u,v)+.03;positions[k+2]=v;
+        positions[k]=u;positions[k+1]=(c.surface||c.ground)(u,v)+driftAt(u,v)+.03;positions[k+2]=v;
         colors.set(shade,k);
         k+=3;
       }
@@ -288,11 +295,11 @@ function cloud(scene,evening){
     position[3*n+1]=w.y+w.rise*out-w.pitch*back+(fan?.41*reach:.19);
     position[3*n+2]=w.z+w.v*back+w.u*out;
     const launch=side*(.6+power*(1.9+Math.random()*2.2));
-    const forward=run.speed*(fan?.4:.18);
-    const lift=fan?.85:(.8+Math.random())*(.55+power*1.6);
+    const forward=run.speed*((fan?.4:.18)+.22*w.deep);
+    const lift=(fan?.85:(.8+Math.random())*(.55+power*1.6))+.68*w.deep;
     velocity[n].set(w.v*launch+w.u*forward,lift+w.pitch*forward+w.rise*launch,w.u*launch-w.v*forward);
     size[n]=reach;
-    density[n]=burst?.62:deep?.54:.38;
+    density[n]=burst?.62:deep?.54+.32*w.deep:.38;
     life[n]=fan?.36+Math.random()*.15:.68+Math.random()*.55;
     age[n]=0;
   };
@@ -304,7 +311,7 @@ function cloud(scene,evening){
     crashed=run.crash>0;
     if(!run.ride&&!run.air&&(burst||!run.crash&&run.speed>3)){
       const w=wake(run,y);
-      const rate=(run.powder?16+run.speed*1.2:0)+w.edge*run.speed*.8;
+      const rate=(run.powder?16+run.speed*(1.2+w.deep):0)+w.edge*run.speed*.8;
       debt+=rate*dt;
       for(;debt>=1;debt--)emit(run,w,false);
       if(kit.ready){
@@ -399,7 +406,7 @@ export class View {
     this.dress(board,look);
     scene.add(this.pivot);
     this.spray=powder(scene);
-    this.trail=c.free?tracks(scene):null;
+    this.trail=c.free?tracks(scene,this.mountain.driftAt):null;
     this.fun=c.free?funProps(c,scene):null;
     this.puffs=c.free||kit.ready?cloud(scene,c.forest):null;
     this.sky.classList.toggle('forest',!!c.forest);
@@ -516,7 +523,7 @@ export class View {
       const dip=run.charge*.16+run.tuck*.09+thud*.7;
       const bumps=run.piste?.surface==='mogul'?.052:.009;
       const hum=strength*(air?0:bumps)*(sin(run.time*37)+.5*sin(run.time*62));
-      const ground=run.free?c.surface(px,pz):c.ground(px,-pz);
+      const ground=run.free?c.surface(px,pz)+this.mountain.driftAt(px,pz):c.ground(px,-pz);
       if(helmet){
         camera.position.set(px,y+rise+this.camJump-dip+hum,pz);
         camera.rotation.set(this.camPitch-.245-hum*.18,-this.camYaw,-this.lean,'YXZ');
@@ -620,8 +627,11 @@ export class View {
         pivot.position.set(x,y+s.air+.82,z);
         pivot.rotation.set(pitch*(1-rise*.7)+s.flip*tau,-s.yaw-s.spin*tau,roll*(1-rise)+s.cork,'YXZ');
         // Friends sink into deep powder like you do (not the groomed edge berm), less when fast.
-        const deep=c.snow&&!s.air?Math.min(1,Math.max(0,(c.snow(x,z)-.15)/.25)):0;
-        if(!s.air){pivot.position.y=y-deep*(.3-.18*Math.min(1,(s.speed||0)/22));pivot.translateY(.83);}
+        if(!s.air){
+          const bank=this.mountain.driftAt(x,z);
+          pivot.position.y=y+bank-immersion(bank,s.speed||0);
+          pivot.translateY(.83);
+        }
         rider.pose({time:run.time,turn:s.edge,tuck:s.tuck,brake:s.brake,air:s.air,grab:s.grip,bank:roll,
           grabDir:s.gd,trickDir:s.td,crash:Math.min(1,s.crash*3),speed:s.speed,
           gait:s.ga,stride:s.stride,cadence:run.time*2*Math.PI*(s.ga==='walk'?1.1:o.board?1.5:1.25)});
@@ -686,14 +696,15 @@ export class View {
     const {pivot,sun}=this, {sin,cos,atan}=Math;
     this.mountain(run);
     // In deep powder you ride in the snow, not on it, rising as you pick up speed.
-    const h=c.surface;
-    this.sink=ease(this.sink||0,run.powder&&!air?.3-.18*Math.min(1,run.speed/22):0,4,dt);
-    const y=h(x,z)-this.sink, fx=sin(yaw), fz=-cos(yaw);
+    const h=c.surface, bank=this.mountain.driftAt(x,z);
+    const snap=!this.tilt||Math.hypot(x-this.tilt.x,z-this.tilt.z)>12;
+    const sink=air?0:(run.powder?immersion(bank,run.speed):0)-bank;
+    this.sink=snap?sink:ease(this.sink,sink,8,dt);
+    const base=h(x,z), top=base+bank, y=base-this.sink, fx=sin(yaw), fz=-cos(yaw);
     const slope=d=>(h(x+fx*d,z+fz*d)-h(x-fx*d,z-fz*d))/(2*d);
     // The terrain is bilinear over a 20 m grid, so its slope jumps at cell edges.
     // Sample wider and ease the board's tilt so the rider rolls over them.
     const rawPitch=atan(slope(3)), rawRoll=atan((h(x-fz*3,z+fx*3)-h(x+fz*3,z-fx*3))/6*cos(rawPitch));
-    const snap=!this.tilt||Math.hypot(x-this.tilt.x,z-this.tilt.z)>12;
     this.tilt=snap?{x,z,pitch:rawPitch,roll:rawRoll}:{x,z,pitch:ease(this.tilt.pitch,rawPitch,9,dt),roll:ease(this.tilt.roll,rawRoll,9,dt)};
     const {pitch,roll}=this.tilt;
     const trickRise=Math.min(1,air*2);
@@ -710,9 +721,9 @@ export class View {
     this.traffic?.(run);
     this.drawCrew(run,this.others);
     this.drawGate(run);
-    this.spray(run,y,dt);
+    this.spray(run,top,dt);
     this.trail?.(run);
-    this.puffs?.(run,y,dt,this.renderer.domElement.height);
+    this.puffs?.(run,top,dt,this.renderer.domElement.height);
     sun.target.position.set(x+fx*10,run.altitude-3,z+fz*10);
     sun.position.copy(this.lightOffset).add(sun.target.position);
     this.follow(run,dt,mode,y,atan(slope(10)),run.heading??yaw);

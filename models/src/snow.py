@@ -88,3 +88,14 @@ for i in range(10):
 n = normal(height, metres)
 n[..., 2] = np.clip(packing, -.45, 1.)*1.35-.37
 savetex('snow_cuts', n*.5+.5, True)
+
+# Wind loads one side of each drift. The rounded crown rolls over a shorter,
+# steeper lee face. Store slopes in RG and relative height in B for the hollows.
+flow = 2*u+5*v+.46*noise(3, 4)+.13*noise(6, 8)
+phase = 2*np.pi*flow
+crest = (.5+.5*np.sin(phase-.54*np.cos(phase)))**2
+bank = crest*sst(-.52, .48, noise(5, 6))
+height = .23*bank+.16*noise(4, 7)+.062*noise(7, 13)+.016*noise(15, 27)
+n = normal(height, 12)
+n[..., 2] = (height-.06)/.32
+savetex('snow_banks', n*.5+.5, True)

@@ -39,7 +39,7 @@ The meshes share the same origin. The game packer exports all levels of detail, 
 ## How the game uses them
 
 - Models are in metres with Y up and face −Z. Names ending in `_lod1` and `_lod2` are lighter versions for the distance.
-- Run `models/build.sh snow` to rebuild the 3 m groomed snow, 6 m wind drifts and 24 m sheet of ski and board tracks. Keep those scales in sync with `dist/alpine.js`. The packer stores brightness in the blue channel of the groomed and powder normal maps for the game. Blender uses the separate colour and normal PNGs.
+- Run `models/build.sh snow` to rebuild the 3 m groomed snow, 6 m wind drifts, 12 m powder banks and 24 m sheet of ski and board tracks. Keep those scales in sync with `dist/alpine.js`. The blue channel stores height for the banks and brightness for the groomed and powder normal maps. Blender uses the separate colour and normal PNGs.
 - The riders have 16 bones and no animation of their own. `pose()` in `dist/rider.js` still decides every stance, and `dist/body.js` moves the bones to match. The bodies are modelled in the resting stance that `dump_poses.mjs` writes to `poses.json`. If you change that stance, rebuild the riders.
 - The jacket has its own material. Pants, helmet and board colours use the `_tint` textures, which mark what each picked colour replaces. Their starting colours are repeated in `dist/body.js`.
 - `chair_1` to `chair_8` are chairs by seat count. Seats are 0.6 m apart in both `lifts.py` and `dist/lifts.js`.

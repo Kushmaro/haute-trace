@@ -138,11 +138,13 @@ export function alpineSnow(noise,shade){
     if(shade){
       shader.uniforms.shelter={value:shade.map};
       shader.uniforms.shelterOrigin={value:shade.origin};
+      shader.uniforms.boots={value:shade.boots};
     }
     if(kit.ready){
       const m=kit.maps;
       Object.assign(shader.uniforms,{
         groomed:{value:m.snow_groomed_normal},drifts:{value:m.snow_powder_normal},cuts:{value:m.snow_cuts},
+        banks:{value:m.snow_banks},
         cliff:{value:m.cliff_color},cliffRelief:{value:m.cliff_normal}
       });
     }
@@ -153,13 +155,18 @@ export function alpineSnow(noise,shade){
       #ifdef ALPINE
         attribute float sunlight;
         attribute float grooming;
-        varying vec2 exposure;
+        attribute float drift;
+        varying vec3 exposure;
       #endif
     `+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-      pisteInfo=piste; snowPos=position;
+      pisteInfo=piste;
       #ifdef ALPINE
-        exposure=vec2(sunlight,grooming);
-      #endif`);
+        // Level out before the switch to 20 m cells at least 400 m away.
+        float bank=drift*(1.-smoothstep(180.,360.,distance(position.xz,cameraPosition.xz)));
+        transformed.y+=bank;
+        exposure=vec3(sunlight,grooming,bank);
+      #endif
+      snowPos=transformed;`);
     shader.fragmentShader=`
       uniform sampler2D grain;
       varying vec4 pisteInfo;
@@ -168,10 +175,11 @@ export function alpineSnow(noise,shade){
       #ifdef ALPINE
         uniform sampler2D shelter;
         uniform vec2 shelterOrigin;
-        varying vec2 exposure;
+        uniform vec4 boots;
+        varying vec3 exposure;
       #endif
       #ifdef SCULPTED
-      uniform sampler2D groomed, drifts, cuts, cliff, cliffRelief;
+      uniform sampler2D groomed, drifts, cuts, banks, cliff, cliffRelief;
       // Transform tangent-space slopes to the surface, even where an
       // oblique piste runs across the gradient of the mountain.
       vec3 bend(vec3 n,vec3 q0,vec3 q1,vec2 uv,vec2 slope){
@@ -227,7 +235,27 @@ export function alpineSnow(noise,shade){
         vec2 curl=vec2(p.x+.35*p.y,p.y-.35*p.x);
         vec3 crust=texture2D(drifts,curl/vec2(13.,3.2)).rgb;
         windNorm+=vec2(.34,.72)*(crust.xy-.5)*nearSnow*powder;
-        normal=bend(base,q0,q1,p,windNorm*vec2(1.,-1.));
+        #ifdef ALPINE
+          // A soft windward shoulder and a steeper lee lip. Rotate the two
+          // scales independently so the smaller folds break across the bank.
+          float fresh=smoothstep(.0,.11,exposure.z)*powder;
+          vec2 ripple=mat2(.8,-.6,.6,.8)*p;
+          vec2 shift=vec2(noiseAt(p*.097),noiseAt(p*.092+18.));
+          vec3 bank=texture2D(banks,(p+shift*1.6)/12.).rgb;
+          vec3 roll=texture2D(banks,(ripple-shift*1.9)/vec2(21.,16.)+.28).rgb;
+          windNorm*=1.-fresh*.72;
+          float hollow=.56*bank.b+.44*roll.b;
+          diffuseColor.rgb*=1.+fresh*((hollow-.44)*vec3(.87,.64,.34)+.26*(exposure.z-.21));
+          normal=bend(base,q0,q1,p,(bank.xy-.5)*vec2(2.1,-2.1)*fresh);
+          normal=bend(normal,q0,q1,ripple,(roll.xy-.5)*vec2(1.2,-1.2)*fresh);
+          // A shallow pocket of compressed powder with a raised, broken rim.
+          vec2 foot=p-boots.xy;
+          float reach=dot(foot,boots.zw);
+          float rim=length(foot-.43*reach*boots.zw)+.28*grainy;
+          float dent=(1.-smoothstep(.23,.48,rim))-.28*(1.-smoothstep(.0,.13,abs(rim-.52)));
+          diffuseColor.rgb*=1.-vec3(.48,.36,.19)*dent*fresh*dot(boots.zw,boots.zw);
+        #endif
+        normal=bend(normal,q0,q1,p,windNorm*vec2(1.,-1.));
         normal=bend(normal,q0,q1,worn,(rut.xy-.5)*vec2(.96,-.96)*cut);
         normal=bend(normal,q0,q1,turns,(carve.xy-.5)*vec2(1.09,-1.09)*cut);
         vec2 relief=(comb.xy-.5)*groom*.79;
