@@ -207,8 +207,13 @@ async function launch(selected,feature){
   }
 }
 
+// The lift prompt and R must agree, especially after a crash near a station.
+function liftAvailable(){
+  return run?.free&&state==='riding'&&!practice.active&&!run.air&&!run.crash&&
+    (!!run.ride||!!run.station&&!(race?.joined&&race.finished===null));
+}
 function rideLift(){
-  if(!run?.free||state!=='riding'||(!run.station&&!run.ride)||run.air||run.crash||practice.active)return;
+  if(!liftAvailable())return;
   practice.frames.length=0;
   clearKeys();run.boardLift();view.reset();hud();
 }
@@ -225,7 +230,7 @@ function hints(standing,available){
     usingController&&run.piste?.features&&!$('grind').hidden?k('X')+' + right stick Grind'+k('Left stick')+' Balance'+k('A')+' Pop off':
     usingController&&!available?k('A')+' Jump'+k('Right stick')+' Trick'+k('LT','RT')+' Grab'+k('B')+' Brake':
     run.crash?k('R')+' Back to the piste':
-    available?k('L')+' Ride the lift'+k('←','→')+' Carve':
+    available?k('R')+' Ride the lift'+k('←','→')+' Carve':
     run.piste?.features&&!$('grind').hidden?k('↑')+' Push'+k('E')+' + arrows Grind'+k('←','→')+' Balance'+k('Space')+' Pop off':
     run.piste?.features?k('↑')+' Tuck'+k('Space')+' Jump'+k('Q')+' + arrows Trick'+k('W')+' + arrows Grab':
     standing?k('↑')+' Push off'+k('Shift')+' '+shiftName()+k('←','→')+' Turn'+k('M')+' Map':
@@ -254,8 +259,8 @@ const tips=[
     touch:()=>run.board?'Tap Push or hold Scoot to get going: your back foot pushes. Facing uphill it becomes Walk.':'Tap Push to get going. Hold Skate to pick up speed fast. Facing uphill it becomes Walk.'},
   {id:'carve',when:()=>run.speed>8&&run.time>4,keys:'← → to turn. Hard turns skid and slow you down. Hold V to lock your edges and carve clean, keeping your speed.',touch:'Hold ‹ › to turn. Hard turns skid and slow you down. Hold Carve while you turn to lock your edges and keep your speed.'},
   {id:'brake',when:()=>run.speed>24,keys:'Going fast? Hold ↓ to brake.',touch:'Going fast? Hold Brake.'},
-  {id:'lift',when:()=>!!run.station&&!run.ride,keys:'You are at a lift. Press L to ride it to the top.',touch:'You are at a lift. Tap Ride to go up.'},
-  {id:'powder',when:()=>!run.piste&&run.speed>4&&run.time>6,keys:'Off piste the powder is deep and slow. R takes you back to the nearest piste.',touch:'Off piste the powder is deep and slow. Steer back to a marked piste.'},
+  {id:'lift',when:()=>liftAvailable()&&!run.ride,keys:'Press R to board the lift. Press R again to skip to the top.',touch:'You are at a lift. Tap Ride to go up.'},
+  {id:'powder',when:()=>!run.piste&&!liftAvailable()&&run.speed>4&&run.time>6,keys:'Off piste the powder is deep and slow. R takes you back to the nearest piste.',touch:'Off piste the powder is deep and slow. Steer back to a marked piste.'},
   {id:'jump',when:()=>run.time>35&&run.piste,keys:'Hold Space to charge a jump. Use Q with arrows for tricks or W with arrows for grabs.',touch:'Hold Jump to charge, then drag Trick or Grab for a trick.'},
   {id:'map',when:()=>run.time>60,keys:'M opens the mountain map. Pick any lift or piste to go there.',touch:'Tap the map to go to any lift or piste.'},
   {id:'shout',when:()=>crew.size>0&&run.time>8,keys:'Keys 1 to 4 (or the Shout button) call your friends: Hey, Follow me, Wait up, Race you. M shows where they are.',touch:'Tap Shout under the friends chip to call your crew. The map shows where they are.'},
@@ -310,7 +315,7 @@ function freeHud(){
   const {piste,station,ride,altitude}=run;
   const lift=ride?.lift||station;
   const standing=!run.speed&&!ride&&!run.crash&&!run.air&&!run.charge;
-  const available=!!lift&&!run.air&&!run.crash;
+  const available=liftAvailable();
   const spot=run.start.view;
   const visiting=spot&&Math.hypot(run.x-spot.x,run.z-spot.z)<16;
   const name=ride?liftName(course,ride.lift):visiting?run.start.name.split(' · ')[0]:piste?piste.name||'On piste':'Off piste';
@@ -754,14 +759,14 @@ $('push').onclick=()=>{if(state==='riding')run.speed=6;};
 
 
 function help(){
-  const controls=[['Turn','← →'],['Hold for a clean carve','V'],['Push or tuck','↑'],[board?'Scoot with the back foot, or walk uphill':'Skate to speed up, or walk uphill','Shift'],['Brake','↓'],['Charge, release to jump','Space'],['Trick + arrows','Q'],['Grab + arrows','W'],['Grind or press + arrows','E'],['Board lift or skip ride','L'],['Camera or map','C','M'],['Back to the piste or pause','R','Esc'],['Ride with friends or race them','F','J'],['Shout to friends','1–4'],['This guide','H']];
+  const controls=[['Turn','← →'],['Hold for a clean carve','V'],['Push or tuck','↑'],[board?'Scoot with the back foot, or walk uphill':'Skate to speed up, or walk uphill','Shift'],['Brake','↓'],['Charge, release to jump','Space'],['Trick + arrows','Q'],['Grab + arrows','W'],['Grind or press + arrows','E'],['Ride lift, skip or recover','R'],['Camera or map','C','M'],['Pause','Esc'],['Ride with friends or race them','F','J'],['Shout to friends','1–4'],['This guide','H']];
   controls.push(['Rewind in Free Ride','Backspace'],['Set marker / retry','N','Enter']);
   const guide=controls.map(([name,...buttons])=>'<div class="control">'+name+'<span>'+buttons.map(s=>'<kbd>'+s+'</kbd>').join('')+'</span></div>').join('');
   const table=Object.values(moves).map(([arrow,trick,deck,skis])=>
     '<tr><td>'+arrow+'</td><td>'+trick+'</td><td>'+(board?deck:skis)+'</td></tr>').join('');
   const leave=paused()?pauseMenu:dismiss;
   modal('How to play',`<div class="play-guide">
-    <div><p>Push off and steer across the slopes. Hold ↑ over flat ground. Yellow dots on your map mark lift bases. Get within 45 m to board.</p>
+    <div><p>Push off and steer across the slopes. Hold ↑ over flat ground. Yellow dots on your map mark lift bases. Within 45 m, press R when the lift prompt appears. Press R again to skip to the top. Elsewhere, R returns you to the piste.</p>
     ${guide}<p>Press C or tap the camera for helmet view. Drag across the snow or hold [ or ] to look around without steering. Release to look ahead again. Press C again for close, wide and chase views.</p></div>
     <div><h3>Practise a line</h3>
     <p>Hold Backspace, the rewind button or D-pad up to go back up to 15 seconds. Release to ride. Set a marker with N and press Enter to retry at the same speed. Both options are in Pause. On a controller, use Select and click the right stick. Practice is off on lifts and during races.</p>
@@ -1073,7 +1078,12 @@ function hud(){
 function press(key){
   usingController=false;
   if(race?.joined && race.open(clock()))return;
-  if(key==='Lift')return rideLift();
+  if(key==='RideOrRecover'){
+    if(state!=='riding'||practice.active)return;
+    if(liftAvailable())return rideLift();
+    run.recover();view.reset();
+    return;
+  }
   if(run.free && !run.speed && !run.ride && !run.crash && !run.air &&
      (key==='Boost'||key==='Up'&&!keys.has('Trick')&&!keys.has('Grab')&&!keys.has('Grind')))run.speed=4;
   keys.add(key);
@@ -1132,7 +1142,6 @@ window.addEventListener('keydown',e=>{
     else if(!race?.joined||race.finished!==null){pauseMenu();raceMenu();}
   }
   if(e.code==='KeyM')map();
-  if(e.code==='KeyR'&&state==='riding'&&!practice.active){run.recover();view.reset();}
   if(state==='riding'&&(e.code==='KeyN'||e.code==='Enter'))marker(e.code==='Enter');
   if(/^Digit[1-4]$/.test(e.code)&&run.free)shout(+e.code[5]-1);
 });

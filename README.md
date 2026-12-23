@@ -4,7 +4,7 @@ Explore Tignes and Les Arcs in a browser on skis or a snowboard. Free ride start
 
 ## Free ride
 
-Push off, steer through intersections and take any line across the snow. The small map turns with the rider. Coloured lines follow pistes, dashed lines show lifts and yellow dots mark lift bases. Ski within 45 m of a base and press L or tap Ride. Lifts run at an accelerated speed and unload automatically. Press L again to go straight to the top.
+Push off, steer through intersections and take any line across the snow. The small map turns with the rider. Coloured lines follow pistes, dashed lines show lifts and yellow dots mark lift bases. When the lift prompt appears within 45 m of a base, press R or tap Ride. Lifts run at an accelerated speed and unload automatically. Press R again to go straight to the top.
 
 Open the map with M or tap the small map. Zoom, pan or choose a route by name. Tap a village label to select a nearby lift. In Arc 1950, tap the pink Le Hameau des Oursons marker to select the Marmottes chairlift. Look for the hotel name above the building when skiing nearby. During a run, the Lifts tab highlights the nearest base. Choose Go to lift to relocate there, or Resume to keep skiing from your current position.
 
@@ -54,7 +54,7 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Nose or tail press on snow | E + ↑ or ↓, add ← or → to butter |
 | Rewind in Free Ride | Hold Backspace |
 | Set a session marker / retry | N / Enter |
-| Board or skip a lift | L |
+| Board or skip a lift | R when the lift prompt is visible |
 | Jump higher | Hold Space, then release |
 | Spin or flip | Q + one or two arrows, hold to extend |
 | Grab | W + one or two arrows, hold sideways or diagonally to tweak |
@@ -64,7 +64,7 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Cycle chase, helmet, close and wide views | C |
 | Glance left or right in helmet view | [ / ] or drag |
 | Trail map | M |
-| Recover on the piste | R |
+| Recover on the piste | R without a lift prompt |
 | Pause | Escape or P |
 | Shout to friends | 1 to 4, or the Shout button |
 

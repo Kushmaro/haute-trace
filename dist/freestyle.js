@@ -21,7 +21,7 @@ export function padDirection(x,y){
 }
 
 export const keyNames={ArrowLeft:'Left',ArrowRight:'Right',ArrowUp:'Up',ArrowDown:'Down',
-  KeyQ:'Trick',KeyW:'Grab',KeyE:'Grind',KeyL:'Lift',Space:'Space',
+  KeyQ:'Trick',KeyW:'Grab',KeyE:'Grind',KeyR:'RideOrRecover',Space:'Space',
   ShiftLeft:'Boost',ShiftRight:'Boost',KeyV:'Carve',Backspace:'Rewind'};
 
 // Arrows aim moves. During a press on snow, a horizontal arrow also pivots

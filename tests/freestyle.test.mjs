@@ -29,7 +29,8 @@ test('only arrows steer, tuck and brake, while Q W E select trick, grab and grin
   assert.equal(keyboard('KeyQ','ArrowUp').trickDir,'up');
   assert.equal(keyboard('KeyW','ArrowUp').grabDir,'up');
   assert.equal(keyboard('KeyE','ArrowUp').railDir,'up');
-  assert.equal(keyNames.KeyL,'Lift');
+  assert.equal(keyNames.KeyR,'RideOrRecover');
+  assert.equal(keyNames.KeyL,undefined);
 });
 
 test('touch and keyboard resolve eight directions without steering or changing speed',()=>{
