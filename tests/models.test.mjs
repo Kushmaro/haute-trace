@@ -8,6 +8,7 @@ import { buildLifts, prepareLifts } from '../dist/lifts.js';
 import { createTraffic } from '../dist/traffic.js';
 import { facadeGeometry } from '../dist/facade.js';
 import { moves } from '../dist/freestyle.js';
+import { snowShade } from '../dist/landscape.js';
 
 // Load the packed models as the browser does, with plain materials.
 for (const name of ['rider_ski','rider_board','trees','rocks','buildings','lifts']) {
@@ -21,7 +22,7 @@ for (const m of ['rider_ski','rider_ski_jacket','rider_board','rider_board_jacke
 kit.ready = true;
 
 test('every model the game asks for is packed and intact', () => {
-  for (const name of ['pine','fir','sapling','rock_a','rock_b','rock_c','crag_a','crag_b','chalet','residence','hotel','gondola',...[1,2,3,4,5,6,7,8].map(n=>'chair_'+n),'pylon','rider_ski','rider_board'])
+  for (const name of ['pine','fir','sapling','rock_a','rock_b','rock_c','crag_a','crag_b','chalet','residence','hotel','station','gondola',...[1,2,3,4,5,6,7,8].map(n=>'chair_'+n),'pylon','rider_ski','rider_board'])
     for (const level of ['','_lod1']) assert.ok(kit.meshes[name+level], name+level);
   for (const [name,{geometry}] of Object.entries(kit.meshes)) {
     const {position,normal} = geometry.attributes;
@@ -29,6 +30,21 @@ test('every model the game asks for is packed and intact', () => {
     assert.ok(geometry.index.array.every(i=>i<position.count), name);
     assert.equal(geometry.groups.reduce((n,g)=>n+g.count,0), geometry.index.count, name);
   }
+});
+
+test('tree shadows follow the sun and stay on the same snow when tiles refresh', () => {
+  const shade=snowShade(new Vector3(-1,1,0)), tree={x:100.5,z:20.5,scale:2,kind:'fir'};
+  const {data,width}=shade.map.image;
+  const sample=x=>data[(20-shade.origin.y)*width+x-shade.origin.x];
+  for (const x of [0,24.5]) {
+    shade.clear(x,0);
+    assert.equal(sample(100),0);
+    shade.stamp(tree,(tree.x-x)**2+tree.z**2);
+    assert.equal(sample(100),255);
+    assert.ok(sample(108)>0 && sample(108)<sample(100));
+    assert.equal(sample(92),0);
+  }
+  shade.map.dispose();
 });
 
 for (const board of [false,true]) test((board?'Snowboarder':'Skier')+' · the sculpted body follows every joint of the rig', () => {
@@ -94,6 +110,11 @@ test('a sculpted chair matches its seat count and carries your own rider up', t 
     const lift = {type:'chair_lift',name:'Test',seats,points:[[0,0],[0,-600]]};
     const world = prepareLifts({lifts:[lift],ground:(x,z)=>2000-.3*z}), scene = new Scene();
     const draw = buildLifts(world,scene,{pylon:kit.meshes.pylon.geometry,gondola:kit.meshes.gondola.geometry});
+    draw({x:0,z:0,time:0,ride:null});
+    for(const name of ['station','station_lod1']){
+      const station=scene.children.find(o=>o.geometry===kit.meshes[name].geometry);
+      assert.equal(station.count,1,name);
+    }
     const p = lift.at(.5);
     draw({x:p.x,z:p.z,time:5,board:true,look:{pants:2},ride:{lift,t:.5}});
     const chairs = scene.children.filter(o=>o.name==='chairs-'+seats && o.count);
@@ -110,7 +131,7 @@ test('seated riders sit still at the height of the seat', () => {
     geometry.computeBoundingBox();
     assert.ok(position.array.every(Number.isFinite));
     const {min,max} = geometry.boundingBox;
-    assert.ok(max.y>.8&&max.y<1.2&&min.y<-.6, `${min.y} ${max.y}`);
+    assert.ok(max.y>.8&&max.y<1.2&&Math.abs(min.y+(board ? .52 : .62))<.03, `${min.y} ${max.y}`);
     assert.equal(seatedRider(board,0x00ff00,2).geometry,geometry);
   }
 });

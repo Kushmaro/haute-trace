@@ -19,3 +19,15 @@ for (const board of [false,true]) {
     }
   });
 }
+
+test('turns and changes of edge pressure leave continuous grooves', () => {
+  const scene=new Scene(), trail=tracks(scene);
+  const run={board:false,speed:14,x:0,z:0,course:{ground:(x,z)=>z*.25}};
+  trail(run);
+  trail({...run,z:-1});
+  trail({...run,x:.6,z:-1.9,slip:.25});
+  const {array}=scene.children[0].geometry.attributes.position;
+  for(const start of [0,12]){
+    assert.deepEqual(array.slice(start+6,start+12),array.slice(start+24,start+30));
+  }
+});

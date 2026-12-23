@@ -57,7 +57,7 @@ class World:
     def ride(s,ob,x,z,yaw,lift=.05):
         fx,fz=math.sin(yaw),-math.cos(yaw); g=s.ground; pi=math.atan((g(x+fx*3,z+fz*3)-g(x-fx*3,z-fz*3))/6); ro=math.atan((g(x-fz*3,z+fx*3)-g(x+fz*3,z-fx*3))/6*math.cos(pi)); R=roty(-yaw)@rotx(pi)@rotz(ro); setcoords(ob,coords(ob)@R.T+s.at(x,z,lift)); return R
     def backdrop(s,eye,pano=1.):
-        sky(0x3f7fd0,0xc4dcf6,1.0); R=42000; n=128; la=np.radians(np.linspace(-9,13.5,12)); lo=np.linspace(-math.pi,math.pi,n+1); V=[(eye[0]+R*math.sin(o),eye[1]+R*math.tan(l)-700,eye[2]-R*math.cos(o)) for l in la for o in lo]; F=[(i*(n+1)+j,i*(n+1)+j+1,(i+1)*(n+1)+j+1,(i+1)*(n+1)+j) for i in range(11) for j in range(n)]
+        sky(0x3f7fd0,0xc4dcf6,1.0); R=42000; n=128; la=np.radians(np.linspace(-12,16.125,12)); lo=np.linspace(-math.pi,math.pi,n+1); V=[(eye[0]+R*math.sin(o),eye[1]+R*math.tan(l)-700,eye[2]-R*math.cos(o)) for l in la for o in lo]; F=[(i*(n+1)+j,i*(n+1)+j+1,(i+1)*(n+1)+j+1,(i+1)*(n+1)+j) for i in range(11) for j in range(n)]
         m=bpy.data.materials.new('pano'); m.use_nodes=True; t=m.node_tree; t.nodes.clear(); i=t.nodes.new('ShaderNodeTexImage'); i.image=bpy.data.images.load(out('tex','panorama.png')); e=t.nodes.new('ShaderNodeEmission'); e.inputs[1].default_value=pano; tr=t.nodes.new('ShaderNodeBsdfTransparent'); x=t.nodes.new('ShaderNodeMixShader'); o=t.nodes.new('ShaderNodeOutputMaterial'); K=t.links.new; K(i.outputs[0],e.inputs[0]); K(i.outputs[1],x.inputs[0]); K(tr.outputs[0],x.inputs[1]); K(e.outputs[0],x.inputs[2]); K(x.outputs[0],o.inputs[0])
         ob=mesh('pano',np.array(V),F,mat_=m); uv=ob.data.uv_layers.new(name='UV'); 
         for l in ob.data.loops: k=l.vertex_index; uv.data[l.index].uv=((k%(n+1))/n,(k//(n+1))/11)

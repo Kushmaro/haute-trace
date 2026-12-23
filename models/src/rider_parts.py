@@ -20,7 +20,8 @@ def helmet(q):
     d=smax(d,-face,.010)
     d=smax(d,-(shell(q,-.016)),.006)
     a=np.stack([x,y,z],-1)
-    for p0,p1,r in(((.048,.140,-.045),(.056,.150,.015),.0085),((.050,.150,.045),(.054,.125,.095),.0085),((.092,.105,-.03),(.098,.110,.03),.007)):
+    for p0,p1,r in(((.048,.140,-.045),(.056,.150,.015),.0085),((.050,.150,.045),(.054,.125,.095),.0085),((.092,.105,-.03),(.098,.110,.03),.007),
+                    ((.040,.085,.134),(.071,.061,.126),.007),((.042,.059,.145),(.077,.037,.13),.006)):
         d=smax(d,-cone(a,p0,p1,r*1.5,r*1.2),.005)
     return d
 add('helmet',H,helmet,(-.15,-.13,-.17),(.15,.18,.18),.0030,2200)
@@ -33,7 +34,23 @@ def goggle(q,grow,front):
     return smax(smax(e,band,.006),z+.052,.006)
 add('frame',H,lambda q:goggle(q,.006,.0),(-.13,-.08,-.17),(.13,.09,-.03),.0026,800)
 add('lens',H,lambda q:goggle(q,-.004,.0045),(-.13,-.08,-.17),(.13,.09,-.03),.0026,700)
-add('gstrap',H,lambda q:np.maximum(np.maximum(shell(q,.0085),-shell(q,.001)),np.maximum(np.abs(q[...,1]-.004-.12*(q[...,2]))-.019,-.075-q[...,2])),(-.15,-.06,-.12),(.15,.08,.18),.0032,620)
+def band(q):
+    p=np.stack([ax(q),q[...,1]-.004-.12*q[...,2],q[...,2]],-1)
+    strap=np.maximum.reduce([shell(q,.0085),-shell(q,.001),np.abs(p[...,1])-.019,-.075-q[...,2]])
+    clip=rbox(p,(0,0,.170),(.014,.032,.009),.006)
+    return np.minimum(strap,clip)
+add('gstrap',H,band,(-.15,-.06,-.12),(.15,.08,.19),.0032,720)
+def hood(q):
+    # Soft rolled storm hood. The rim drops into a U between the shoulder straps.
+    x,y,z=ax(q),q[...,1],q[...,2]
+    d=np.hypot(x,(z-.018)*.86)
+    top=.571-.139*sst(-.07,.197,z)+.005*np.sin(52*x+22*z)
+    t=y-top
+    r=.101+.061*sst(-.10,.10,z)+.006*np.sin(68*t+15*x+1.6*vnoise(q*22,4))
+    cloth=np.maximum(np.abs(d-r)-.021,np.maximum(t,-t-.11))
+    welt=np.hypot(d-r-.003,t)-.017
+    return smin(welt,cloth,.014)+.0035*vnoise(q*33,6)
+add('hood',T,hood,(-.22,.29,-.19),(.22,.64,.27),.005,1250)
 def buff(q):
     d=smin(ell(q,(0,-.080,-.022),(.080,.058,.098)),cone(q,(0,-.08,.01),(0,-.19,.03),.075,.080),.04)
     return d+.0022*np.sin(q[...,1]*210+3*vnoise(q*22,3))+.002*vnoise(q*40,4)
@@ -41,14 +58,26 @@ add('buff',H,buff,(-.12,-.22,-.15),(.12,.0,.14),.0045,800)
 # --- pack
 def pack(q):
     x,y,z=ax(q),q[...,1],q[...,2]
-    d=rbox(q,(0,.225,.198),(.132,.195,.066),.045)
-    d=smin(d,rbox(q,(0,.165,.262),(.104,.100,.026),.022),.012)
-    d=smin(d,rbox(q,(0,.385,.200),(.124,.036,.072),.030),.010)
-    d=smin(d,rbox(np.stack([x,y,z],-1),(.090,.24,.258),(.009,.165,.007),.004),.003)
-    d=smin(d,rbox(np.stack([x,y,z],-1),(.090,.315,.268),(.014,.013,.007),.004),.002)
-    d=smin(d,np.maximum(np.abs(np.hypot(q[...,0]/1.6,y-.425)-.018)-.005,np.abs(z-.165)-.012),.004)
-    return d+.0025*vnoise(q*np.array([18,30,18]),8)
-add('pack',T,pack,(-.17,.0,.10),(.17,.47,.32),.0050,1700)
+    # Curved back panel, gusseted shovel pocket and padded lumbar wings.
+    b=loft(q,[(.008,.076,.045,.211),(.028,.122,.082,.211),(.064,.139,.092,.208),
+              (.18,.139,.089,.200),(.33,.151,.093,.198),(.398,.126,.075,.193),
+              (.435,.075,.049,.186),(.441,.055,.034,.183)],3.3)
+    pocket=loft(q,[(.042,.073,.018,.28),(.078,.104,.033,.28),(.221,.117,.037,.271),
+                   (.284,.114,.032,.267),(.337,.084,.028,.266),(.35,.063,.021,.264)],3.2)
+    wing=ell(np.stack([x,y,z],-1),(.116,.055,.131),(.065,.042,.093))
+    d=smin(smin(b,pocket,.01),wing,.022)
+    return d+.0035*vnoise(q*np.array([24,46,19]),8)+.002*vnoise(q*54,13)
+add('pack',T,pack,(-.21,-.02,.016),(.21,.47,.34),.004,2350)
+def webbing(q):
+    x,y,z=ax(q),q[...,1],q[...,2]
+    # Two ski-carry straps wrap around both sides, crossing a ladder-lock buckle.
+    a=np.stack([x,y,z],-1)
+    h=np.minimum(np.abs(y-.098-.23*(z-.25)),np.abs(y-.303+.25*(z-.25)))
+    wrap=np.maximum(np.abs(pack(q)-.003)-.006,np.maximum(h-.012,np.maximum(.073-x,.164-z)))
+    buckle=rbox(np.stack([x,h,z+.09*(y-.1)],-1),(.092,0,.317),(.020,.017,.009),.005)
+    loop=np.maximum(np.abs(np.hypot(x*.67,y-.426)-.035)-.006,np.abs(z-.18)-.014)
+    return np.minimum.reduce([wrap,buckle,loop])
+add('webbing',T,webbing,(-.19,.04,.14),(.19,.49,.35),.0038,1200)
 def straps(q):
     p=q@T[:3,:3].T+T[:3,3]; x,y,z=ax(q),q[...,1],q[...,2]; j=jacket(p)
     a=np.maximum(np.maximum(j-.020,-(j+.004)),np.maximum(np.abs(x-.115)-.020,np.maximum(.045-y,z-.14)))
@@ -92,7 +121,8 @@ def binding(q):
     a=np.stack([ax(q),q[...,1],q[...,2]],-1)
     d=rbox(q,(0,.034,0),(.040,.006,.255),.004)
     d=np.minimum(d,smin(rbox(q,(0,.053,-.205),(.034,.020,.036),.012),cone(a,(.030,.050,-.180),(.040,.052,-.150),.011,.008),.010))
-    d=np.minimum(d,smin(rbox(q,(0,.060,.198),(.030,.028,.034),.012),cone(q,(0,.082,.205),(0,.100,.248),.014,.011),.012))
+    d=np.minimum(d,smin(rbox(q,(0,.070,.183),(.032,.035,.035),.012),rbox(q,(0,.098,.223),(.028,.009,.040),.007),.009))
+    d=np.minimum(d,cone(a,(.045,.083,.101),(.048,.038,.158),.005,.006))
     return d
 for s in S:
     if 1:
@@ -113,8 +143,12 @@ def strapbind(q):
     x,y,z=ax(q),q[...,1],q[...,2]
     d=rbox(q,(0,.037,.0),(.060,.007,.140),.006)
     d=np.minimum(d,rbox(np.stack([x,y,z],-1),(.064,.060,.035),(.005,.028,.085),.004))
-    hb=np.maximum(np.abs(np.hypot(q[...,0],(z-.045+.12*(y-.1)))-.076)-.005,np.maximum(np.abs(y-.18)-.125,.075-(z-.045+.12*(y-.1))+.35*np.maximum(y-.16,0)*0))
-    d=np.minimum(d,np.maximum(hb,-(z-.055)))
+    # Curved highback follows the outer boot and broadens at the calf.
+    heel=z-.057+.095*(y-.1)
+    hb=np.maximum(np.abs(np.hypot(x,heel)-.088)-.007,np.maximum(.012-heel,np.abs(y-.171)-.116+.035*(x/.09)**3))
+    vent=rbox(np.stack([x,y,heel],-1),(.038,.215,.067),(.012,.036,.047),.012)
+    d=np.minimum(d,smax(hb,-vent,.004))
+    d=np.minimum(d,rbox(np.stack([x,y,heel],-1),(0,.183,.092),(.020,.038,.008),.006))
     b=softboot(q)
     st=lambda c,w,f:np.maximum(np.maximum(b-.012,-(b+.002)),np.maximum(np.abs((y-c[0])*f[0]+(z-c[1])*f[1])-w,.045-y))
     d=np.minimum(d,np.maximum(st((.165,-.03),.022,(.80,.60)),z-.045)); d=np.minimum(d,np.maximum(st((.095,-.105),.016,(.45,.89)),y-.17))
@@ -122,8 +156,10 @@ def strapbind(q):
     return d
 BM=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'poses.json')))['board']['rest']; BM={k:np.array(v).reshape(4,4).T for k,v in BM.items()}
 for s in S:
-    add('sboot'+s,BM['boot'+s],softboot,(-.10,.02,-.19),(.10,.33,.19),.0040,1500,board=1)
-    add('sbind'+s,BM['boot'+s],strapbind,(-.10,.02,-.19),(.10,.33,.19),.0040,1300,board=1)
+    # Boot joints already inherit the board's yaw at runtime.
+    mount=np.linalg.inv(BM['board'])@BM['boot'+s]
+    add('sboot'+s,mount,softboot,(-.10,.02,-.19),(.10,.33,.19),.0040,1500,board=1)
+    add('sbind'+s,mount,strapbind,(-.10,.02,-.19),(.10,.33,.19),.0040,1300,board=1)
 
 # --- lofted skis, board and poles (clean quads, no voxels)
 def deck(board):

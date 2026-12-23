@@ -237,7 +237,7 @@ export function buildLifts(world, scene, models) {
   function batch(geometry,count=capacity,paint=material) {
     const mesh=new T.InstancedMesh(geometry,paint,count);
     mesh.frustumCulled=false;
-    mesh.castShadow=true;
+    mesh.castShadow=mesh.receiveShadow=true;
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     batches.push(mesh);
     scene.add(mesh);
@@ -251,11 +251,11 @@ export function buildLifts(world, scene, models) {
     mesh.setMatrixAt(mesh.count++,dummy.matrix);
   }
   // Sculpted lifts come with a lighter model for the distance.
-  function pair(name,fallback) {
-    if(!kit.ready) return [batch(fallback())];
-    return ['','_lod1'].map(l=>{const {geometry,material:paint}=sculpted(name+l);return batch(geometry,capacity,paint);});
+  function pair(name,fallback,count=capacity) {
+    if(!kit.ready) return [batch(fallback(),count)];
+    return ['','_lod1'].map(l=>{const {geometry,material:paint}=sculpted(name+l);return batch(geometry,count,paint);});
   }
-  const towers=pair('pylon',()=>models.pylon), stations=batch(model(terminal),world.lifts.length*2);
+  const towers=pair('pylon',()=>models.pylon), stations=pair('station',()=>model(terminal),world.lifts.length*2);
   const gondolas=pair('gondola',()=>models.gondola);
   for(const mesh of gondolas) mesh.name='cabins';
   // One chair batch per real seat count, plus the bubbles, made only when a lift needs them.
@@ -377,7 +377,7 @@ export function buildLifts(world, scene, models) {
       for(const p of ends) {
         if(p.sign) p.sign.visible=false;
         if(!visible || !near(p,1600)) continue;
-        place(stations,p,scale*lane/2,world.ground(p.x,p.z)-p.y,false,scale,scale,scale);
+        place(detail(stations,p),p,scale*lane/2,world.ground(p.x,p.z)-p.y,false,scale,scale,scale);
         if(near(p,130*scale)) {
           if(!p.sign) {
             p.sign=signage(lift);
