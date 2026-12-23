@@ -1,4 +1,5 @@
 import { moves, padDirection, readControls } from './freestyle.js';
+import { gamepad } from './gamepad.js';
 import { FreeRide, loadResort, resorts, liftName } from './resort.js';
 import { liftKind } from './lifts.js';
 import { mountAtlas, drawRadar, colors } from './atlas.js';
@@ -26,7 +27,7 @@ function loading(text,part){
 // The models arrive with the map. Without them the built-in shapes still work.
 const loadRide=async id=>(await Promise.all([loadResort(id),loadKit()]))[0];
 const panel = $('panel');
-const keys = new Set(), pads={Trick:'',Grab:''};
+const keys = new Set(), pads={Trick:'',Grab:'',Grind:''};
 const touch = [...document.querySelectorAll('#touch button')];
 const timeText = t => {
   const cs=Math.round(t*100);
@@ -197,12 +198,17 @@ function rideLift(){
 let radarTime=-1;
 // The hint bar shows the few keys that matter right now.
 const k=(...keys)=>keys.map(x=>'<kbd>'+x+'</kbd>').join('');
-let hintHtml='';
+let hintHtml='',usingController=false;
 // What Shift does right now: skate on skis, scoot on a board, walk when facing uphill.
 const shiftName=()=>run.uphill?'Walk':run.board?'Scoot':'Skate';
 function hints(standing,available){
-  const html=run.crash?k('R')+' Back to the piste':
+  const html=usingController&&run.crash?k('D-pad ↓')+' Recover':
+    usingController&&!$('grind').hidden?k('X')+' + right stick Grind'+k('Left stick')+' Balance'+k('A')+' Pop off':
+    usingController&&!available?k('A')+' Jump'+k('Right stick')+' Trick'+k('LT','RT')+' Grab'+k('B')+' Brake':
+    run.crash?k('R')+' Back to the piste':
     available?k('E')+' Ride the lift'+k('←','→')+' Carve':
+    !$('grind').hidden?k('↑')+' Push'+k('B')+' + arrows Grind'+k('A','D')+' Balance'+k('Space')+' Pop off':
+    run.piste?.features?k('↑')+' Tuck'+k('Space')+' Jump'+k('Z')+' + arrows Trick'+k('X')+' + arrows Grab':
     standing?k('↑')+' Push off'+k('Shift')+' '+shiftName()+k('←','→')+' Turn'+k('M')+' Map':
     !run.piste?k('←','→')+' Carve'+k('Space')+' Jump'+k('R')+' Back to piste':
     run.time<40?k('←','→')+' Turn'+k('V')+' Hold to carve'+k('Shift')+' '+shiftName()+k('↓')+' Brake':
@@ -227,6 +233,9 @@ const tips=[
   {id:'fun',when:()=>run.piste?.park==='fun',text:()=>run.piste.fun.slalom?
     'The real Kästle race track: race the parallel slalom against the clock, then the tunnels and bells below.':
     'The real Animaux Super-Héros slope: bends, whoops and tunnels, with the mountain animals watching from the side.'},
+  {id:'grind',when:()=>!$('grind').hidden,keys:'Aim down the middle. Hold B with ← or → to slide, ↑ or ↓ to press. Tap Space to pop off.',
+    controller:'Hold X and aim the right stick sideways to slide or up and down to press. Tap A to pop off.',
+    touch:'Ride down the middle. Drag Grind sideways to slide or up and down to press. Tap Jump to pop off.'},
   {id:'park',when:()=>!!run.piste?.park&&run.piste.park!=='fun',text:()=>run.piste.park==='park'?
     'Pick a line by its colour and size. Ride straight over the blue lip to take off, then try a trick or grab.':
     'Follow the gates on '+run.piste.name+'. Ride the banked turns and carry speed over the rollers.'},
@@ -244,12 +253,12 @@ function coach(){
   const box=$('coach'), now=clock();
   if(now<tipUntil)return;
   box.hidden=true;
-  if(now<tipNext||state!=='riding'||race?.joined)return;
+  if(now<tipNext||state!=='riding'||race?.joined||!$('aerial').hidden||$('callout').textContent)return;
   const seen=prefs.tips||=[];
-  const tip=tips.find(t=>!seen.includes(t.id)&&t.when());
+  const tip=tips.find(t=>!seen.includes(t.id)&&(!usingController||t.controller||t.text)&&t.when());
   if(!tip)return;
   seen.push(tip.id);save();
-  const line=tip.text||(touchUI()?tip.touch:tip.keys);
+  const line=tip.text||(usingController?tip.controller:touchUI()?tip.touch:tip.keys);
   $('coach-text').textContent=typeof line==='function'?line():line;
   box.hidden=false;
   tipUntil=now+7;tipNext=now+13;
@@ -293,7 +302,7 @@ function freeHud(){
   $('board-lift').hidden=!available;
   if(available)$('board-label').textContent=ride?'Skip to top':'Ride '+liftName(course,lift);
   $('push').hidden=!standing;
-  $('combo').textContent=run.score?fmt(run.score)+' PTS':'';
+  $('combo').textContent=[run.switchStance?'Switch':'',run.score?fmt(run.score)+' PTS':''].filter(Boolean).join(' · ');
   hints(standing,available);
   coach();
   touch[3].textContent=standing?'Push':'Tuck';
@@ -690,10 +699,13 @@ function help(){
     <div><p>Push off and steer across the slopes. Hold W over flat ground. Yellow dots on your map mark lift bases. Get within 45 m to board.</p>
     ${guide}<p>Press C for a helmet view. Keep pressing to cycle through close, wide and chase views.</p></div>
     <div><h3>In the air</h3>
-    <p>Hold Space to build height. Pick a move while charging or in the air. Release Space to launch. Charge fully for diagonal tricks.</p>
+    <p>Hold Space to crouch, release to jump. Tap A or D in the air for a 180 and ride out switch. Tap Z with arrows for one rotation, or hold to keep spinning while you have height.</p>
     <table><thead><tr><th>Arrows</th><th>Z · Trick</th><th>X · Grab</th></tr></thead><tbody>${table}</tbody></table>
-    <p>Combine moves by pressing Z + ←, then X + ↑ for a left 360 with a nose grab. Land upright to score.</p>
-    <p><b>Touch</b> · Hold Jump and drag Trick or Grab in any direction. Release Jump to take off.</p>
+    <p>Tap Z + ←, then hold X + ↑ for a left 360 with a nose grab. Use A or D to tweak the grab. Release early to open up for landing.</p>
+    <h3>Rails and boxes</h3>
+    <p>Ride straight down the middle or hold B to help lock on. Add ← or → for a slide, ↑ or ↓ for a press, or combine them. You can also jump on sideways with a 90 or 270. Tap A or D to keep the marker centred. Space pops you off. Land the whole combo to score.</p>
+    <p><b>Touch</b> · Drag Trick, Grab or Grind in any direction. Hold and release Jump for air, or tap Jump on a rail.</p>
+    <p><b>Controller</b> · Left stick to ride, A to jump, right stick to spin or flip. Triggers grab, bumpers tweak. Hold X to grind. Aim grabs and slides with the right stick. B brakes, Y changes camera and Start pauses.</p>
     <h3>With friends</h3>
     <p>Press F, or With friends on the main menu, and send the invite link. Everyone with the same room code rides the same mountain. Press J to race: pick a lift below you as the finish, and everyone gets 15 seconds to join. Keys 1 to 4 shout Hey, Follow me, Wait up or Race you. Friends show on the map (M) and the minimap, and an arrow at the edge of the screen points to anyone out of sight. Tap a friend on the map to go to them.</p>
     <h3>On the mountain</h3>
@@ -738,7 +750,7 @@ function records(selected){
 
 function clearKeys(){
   keys.clear();
-  pads.Trick=pads.Grab='';
+  pads.Trick=pads.Grab=pads.Grind='';
   touch.forEach(button=>button.classList.remove('pressed'));
 }
 function home(){
@@ -844,11 +856,17 @@ function finish() {
 // Phones buzz on impacts. Android only; other browsers have no vibrate().
 const buzz={land:18,trick:[20,40,30],crash:[70,40,90]};
 function signal(name,text='',sub=''){
-  audio.play(name);
+  if((name==='land'||name==='trick')&&!sub&&run.touchdown===run.time){
+    audio.play('land',run.impact);
+    sub=run.landingGrade+(run.switchStance?' · Switch':'');
+    if(name==='trick')audio.play(name);
+  }
+  else audio.play(name);
   if(buzz[name]&&touchUI()&&!run?.ride)navigator.vibrate?.(buzz[name]);
   if(name==='finish') return finish();
   if(!text)return;
   $('messages').classList.toggle('notice',name!=='count'&&name!=='start');
+  $('messages').classList.toggle('long',text.length>22);
   $('callout').textContent=text;
   $('sub').textContent=sub;
   noticeUntil=run.time+(name==='trick'?1.65:.96);
@@ -864,10 +882,18 @@ function hud(){
   if(run.time>noticeUntil) { $('callout').textContent=''; $('sub').textContent=''; }
   $('charge').style.width=run.charge*100+'%';
   // Little hops off rollers don't need the air panel; real airs and charges do.
-  const preparing=run.charge>0||run.air>0&&(!run.natural||run.airTime>.3);
+  const rail=run.rail;
+  const grindButton=$('grind');
+  grindButton.hidden=!(grindButton.classList.contains('pressed')||rail||run.piste?.features?.some(f=>f.kind==='box'||f.kind==='rail'));
+  const preparing=!!rail||run.charge>0||run.air>0&&(!run.natural||run.airTime>.3||run.trickDir||run.grabDir);
   $('aerial').hidden=!preparing;
-  if(preparing){
-    $('move').textContent=run.moveName||(run.air?'Airborne':'Release to jump');
+  $('balance').hidden=!rail;
+  if(rail){
+    $('move').textContent=rail.style.name+' · '+rail.f.kind;
+    $('hang').textContent=rail.distance.toFixed(1)+' m';
+    $('balance').style.setProperty('--lean',50+run.balance*50+'%');
+  }else if(preparing){
+    $('move').textContent=[run.chain?.name,run.moveName].filter(Boolean).join(' + ')||(run.air?'Airborne':'Release to jump');
     $('hang').textContent=run.air?run.airTime.toFixed(1)+' s':Math.round(run.charge*100)+'%';
   }
   $('hints').hidden=preparing;
@@ -885,14 +911,15 @@ function hud(){
 
 const keyNames={ArrowLeft:'Left',ArrowRight:'Right',ArrowUp:'Up',ArrowDown:'Down',
   KeyA:'A',KeyD:'D',KeyW:'W',KeyS:'S',Space:'Space',KeyX:'Grab',KeyG:'Grab',
-  KeyZ:'Trick',KeyT:'Trick',KeyQ:'Back',KeyE:'Front',ShiftLeft:'Boost',ShiftRight:'Boost',KeyV:'Carve'};
+  KeyB:'Grind',KeyZ:'Trick',KeyT:'Trick',KeyQ:'Back',KeyE:'Front',ShiftLeft:'Boost',ShiftRight:'Boost',KeyV:'Carve'};
 function press(key){
+  usingController=false;
   if(race?.joined && race.open(clock()))return;
   if(run.free && key==='Front' && !run.air)return rideLift();
   if(run.free && !run.speed && !run.ride && !run.crash && !run.air &&
-     (key==='W'||key==='Boost'||key==='Up'&&!keys.has('Trick')&&!keys.has('Grab')))run.speed=4;
+     (key==='W'||key==='Boost'||key==='Up'&&!keys.has('Trick')&&!keys.has('Grab')&&!keys.has('Grind')))run.speed=4;
   keys.add(key);
-  if(key==='Space' && state==='riding' && !run.air && !run.crash && !run.ride && (run.free||run.speed>=5)){
+  if(key==='Space' && state==='riding' && !run.air && !run.rail && !run.crash && !run.ride && (run.free||run.speed>=5)){
     run.previousJump=true; run.charge=Math.max(run.charge,.01);
   }
   run.arm(readControls(keys,pads));
@@ -950,12 +977,12 @@ window.addEventListener('keydown',e=>{
 });
 window.addEventListener('keyup',e=>keys.delete(keyNames[e.code]));
 for(const button of touch){
-  const key=button.dataset.key, pad=key==='Trick'||key==='Grab';
+  const key=button.dataset.key, pad=key in pads;
   let origin;
   button.onpointerdown=e=>{
     e.preventDefault();button.setPointerCapture(e.pointerId);
     if(pad)origin=[e.clientX,e.clientY];
-    else press(key);
+    if(!pad||key==='Grind')press(key);
     button.classList.add('pressed');
   };
   if(pad)button.onpointermove=e=>{
@@ -967,7 +994,7 @@ for(const button of touch){
   button.onlostpointercapture=()=>{
     keys.delete(key);
     if(pad){
-      if(origin && !pads[key])run.arm(key==='Grab'?{grabDir:'right'}:{trickDir:'left'});
+      if(origin && key!=='Grind' && !pads[key])run.arm(key==='Grab'?{grabDir:'right'}:{trickDir:'left'});
       origin=null;pads[key]='';button.textContent=key;
     }
     button.classList.remove('pressed');
@@ -999,14 +1026,40 @@ function flurry(t){
   }
   snow.fill();
 }
+let controllerIndex,controllerButtons=0;
+window.addEventListener('gamepadconnected',e=>{
+  if(e.gamepad.mapping==='standard'){controllerIndex=e.gamepad.index;controllerButtons=0;}
+});
+window.addEventListener('gamepaddisconnected',e=>{
+  if(controllerIndex===e.gamepad.index){controllerIndex=undefined;usingController=false;}
+});
+
 function frame(now) {
   requestAnimationFrame(frame);
   const dt=Math.max(0,Math.min(.1,(now-previous)/1000));
   previous=now;
   if(crew.room)crew.publish(run&&(active()||paused())?run:null,course?.id);
   if(state==='home'){if(!panel.open)flurry(now);return;}
+  let controller;
+  if(controllerIndex!==undefined){
+    controller=gamepad(navigator.getGamepads()[controllerIndex],controllerButtons);
+    controllerButtons=controller.buttons;
+    if(controller.pause){
+      if(active())pauseMenu();
+      else if(paused()&&$('resume'))resume();
+      return;
+    }
+  }
   if(!active())return;
   const input=readControls(keys,pads);
+  if(controller){
+    for(const [key,value] of Object.entries(controller.input))if(value){
+      input[key]=value;
+      usingController=true;
+    }
+    if(controller.camera)changeCamera();
+    if(controller.recover&&state==='riding'){run.recover();view.reset();}
+  }
   if(countdown>0){
     const n=Math.ceil(countdown);
     countdown-=dt;
@@ -1017,6 +1070,7 @@ function frame(now) {
     const steps=holding?0:Math.ceil(dt*90);
     for(let i=0;i<steps;i++)run.step(dt/steps,input);
     audio.update({active:active(),speed:run.speed,board,brake:run.brake,air:run.air,turn:run.turn,carve:!!run.carving,ride:!!run.ride,powder:run.powder,
+      grind:run.rail?.f.kind||'',slide:run.slide,balance:run.balance,
       party:run.free?partyLevel(course,run.x,run.z):0});
     if(!run.free)record(samples,run);
     hud();

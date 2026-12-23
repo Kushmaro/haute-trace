@@ -1,4 +1,5 @@
 import { RiderMotion } from './freestyle.js';
+import { railAt, lockRail, rideRail } from './grind.js';
 import { clamp } from './course.js';
 import { prepareLifts } from './lifts.js';
 import { chalets, placeVenues } from './venues.js';
@@ -317,6 +318,7 @@ export class FreeRide extends RiderMotion {
   }
   move(dt,keys){
     this.time+=dt;
+    this.settle(dt);
     if(this.ride)return this.travel(dt);
     const {course:c,board,x,z}=this;
     const steer=keys.steer||0;
@@ -326,6 +328,7 @@ export class FreeRide extends RiderMotion {
       if(!this.crash)this.recover();
       return;
     }
+    if(this.rail)return rideRail(this,keys,dt);
     // The skis point along yaw; the rider travels along heading. On a hard pivot
     // the two split and the skis skid, scrubbing speed. A patient edge at speed
     // keeps them together, which is a carve.
@@ -335,9 +338,13 @@ export class FreeRide extends RiderMotion {
     const height=(flying||this.piste?.park)&&c.surface||c.ground;
     const surface=a=>height(x+a*sin(this.heading),z-a*cos(this.heading));
     const grade=(surface(-5)-surface(5))/10;
+    let catchOnLanding;
     if(flying){
       const ds=this.flightSpeed*dt;
-      this.inAir(dt,keys,steer,surface(ds)-surface(0));
+      const hit=railAt(this,x+sin(this.heading)*ds,z-cos(this.heading)*ds,keys.grind);
+      if(hit&&this.vy<hit.f.pitch*this.flightSpeed&&this.altitude+this.vy*dt-4.905*dt*dt<=hit.y)
+        catchOnLanding=hit;
+      this.inAir(dt,keys,steer,(catchOnLanding?.y??surface(ds))-surface(0),!!catchOnLanding);
       this.edge*=exp(-dt*3);
     }
     else{
@@ -419,9 +426,16 @@ export class FreeRide extends RiderMotion {
       this.recover();this.signal('click','Map edge','Back on piste');return;
     }
     this.locate();
+    let approach=false;
+    if(!this.air&&!this.crash){
+      const rail=flying?catchOnLanding:railAt(this,this.x,this.z,keys.grind);
+      if(rail?.approach){approach=true;this.lift=0;}
+      else if(rail)return lockRail(this,rail,keys);
+      if(!flying)this.lastRail=null;
+    }
     // Only the parks' shaped snow throws you; elsewhere you follow the mountain,
     // whose crests are too sharp at speed to fly off fairly.
-    if(flying||this.air||!this.piste?.park)this.wasGround=this.gv=undefined;
+    if(flying||this.air||approach||!this.piste?.park)this.wasGround=this.gv=undefined;
     else this.contact(dt,grade);
     // Rocks, trees and buildings stop you only if you are lower than their top.
     // Ride fast over a low rock and it pops you into the air instead.
@@ -449,7 +463,7 @@ export class FreeRide extends RiderMotion {
       if(this.lift<=0)this.lift=0;
       else if(this.lift>.12&&this.speed>5){
         Object.assign(this,{flightSpeed:this.speed/Math.hypot(1,grade),vy:this.liftV,air:this.lift,
-          natural:true,airTime:0,charge:0,lift:0});
+          natural:true,airTime:0,loadAtTakeoff:this.charge,charge:0,lift:0,pop:1});
         this.altitude+=this.air;
         this.wasGround=this.gv=undefined;
         return;

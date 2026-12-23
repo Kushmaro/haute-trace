@@ -33,8 +33,10 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Lock the edges for a clean carve | Hold V (Carve on a phone) |
 | Board or skip a lift | E on the ground |
 | Jump higher | Hold Space, then release |
-| Trick | Z + one or two arrows |
-| Grab | X + one or two arrows |
+| Spin or flip | Z + one or two arrows, hold to extend |
+| Grab | X + one or two arrows, A or D to tweak |
+| 180 to switch | Tap A or D in the air |
+| Grind assist, slides and presses | B + arrows, A or D to balance, Space to pop off |
 | Backflip or frontflip | Q / E while airborne |
 | Cycle chase, helmet, close and wide views | C |
 | Trail map | M |
@@ -90,7 +92,13 @@ Hold Space to build height. While holding it, tap Z + ←, let go of those two k
 
 Use two arrows together for a diagonal. For example, Z + ↑ + → selects a right cork 360. Open **How to play** to see all eight directions for the selected equipment. You can steer and tuck with WASD while choosing moves.
 
-On touch devices, hold Push to get going. Hold Jump and drag Trick or Grab in any direction, then release Jump to take off. Use the round map button or the pause menu for the mountain map.
+Tap a trick for one rotation. Hold it to add half turns or repeat flips while there is enough airtime. Hold a grab to keep it, change direction to swap hands, and use A or D to tweak it. A 180 or 540 lands switch. Land square to keep your speed and points. Coming down hard or skidding costs both, and landing sideways or upside down loses the combo.
+
+On **Alpha Park · Jib** or **SPARK · XS boxes**, ride straight down the centre to lock on automatically. Hold B for a wider catch. Add ← or → for a slide, ↑ or ↓ for a nose or tail press, or a diagonal for a noseslide or tailslide. You can also jump on and land a 90 or 270 directly into a slide. Tap A or D to keep the balance marker centred. Ride off the end or tap Space to pop into a trick. Distance and style count once you land on snow.
+
+On touch devices, hold Push to get going. Hold Jump and drag Trick or Grab in any direction, then release Jump to take off. Drag Grind on a rail or box line to pick a style. Use the turn buttons to balance and tap Jump to pop off.
+
+With a standard controller, steer and tuck with the left stick. Hold A and release to jump. Flick or hold the right stick for tricks. Grab with either trigger, aim with the right stick and tweak with a bumper. Hold X and aim the right stick to slide or press. Balance with the left stick and tap A to pop off. B brakes, the bumpers carve, clicking the left stick pushes, Y changes camera, D-pad down recovers and Start pauses.
 
 ## Arcade
 

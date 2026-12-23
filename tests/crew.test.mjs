@@ -37,6 +37,33 @@ test('a snapshot carries everything a friend needs to draw the rider', () => {
   assert.equal(snapshot(null,'tignes','K').r,null);
 });
 
+test('freestyle poses survive the wire and interpolate from an older client’s neutral pose',()=>{
+  const crew=new Crew(), run=new FreeRide(flat,true);
+  const poses={grind:1,slide:-.8,press:.3,balance:-.4,tweak:1,stance:.6,landing:.2,rebound:.7,charge:.8,spot:.4,pop:.3,wind:-1};
+  Object.assign(run,poses,{switchStance:true});
+  const sent=snapshot(run,'tignes','Dana');
+  assert.equal(sent.switchStance,1);
+  crew.receive('peer',{n:'Dana',r:'tignes'},0);
+  crew.receive('peer',sent,.1);
+  const [a,b]=crew.riders.get('peer').samples, mid=blend([a,b],.05);
+  assert.deepEqual([a.switchStance,mid.switchStance,b.switchStance],[0,1,1]);
+  for(const [k,v] of Object.entries(poses))assert.deepEqual([a[k],mid[k],b[k]],[0,v/2,v],k);
+  crew.receive('peer',{...sent,grind:5,landing:-5,slide:-2,press:2,balance:Infinity,tweak:'1',switchStance:'yes'},.2);
+  const s=crew.list(.2)[0].state;
+  assert.deepEqual([s.grind,s.landing,s.slide,s.press,s.balance,s.tweak,s.switchStance],[1,0,-1,1,0,0,0]);
+});
+
+test('a remote landing finishes spins and flips without playing them backwards',()=>{
+  for(const [spin,from,to] of [[.96,0,0],[-1.96,1,1],[.46,0,1],[-1.46,1,0]]){
+    const a=sample(0,0,{air:.2,spin,flip:-.98,switchStance:from});
+    const b=sample(.1,1,{switchStance:to});
+    const mid=blend([a,b],.05);
+    assert.equal(mid.switchStance,to);
+    assert.ok(Math.abs(mid.spin+.02*Math.sign(spin))<1e-8);
+    assert.ok(Math.abs(mid.flip-.01)<1e-8);
+  }
+});
+
 test('a hard pivot at speed skids and loses more speed than a patient carve', () => {
   const ride = steer => {
     const run = new FreeRide(flat,false);

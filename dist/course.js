@@ -96,6 +96,7 @@ export class Run extends RiderMotion {
     const {course:c,board} = this;
     const steer = (this.crash ? 0 : keys.steer) || 0;
     this.time += dt;
+    this.settle(dt);
     this.immune -= dt;
     if (this.crash) {
       this.crash = Math.max(0,this.crash-dt*.86);
