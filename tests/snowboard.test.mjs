@@ -74,6 +74,71 @@ test('holding a nose press through a butter pivots on the same foot and exits sw
   assert.equal(r.butterSpin,0);
 });
 
+test('a short counter-tap centres a nose or tail press without turning or changing feet',()=>{
+  for(const railDir of ['up','down'])for(const goofy of [false,true]){
+    const r=ride(.2),hold={grind:true,railDir};
+    r.goofy=goofy;
+    advance(r,1,hold);
+    const lean=r.balance;
+    assert.ok(Math.abs(lean)>.18&&Math.abs(lean)<.45);
+    advance(r,.1,{...hold,steer:-Math.sign(lean)});
+    assert.ok(Math.abs(r.balance)<.1);
+    assert.ok(!r.switchStance&&!r.butterSpin&&!r.heading&&r.butter>.99);
+    advance(r,.1);
+    assert.equal(r.pressTime,0);
+    advance(r,.1,hold);
+    assert.ok(Math.abs(r.balance)<.05);
+  }
+});
+
+test('a short counter-tap corrects a spinning butter without interrupting the rotation',()=>{
+  const keys=new Set(['Grind','Up','Right']);
+  const input=()=>readControls(keys,{},true);
+  const r=advance(ride(.2),.9,input());
+  const {balance,butterSpin}=r;
+  keys.add('Left');
+  advance(r,.1,input());
+  assert.ok(r.balance<balance-.15);
+  assert.ok(r.butterSpin>butterSpin+.06);
+  keys.delete('Left');
+  advance(r,.1,input());
+  assert.ok(r.balance<balance-.11);
+  assert.ok(r.pressTime>1.09);
+});
+
+test('an unattended press or sustained butter tips over consistently across frame rates',()=>{
+  for(const steer of [0,1,-1]){
+    const times=[60,90,120,144].map(hz=>{
+      const r=ride(.2),events=[];
+      r.signal=(...args)=>events.push(args);
+      for(let i=0;i<6*hz&&!r.crash;i++)r.step(1/hz,{grind:true,railDir:'down',steer});
+      assert.equal(r.falls,1);
+      assert.deepEqual(events.at(-1),['crash','Lost balance']);
+      if(steer)assert.ok(events.filter(([kind])=>kind==='trick').length>=2);
+      assert.equal(r.pressTime,0);
+      assert.equal(r.balance,0);
+      assert.ok(r.time>2&&r.time<5);
+      return r.time;
+    });
+    assert.ok(Math.max(...times)-Math.min(...times)<.08);
+  }
+});
+
+test('regular corrections keep a long press alive as the drift grows',()=>{
+  const r=ride(.24),hold={grind:true,railDir:'up'};
+  const taps=[0,0,0];
+  for(let i=0;i<36;i++){
+    const steer=Math.abs(r.balance)>.12?-Math.sign(r.balance):0;
+    if(steer)taps[Math.floor(i/12)]++;
+    advance(r,.1,{...hold,steer});
+    advance(r,.15,hold);
+    assert.ok(!r.crash);
+  }
+  assert.ok(r.pressTime>8.99&&taps[2]>taps[0]);
+  advance(r,.1,{brake:true});
+  assert.equal(r.pressTime,0);
+});
+
 test('the remote rider carries the same foot through the midpoint of a butter',()=>{
   const r=Object.assign(ride(),{boardType:'powder',goofy:true,press:1,butterSpin:.24,butter:1});
   const a={...snapshot(r,'tignes','Rider'),at:0};

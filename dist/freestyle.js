@@ -32,6 +32,7 @@ export function readControls(keys,pads,pressable=false){
   const trick=keys.has('Trick'),grab=keys.has('Grab'),grind=keys.has('Grind');
   const usingArrows=trick||grab||grind;
   const butter=pressable&&grind&&y!==0&&!trick&&!grab;
+  const counter=pressable&&grind&&(keys.has('Left')&&keys.has('Right')||keys.has('TouchLeft')&&keys.has('TouchRight'));
   const dir=direction(x,y);
   return {
     steer:down('TouchRight')-down('TouchLeft') || (!usingArrows||butter?x:0),
@@ -39,7 +40,7 @@ export function readControls(keys,pads,pressable=false){
     brake:!usingArrows&&y>0,
     jump:keys.has('Space'),tweak:grab?x:0,
     boost:keys.has('Boost'),carve:keys.has('Carve'),
-    grind,railDir:pads.Grind || (grind?dir:''),
+    grind,counter,railDir:pads.Grind || (grind?dir:''),
     trick:trick||!!pads.Trick,
     trickDir:pads.Trick || (trick?dir:''),
     grabDir:pads.Grab || (grab?dir:''),
@@ -63,6 +64,7 @@ function rotation(t,end){
 export class RiderMotion {
   clearMoves(){
     this.clearAir();
+    this.clearPress();
     this.airTime=0;
     this.catchTurn=0;
     this.switchStance=false;
@@ -71,6 +73,15 @@ export class RiderMotion {
     this.slide=this.balance=this.press=this.grind=0;
     this.landingGrade='';
     this.touchdown=undefined;
+  }
+
+  clearPress(){
+    this.pressInput=this.pressFoot=this.pressTime=0;
+    this.pressSteer=this.pressSteerTime=this.pressPivot=0;
+  }
+
+  get pressDifficulty(){
+    return Math.min(1,this.pressTime/10);
   }
 
   clearAir(){
@@ -102,7 +113,8 @@ export class RiderMotion {
     if(!this.charge)this.wind*=Math.exp(-dt*12);
     if(!this.rail){
       const release=Math.exp(-dt*16);
-      this.grind*=release;this.slide*=release;this.balance*=release;
+      this.grind*=release;this.slide*=release;
+      if(!this.pressTime)this.balance*=release;
       if(!this.butter||this.air)this.press*=release;
     }
     const switching=Math.round(Math.abs(this.spin)*2)%2&&this.spot;
@@ -139,8 +151,8 @@ export class RiderMotion {
     }
   }
 
-  fall(){
-    this.signal('crash','Wipeout');
+  fall(reason='Wipeout'){
+    this.signal('crash',reason);
     this.falls++;
     this.crash=1;
     this.air=this.charge=this.streak=0;
@@ -181,6 +193,7 @@ export class RiderMotion {
       this.popFoot=this.press>.2?1:-1;
       this.coil=this.wind;
     }
+    this.clearPress();
     this.charge=this.airTime=0;
     this.pop=1;
   }

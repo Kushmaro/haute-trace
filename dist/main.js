@@ -252,9 +252,9 @@ const tips=[
       Math.sin(run.heading)*p.dx-Math.cos(run.heading)*p.dz>.8;
   }),text:'Look for a snow lip on the right. Ride over it or release Jump near the crest for more air.'},
   {id:'butter',when:()=>board&&run.speed>5&&!run.piste?.park&&run.time>12,
-    keys:'Hold E with ↑ or ↓ to press the nose or tail. Add ← or → to butter into switch.',
-    touch:'Drag Press up or down to balance on the nose or tail. Add a turn to butter into switch.',
-    controller:'Hold X and move the right stick up or down to press. Steer to butter into switch.'},
+    keys:'Hold E with ↑ or ↓ to press. Tap ← or → to stay in the green. Hold a direction to butter.',
+    touch:'Drag Press up or down. Tap the turn buttons to stay in the green. Hold a turn to butter.',
+    controller:'Hold X and move the right stick up or down to press. Nudge the left stick to balance or hold it to butter.'},
   {id:'push',when:()=>!run.speed&&!run.ride&&run.time>1.5,keys:()=>run.board?'Press ↑ or hold Shift to scoot: your back foot comes out and pushes. Facing uphill, Shift walks.':'Press ↑ to push off, or hold Shift to skate and pick up speed fast. Facing uphill, Shift walks.',
     touch:()=>run.board?'Tap Push or hold Scoot to get going: your back foot pushes. Facing uphill it becomes Walk.':'Tap Push to get going. Hold Skate to pick up speed fast. Facing uphill it becomes Walk.'},
   {id:'carve',when:()=>run.speed>8&&run.time>4,keys:'← → to turn. Hard turns skid and slow you down. Hold V to lock your edges and carve clean, keeping your speed.',touch:'Hold ‹ › to turn. Hard turns skid and slow you down. Hold Carve while you turn to lock your edges and keep your speed.'},
@@ -696,8 +696,8 @@ function riderMenu(){
         if(run.board!==board)practice=new Practice();
         if(run.board!==board||run.goofy!==(board&&!!prefs.goofy)||run.boardType!==prefs.boardType){
           practice.frames.length=0;
-          run.butter=run.butterSpin=run.pressInput=run.pressFoot=run.flex=run.release=0;
-          if(!run.rail)run.press=0;
+          run.butter=run.butterSpin=run.flex=run.release=0;
+          if(!run.rail){run.clearPress();run.press=run.balance=0;}
         }
         run.board=board;
         boardSetup(run);
@@ -770,7 +770,7 @@ function help(){
     ${guide}<p>Press C or tap the camera for helmet view. Drag across the snow or hold [ or ] to look around without steering. Release to look ahead again. Press C again for close, wide and chase views.</p></div>
     <div><h3>Practise a line</h3>
     <p>Hold Backspace, the rewind button or D-pad up to go back up to 15 seconds. Release to ride. Set a marker with N and press Enter to retry at the same speed. Both options are in Pause. On a controller, use Select and click the right stick. Practice is off on lifts and during races.</p>
-    ${board?'<h3>On snow</h3><p>Choose your front foot and board in Your rider. Hold Carve and Brake together to sideslip. Hold E + ↑ or ↓ for nose or tail pressure, then steer with ← or → to butter into switch. On a phone, drag Press. On a controller, hold X and use the right stick. For a nollie, jump off the loaded nose.</p><p>Tuck into the front of a roller and release Tuck on the back to pump it. For air, release Jump as you reach the lip. Steer to finish a rotation. Hold Brake just before a hard landing to absorb it.</p>':''}
+    ${board?'<h3>On snow</h3><p>Choose your front foot and board in Your rider. Hold Carve and Brake together to sideslip. Hold E + ↑ for a nose press or E + ↓ for a tail press. On a phone, drag Press. On a controller, hold X and use the right stick. For a nollie, jump off the loaded nose.</p><p>Keep the white marker in the green. Tap ← or → to correct your balance, or hold to butter. Use the turn buttons on a phone or the left stick on a controller. The longer you hold the press, the faster you tip. Release the press before the marker hits either end to ride out cleanly.</p><p>Tuck into the front of a roller and release Tuck on the back to pump it. For air, release Jump as you reach the lip. Steer to finish a rotation. Hold Brake just before a hard landing to absorb it.</p>':''}
     <h3>In the air</h3>
     <p>Hold Space to crouch, release to jump. Tap ← or → in the air for a 180 and ride out switch. Tap Q with arrows for one rotation, or hold to keep spinning while you have height.</p>
     <table><thead><tr><th>Arrows</th><th>Q · Trick</th><th>W · Grab</th></tr></thead><tbody>${table}</tbody></table>
@@ -1041,17 +1041,24 @@ function hud(){
       grindButton.setAttribute('aria-label',pressable?'Drag up for nose press or down for tail press':'Drag to slide or press on a rail');
     }
   }
-  const butter=pressable&&run.butter>.24&&!run.air&&!run.charge;
+  const butter=pressable&&run.pressTime>0&&!run.air;
   const preparing=!!rail||butter||run.charge>0||run.air>0&&(!run.natural||run.airTime>.3||run.trickDir||run.grabDir);
   $('aerial').hidden=!preparing;
-  $('balance').hidden=!rail;
+  const meter=$('balance');
+  meter.hidden=!rail&&!butter;
+  if(!meter.hidden){
+    const target=.32-.20*run.pressDifficulty;
+    meter.style.setProperty('--lean',50+run.balance*50+'%');
+    meter.style.setProperty('--target',target*50+'%');
+    meter.dataset.tap=run.balance>target?'left':run.balance< -target?'right':'';
+    meter.setAttribute('aria-valuenow',Math.round(run.balance*100));
+  }
   if(rail){
     $('move').textContent=rail.style.name+' · '+rail.f.kind;
     $('hang').textContent=rail.distance.toFixed(1)+' m';
-    $('balance').style.setProperty('--lean',50+run.balance*50+'%');
-  }else if(butter){
-    $('move').textContent=run.press>0?'Nose press':'Tail press';
-    $('hang').textContent=Math.abs(run.butterSpin)>.02?'Butter':Math.round(run.butter*100)+'%';
+  }else if(butter&&!run.charge){
+    $('move').textContent=(run.pressInput>0?'Nose':'Tail')+(run.pressPivot?' butter':' press');
+    $('hang').textContent=run.pressTime.toFixed(1)+' s';
   }else if(preparing){
     const pop=run.popFoot||Math.sign(run.press);
     const jump=run.free&&run.board&&(!run.air||run.popFoot)?pop>0?'Nollie':'Ollie':run.air?'Airborne':'Release to jump';

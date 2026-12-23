@@ -96,7 +96,10 @@
         <div id="messages"><strong id="callout"></strong><small id="sub"></small></div>
         <div id="speedometer"><strong id="speed">0</strong><small>km/h</small><div id="charge"></div><span id="edge-label"></span></div>
         <div id="scrub" hidden><span>Rewind</span><b id="rewound"></b><i></i></div>
-        <div id="aerial" hidden><span id="move"></span><b id="hang"></b><i id="balance" hidden></i></div>
+        <div id="aerial" hidden>
+          <span id="move"></span><b id="hang"></b>
+          <i id="balance" role="meter" aria-label="Balance" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0" hidden><span></span></i>
+        </div>
         <div id="combo"></div>
         <div id="hints"><kbd>←</kbd><kbd>→</kbd> Carve <kbd>Space</kbd> Jump <kbd>Q</kbd> + arrows Trick <kbd>W</kbd> + arrows Grab</div>
         <div id="touch">

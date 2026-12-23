@@ -27,7 +27,8 @@ In **Your rider**, choose Regular (left foot first) or Goofy (right foot first).
 Try the opening stretch of **Double M**. Ride the right shoulder about 150 m from the start to find a side hit. First let the lip do the work, then rewind, hold Space on the approach and release near the crest. On the next pair of rollers, tuck into each face and release at the crest to carry speed over the back. Try the same moves on Aiguille Rouge. The rollers, banks, bumps and side hits are simulated over the mapped mountain.
 
 * **Edge control** — Hold V through a turn to cut an arc. Turn sharply without V to skid. Tap Brake for a speed check or hold Carve and Brake together to sideslip. On a controller, pull the left stick partway back to feather the brake.
-* **Press and butter** — Outside park lines, hold E with ↑ for the nose or ↓ for the tail. Add ← or → to pivot over the loaded foot and release to ride out switch. On touch, drag Press vertically and steer with the other thumb. On a controller, hold X and move the right stick. Jump off the nose for a nollie.
+* **Press and butter** — Outside park lines, hold E with ↑ for the nose or ↓ for the tail. On touch, drag Press vertically. On a controller, hold X and move the right stick. Jump off the nose for a nollie.
+* **Balance** — Tap ← or → to keep the white marker in the green. The gold arrow shows which way to correct. Hold a direction to butter over the loaded foot. Use the turn buttons on touch or the left stick on a controller. The target narrows and the rider tips faster over time, even through a 180. Release the press to ride out before the marker reaches either end and you fall.
 * **Landings** — Wind up before takeoff with Q and an arrow. Let go early to slow a spin. As the board comes around, use ← or → to correct the last few degrees. Hold Brake just before impact to absorb a heavy landing.
 * **Repeat a line** — Hold Backspace, the rewind arrow or D-pad up for up to 15 seconds of rider history. Release to continue. Press N to set a marker on snow and Enter to retry from the same position, direction and speed. On a controller use Select and the right stick button. The pause menu also has both actions. A marker lasts for the current Free Ride and can be reused after changing boards.
 
@@ -51,7 +52,7 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Skate (skis), scoot (board) or walk uphill | Shift (Skate, Scoot or Walk on a phone) |
 | Lock the edges for a clean carve | Hold V (Carve on a phone) |
 | Sideslip on a board | V + ↓ |
-| Nose or tail press on snow | E + ↑ or ↓, add ← or → to butter |
+| Nose or tail press on snow | E + ↑ or ↓, tap ← or → to balance or hold to butter |
 | Rewind in Free Ride | Hold Backspace |
 | Set a session marker / retry | N / Enter |
 | Board or skip a lift | R when the lift prompt is visible |

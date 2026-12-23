@@ -41,6 +41,19 @@ test('flat ollies respond to loading, speed, board choice and nose or tail press
   assert.equal(nose.popFoot,0);
 });
 
+test('popping out of a press preserves the nollie and clears the balance challenge in flight',()=>{
+  const r=new FreeRide(flat,true),press={grind:true,railDir:'up'};
+  r.speed=14;
+  for(let i=0;i<120;i++)r.step(dt,{...press,jump:true});
+  assert.ok(r.pressTime>.99&&r.balance>.15);
+  r.step(dt,press);
+  assert.ok(r.air&&r.popFoot===1);
+  assert.equal(r.pressTime,0);
+  finish(r);
+  r.step(dt,press);
+  assert.ok(r.pressTime<.02&&Math.abs(r.balance)<.01);
+});
+
 test('pre-winding adds rotation and opening early slows it while preserving the tap assist',()=>{
   const input={trickDir:'right'};
   const open=pop(14,input),hold=pop(14,input),late=pop(14);

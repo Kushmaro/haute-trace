@@ -103,6 +103,10 @@ test('a descending ollie can land in a nose press partway along a rail',()=>{
   assert.ok(run.rail&&Math.abs(run.rail.s-rail.f.s)<1);
   rideUntil(run,()=>run.press>.8,keys);
   assert.equal(run.rail.style.name,'Nose press');
+  assert.ok(run.pressDifficulty>0);
+  rideUntil(run,()=>!run.rail);
+  assert.ok(run.air&&!run.falls);
+  assert.equal(run.pressTime,0);
 });
 
 test('a sideways landing on metal carries a 90 or 270 straight into a slide',()=>{

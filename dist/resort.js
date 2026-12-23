@@ -283,7 +283,7 @@ export class FreeRide extends RiderMotion {
     Object.assign(this,{x,z,yaw,heading:yaw,speed:0,crash:0,crashSide:1,slam:0,immune:1,rewinding:false,air:0,vy:0,grab:0,spin:0,flip:0,
       turn:0,edge:0,slip:0,brake:false,brakeAmount:0,tuck:0,gait:'',stride:0,cadence:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null,
       natural:false,lift:0,liftV:0,wasGround:undefined,gv:undefined,
-      flex:0,release:0,checkSide:this.goofy?1:-1,sideslip:false,butter:0,butterSpin:0,pressFoot:0,pressInput:0,lip:0,pump:0});
+      flex:0,release:0,checkSide:this.goofy?1:-1,sideslip:false,butter:0,butterSpin:0,lip:0,pump:0});
     this.locate();
     this.snow=snowAt(this);
   }
@@ -307,11 +307,11 @@ export class FreeRide extends RiderMotion {
     const {x,z,yaw}=this.course.nearest(this.x,this.z,Infinity);
     this.place(x,z,yaw);
   }
-  fall(){
-    this.crashSide=Math.sign(this.slip||this.spin||this.edge)||1;
+  fall(reason){
+    this.crashSide=Math.sign(this.pressTime&&this.balance||this.slip||this.spin||this.edge)||1;
     this.slam=clamp((this.speed+abs(this.vy))/27,.22,1);
     this.butter=this.butterSpin=this.flex=this.release=0;
-    super.fall();
+    super.fall(reason);
   }
   boardLift(){
     if(this.ride){this.unload();return;}
@@ -408,6 +408,7 @@ export class FreeRide extends RiderMotion {
       const lateral=this.piste?.features?0:(height(x-rx*5,z-rz*5)-height(x+rx*5,z+rz*5))/10;
       const lock=keys.carve&&!keys.brake?2.6:1;
       const boardFriction=board?boardTurn(this,keys,dt,lateral):0;
+      if(this.pressTime&&abs(this.balance)>=1)return this.fall('Lost balance');
       if(!board){
         // Edges bite in over a fraction of a second and let go a little faster.
         const engage=steer && steer*this.turn>=0;

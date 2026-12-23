@@ -71,6 +71,28 @@ test('rewinding a wipeout to the wind-up cancels the queued jump on release',()=
   assert.equal(run.charge,0);
 });
 
+test('rewinding a lost press restores the lean, loaded foot and difficulty at that instant',()=>{
+  const {run,p,ride}=setup(),press={grind:true,railDir:'up'};
+  ride(2,press);
+  const {balance,pressTime,pressFoot}=run;
+  assert.ok(p.mark(run));
+  ride(1,press);
+  assert.equal(run.falls,1);
+  assert.ok(p.rewind(run,.5));
+  // History is sampled at 60 Hz. A marker stores the exact instant.
+  assert.ok(Math.abs(run.pressTime-pressTime)<.017&&Math.abs(run.balance-balance)<.01);
+  assert.equal(run.pressFoot,pressFoot);
+  p.resume(run,false);
+  ride(1,press);
+  assert.equal(run.falls,1);
+  assert.ok(p.retry(run));
+  assert.deepEqual([run.balance,run.pressTime,run.pressFoot],[balance,pressTime,pressFoot]);
+  p.resume(run,false);
+  ride(.125,{...press,steer:-1});
+  ride(.875,press);
+  assert.ok(!run.falls&&run.pressTime>2.99);
+});
+
 test('boarding separates descents and blocks rewind and retry until unloading',()=>{
   const {run,p,ride}=setup();
   p.mark(run);ride(1);

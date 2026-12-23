@@ -284,7 +284,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
   function pose({time=0, turn=0, tuck=0, brake=0, air=0, grab=0, crash=0, speed=0,
     charge=0, wind=0, pop=0, spot=0, landing=0, rebound=0, tweak=0,
     grind=0, slide=0, press=0, balance=0, switchStance=0,
-    goofy=false, reversed=switchStance>=.5, boardType, flex=0, release=0, slip, butter=0, popFoot=0,
+    goofy=false, reversed=switchStance>=.5, boardType, flex=0, release=0, slip, butter=0, butterSpin=0, popFoot=0,
     landingGrade, catchTurn=0, crashProgress, crashSide=1, slam=0,
     grabDir, trickDir, bank=0, fallSide=1, gait='', stride=0, cadence=0, sit=0, helmet=false}) {
     // Reach before impact, bounce once on the hip, then push up off the snow.
@@ -353,8 +353,11 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     // The pivot turns the whole rig across the rail. Move weight along
     // the deck for presses and counterbalance across the rail for slides.
     const sway = grind*(balance+.045*Math.sin(time*9));
-    const across = sway*Math.cos(slide*Math.PI/2);
-    const along = sway*Math.sin(slide*Math.PI/2);
+    // Keep the correction perpendicular to travel while the board spins
+    // under the hips. At switch the half-turn and lead both reverse.
+    const correction=.8*butter*balance*lead, butterAngle=butterSpin*2*Math.PI;
+    const across = sway*Math.cos(slide*Math.PI/2)+correction*mirror*Math.cos(butterAngle);
+    const along = sway*Math.sin(slide*Math.PI/2)+correction*Math.sin(butterAngle);
     const pressAngle = -(.15+.07*butter)*press;
     // At full press the loaded end contacts the snow 57 cm from centre.
     // Move the entire deck under the rider so the free end swings around it.
@@ -371,6 +374,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     const yaw = mix((board ? mix(-1.02+.18*tuckIn,-.38,scoot)+lead*(.11*toe+.29*heel) : edge*.38) - spin*.44
       + .52*wind + .68*slide*mirror - .89*switchStance + .43*check,
       board ? -1.26+twist*.42 : side*(mute ? .32 : -.22),grab) + .47*tweakYaw;
+    const armSway = sway+correction*mirror*Math.cos(butterAngle-mirror*yaw);
     const lean = mix(-(.27+.24*glide)*edge + fallSide*crash*1.52 + .13*skate*w + .05*climb*w
       + .33*across + .11*heel - .09*toe - .32*stumble - .34*kick*fallSide, -side*(board ? .41 : .26),grab);
     const pitch = mix(-.14 - (board ? .5 : .72)*tuckIn - .16*glide - .17*fold + flip*.20 - .16*climb - .12*trudge - .1*skate
@@ -475,7 +479,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
       if (open) {
         // Sweep out at takeoff and when spotting. One arm drops to
         // counter a weight shift, both catch up on the landing rebound.
-        target.set(s*(.49+.12*grind), .19*extend-.26*landing+.11*rebound+s*(.22*sway+.17*press),
+        target.set(s*(.49+.12*grind), .19*extend-.26*landing+.11*rebound+s*(.22*armSway+.17*press),
           -.17-.18*landing+s*.10*wind).applyAxisAngle(up,yaw).add(shoulder);
         target.y+=-.22*heavy-.36*s*stumble;
         hand.lerp(target,open);

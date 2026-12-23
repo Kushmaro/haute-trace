@@ -163,6 +163,22 @@ test('butters load one end on snow and nollies and ollies lead with opposite end
   }
 });
 
+test('a balance correction stays lateral to travel as the board pivots under the rider',()=>{
+  const {group,pose,rig}=createRider(true);
+  for(const goofy of [false,true])for(const reversed of [false,true])for(const butterSpin of [-.25,0,.25])for(const end of [-1,1]){
+    group.rotation.y=-2*Math.PI*(butterSpin+(reversed?.5:0));
+    const state={goofy,reversed,butterSpin,butter:1,press:reversed?-end:end};
+    const {boot,glove}=rig.limbs[end>0?0:1];
+    pose({...state,balance:-1});
+    const hip=position(rig.torso),foot=position(boot),hand=position(glove);
+    pose({...state,balance:1});
+    const shift=position(rig.torso).sub(hip);
+    assert.ok(shift.x>.15&&Math.abs(shift.z)<.001);
+    assert.ok(position(boot).distanceTo(foot)<.001);
+    assert.ok(Math.abs(position(glove).y-hand.y)>.07);
+  }
+});
+
 test('the loaded foot stays put as a butter crosses through switch',()=>{
   const {group,pose,rig,equipment:[deck]}=createRider(true);
   const start={points:[[0,0],[0,-500]]};

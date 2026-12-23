@@ -9,6 +9,27 @@ export const boards={
 const {abs,sign,min,max,exp,cos,sin}=Math;
 const ease=(a,b,h)=>a+(b-a)*(1-exp(-h));
 
+// Tap to correct the lean. Hold past the tap window to pivot instead.
+// The loaded foot stays put through a 180, so the drift stays continuous.
+function balancePress(r,steer,counter,dt){
+  if(!r.pressTime)r.balance=0;
+  r.pressTime+=dt;
+  const difficulty=r.pressDifficulty;
+  const side=abs(steer)>.25?sign(steer):0;
+  // Carry the spin through a brief opposite tap or a stick crossing neutral.
+  if(side!==r.pressSteer){r.pressSteer=side;r.pressSteerTime=0;}
+  r.pressSteerTime+=dt;
+  if(r.charge)r.pressPivot=0;
+  else if(r.pressSteerTime>.16)r.pressPivot=side?steer:0;
+  if(counter)steer=-sign(r.pressPivot);
+  // A slow shift of weight becomes a faster wobble. The farther off
+  // centre the rider gets, the faster they tip towards the edge.
+  const sway=sin(r.pressTime*(3+difficulty));
+  const drift=r.pressFoot*(.1+.3*difficulty+(.12+1.24*difficulty)*sway);
+  const correction=steer*(r.pressPivot*steer>0?.08:2.4)*min(1,r.pressTime*3);
+  r.balance+=dt*(r.balance*(.16+1.65*difficulty)+drift+correction);
+}
+
 // Roll onto a contact edge before it starts driving the turn. The direction
 // of the board (yaw) can swing much further than the track it cuts (heading).
 export function boardTurn(r,keys,dt,cross){
@@ -20,6 +41,7 @@ export function boardTurn(r,keys,dt,cross){
   r.sideslip=r.brake&&!!keys.carve;
   const pressing=keys.grind&&!r.piste?.features&&!r.brake&&speed>1.5;
   const end=pressing&&keys.railDir?.startsWith('up')?1:pressing&&keys.railDir?.startsWith('down')?-1:0;
+  if(!end&&r.pressTime)r.clearPress();
   if(end!==r.pressInput){
     r.pressInput=end;
     r.pressFoot=end*foot;
@@ -31,9 +53,10 @@ export function boardTurn(r,keys,dt,cross){
   }
   // Pivot over the loaded contact point. Cross 90° and the other end
   // becomes the nose, with the remaining rotation carried through switch.
-  const pivot=end?r.butter*clamp((abs(steer)-.25)*1.6,0,1):0;
-  if(pivot&&!r.charge){
-    r.butterSpin+=dt*sign(steer)*pivot*.80/deck.stiffness;
+  if(end)balancePress(r,steer,keys.counter,dt);
+  if(r.pressPivot){
+    const pivot=r.butter*clamp((abs(r.pressPivot)-.25)*1.6,0,1);
+    r.butterSpin+=dt*sign(r.pressPivot)*pivot*.80/deck.stiffness;
     if(abs(r.butterSpin)>=.25){
       r.butterSpin-=sign(r.butterSpin)*.5;
       r.switchStance=!r.switchStance;
@@ -44,7 +67,7 @@ export function boardTurn(r,keys,dt,cross){
 
   const toe=steer*foot>0, switchWeight=r.switchStance&&r.boardType!=='freestyle'?.89:1;
   const rate=steer*r.edge<=0?9:toe?5.9:5.1;
-  r.turn=ease(r.turn,steer*(1-pivot),dt*rate*switchWeight);
+  r.turn=ease(r.turn,end?0:steer,dt*rate*switchWeight);
   const demand=abs(r.turn);
   const grip=snow.grip*(1-.19*loose)*switchWeight;
   const angle=(held?1.19:.90-.20*demand**2)*(toe?1:.92);

@@ -32,7 +32,7 @@ function freestylePose(s){
   return {charge:s.chargePose??s.charge,wind:s.wind,pop:s.pop,spot:s.spot,landing:s.landing,rebound:s.rebound,
     crashProgress:s.crash?1-s.crash:0,crashSide:s.crashSide,slam:s.slam,landingGrade:s.landingGrade,catchTurn:s.catchTurn,
     switchStance:s.stance,reversed:!!s.switchStance,tweak:s.tweak,grind:s.grind,slide:s.slide,press:s.press,balance:s.balance,
-    goofy:!!s.goofy,boardType:s.boardType,flex:s.flex,release:s.release,slip:s.slip,butter:s.butter,popFoot:s.popFoot};
+    goofy:!!s.goofy,boardType:s.boardType,flex:s.flex,release:s.release,slip:s.slip,butter:s.butter,butterSpin:s.butterSpin,popFoot:s.popFoot};
 }
 
 // A small sky for goggles, helmets and steel edges to reflect.
