@@ -13,10 +13,19 @@ import { naturalTerrain } from './terrain-features.js';
 
 export const resorts={
   tignes:{name:'Tignes', first:'Double M'},
+  'val-disere':{name:'Val d’Isère', first:'Olympique', network:'tignes'},
   'les-arcs':{name:'Les Arcs', first:'Aiguille Rouge', forest:true}
 };
+// The display boundary follows the Tovière–Fresse ridge. Both sides share
+// the same terrain, lift indices and multiplayer room.
+export function areaAt(id,x,z){
+  if(id==='tignes'&&z>-1800&&x>1600+clamp((z-500)*.28,0,430))return 'val-disere';
+  return id;
+}
+export const areaStart=(world,id)=>id==='val-disere'?world.lifts.find(l=>l.name===resorts[id].first):world.start;
 const loaded=new Map();
 export async function loadResort(id) {
+  id=resorts[id]?.network||id;
   if(!loaded.has(id)) {
     const read=async (file,type='json')=>{
       const response=await fetch('./data/'+file);
@@ -73,11 +82,13 @@ export function makeResort(id,data,heights) {
   world.water=waterMask(world.lakes);
   world.start=data.pistes.find(p=>p.name===world.first);
   // Grid origin is 9 km northwest of the projection centre. Rows point south.
+  const columns=world.columns=heights.length/901;
+  world.east=(columns-1)*20-9000;
   world.ground=(x,z)=>{
-    const u=clamp(x/20+450,0,900), v=clamp(z/20+450,0,900);
-    const i=Math.min(899,floor(u)), j=Math.min(899,floor(v)), k=j*901+i;
+    const u=clamp(x/20+450,0,columns-1), v=clamp(z/20+450,0,900);
+    const i=Math.min(columns-2,floor(u)), j=Math.min(899,floor(v)), k=j*columns+i;
     const a=heights[k]+(heights[k+1]-heights[k])*(u-i);
-    const b=heights[k+901]+(heights[k+902]-heights[k+901])*(u-i);
+    const b=heights[k+columns]+(heights[k+columns+1]-heights[k+columns])*(u-i);
     return a+(b-a)*(v-j);
   };
 
@@ -104,6 +115,7 @@ export function makeResort(id,data,heights) {
     if(!type) line.width=line.track||({novice:19,easy:17,intermediate:15,freeride:6})[level]||12;
     let along=0;
     for(let i=1;i<points.length;i++){
+      if(i>line.portalIndex)break;
       const [x,z]=points[i-1],[a,b]=points[i], dx=a-x, dz=b-z, len2=dx*dx+dz*dz;
       if(!len2)continue;
       const segment={x,z,dx,dz,len2,along,piste:line,yaw:atan2(dx,-dz)};
@@ -201,8 +213,8 @@ export function makeResort(id,data,heights) {
   world.cleared=(x,z)=>world.water(x,z)||world.houseAt(x,z,1.3)||corridor(x,z)||!!world.parkAt(x,z);
   // Sample actual lines around the terminal. Prefer a nearby downhill exit
   // with enough space behind the rider for the chase camera.
-  world.exit=lift=>{
-    const [a,b]=lift.points.at(-1);
+  world.exit=(lift,reverse=false)=>{
+    const [a,b]=lift.points.at(reverse?0:-1);
     let best,score=Infinity;
     for(let r=14;r<=62;r+=8)for(let k=0;k<24;k++){
       const angle=k*Math.PI/12;
@@ -211,7 +223,11 @@ export function makeResort(id,data,heights) {
       const {x,z,yaw,piste}=path, dx=sin(yaw), dz=-cos(yaw);
       if(atTerminal(x,z,11)||atTerminal(x-dx*6,z-dz*6,7))continue;
       const drop=world.ground(x,z)-world.ground(x+dx*18,z+dz*18);
-      const cost=hypot(x-a,z-b)+(piste.name?0:8)-clamp(drop,-5,2)*9;
+      // Opposite sides of Tovière share a crest. Face Creux on the way
+      // into Val and the short connector to Henri on the way back.
+      const link=lift.name==='Tovière'&&piste.name==='Creux'||
+        lift.name==='Tommeuses'&&piste.sources?.includes('way/330283961');
+      const cost=hypot(x-a,z-b)+(piste.name?0:8)-clamp(drop,-5,2)*9-(link?90:0);
       if(cost<score){score=cost;best=path;}
     }
     if(best){
@@ -300,6 +316,10 @@ export class FreeRide extends RiderMotion {
     for(const lift of c.lifts){
       const [a,b]=lift.points[0], d=(a-x)**2+(b-z)**2;
       if(d<closest){ this.station=lift; closest=d; }
+      if(lift.bidirectional){
+        const [u,v]=lift.points.at(-1), back=(u-x)**2+(v-z)**2;
+        if(back<closest){ this.station=lift; closest=back; }
+      }
     }
   }
   recover(){
@@ -317,22 +337,24 @@ export class FreeRide extends RiderMotion {
     if(this.ride){this.unload();return;}
     if(!this.station||this.air||this.crash)return;
     const lift=this.station;
-    this.place(...lift.points[0],lift.at(0).yaw);
-    this.ride={lift,t:0,seconds:clamp(lift.length/52,7,55)};
+    const [a,b]=lift.points.at(-1);
+    const reverse=!!lift.bidirectional&&hypot(this.x-a,this.z-b)<45;
+    this.place(...lift.points.at(reverse?-1:0),lift.at(0,reverse).yaw);
+    this.ride={lift,reverse,t:0,seconds:clamp(lift.length/52,7,55)};
     this.travel(0);
   }
   travel(dt){
     const r=this.ride;
     r.t=Math.min(1,r.t+dt/r.seconds);
-    const {x,y,z,yaw}=r.lift.at(r.t);
+    const {x,y,z,yaw}=r.lift.at(r.t,r.reverse);
     Object.assign(this,{x,z,yaw,heading:yaw,altitude:y});
     if(r.t>=1)this.unload();
   }
   unload(){
-    const {lift}=this.ride;
-    const {x,z,yaw}=this.course.exit(lift);
+    const {lift,reverse}=this.ride;
+    const {x,z,yaw}=this.course.exit(lift,reverse);
     this.place(x,z,yaw);
-    this.signal('land','Summit',liftName(this.course,lift));
+    this.signal('land',lift.bidirectional?'Arrived':'Summit',liftName(this.course,lift));
   }
   setRiders(count){
     this.riderCount=count;
@@ -483,7 +505,7 @@ export class FreeRide extends RiderMotion {
     const ds=flying?this.flightSpeed*dt:this.speed*dt/hypot(1,relief?lipGrade:grade);
     this.x+=sin(this.heading)*ds;
     this.z-=cos(this.heading)*ds;
-    if(Math.max(abs(this.x),abs(this.z))>8900){
+    if(this.x< -8900||this.x>c.east-100||abs(this.z)>8900){
       this.recover();this.signal('click','Map edge','Back on piste');return;
     }
     this.locate();

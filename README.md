@@ -1,6 +1,6 @@
 # Haute Trace
 
-Explore Tignes and Les Arcs in a browser on skis or a snowboard. Free ride starts on Double M in Tignes or Aiguille Rouge in Les Arcs. Open the mountain map to start somewhere else.
+Explore Tignes, Val d’Isère and Les Arcs on skis or a snowboard. Free ride starts on Double M in Tignes, at the Olympique cable car in Val d’Isère or on Aiguille Rouge in Les Arcs.
 
 ## Free ride
 
@@ -9,6 +9,16 @@ Push off, steer through intersections and take any line across the snow. The sma
 Open the map with M or tap the small map. Zoom, pan or choose a route by name. Tap a village label to select a nearby lift. In Arc 1950, tap the pink Le Hameau des Oursons marker to select the Marmottes chairlift. Look for the hotel name above the building when skiing nearby. During a run, the Lifts tab highlights the nearest base. Choose Go to lift to relocate there, or Resume to keep skiing from your current position.
 
 Choose **Places** on the map, then **Visit** to arrive on snow facing a landmark or an après-ski terrace. The two churches are in Tignes 1800 and Le Lac. In Les Arcs, look for the clock tower in Arc 1950 and the dormer windows of Le Hameau des Oursons. The [Blender models](BUILDINGS.md) use the existing mapped building footprints.
+
+### Tignes ↔ Val d’Isère
+
+Both map tabs show the same mountain. Choose **To Val d’Isère** or **To Tignes** to highlight the crossing. Choose **Go to lift** to start at that station. You can also reach the crossing on snow without changing maps.
+
+- From Le Lac, ride **Tovière** and follow **Creux** down the Val d’Isère side. To return to Val Claret, take **Tommeuses**, follow the short summit connector and turn onto **Henri**.
+- For a longer in-game loop, branch off Creux onto **Edelweiss** and follow **Les Tines** to **Marmottes Express**. Cross the summit to the black **Face de Bellevarde** run and descend to Val village. Ride **Olympique** back up. Follow **Verte** and **Mont Blanc** toward the short connector to Creux and the Tommeuses base.
+- The Val d’Isère map also has the **Fornet** cable car, **Funival** from La Daille and the **Leissières** chair, which you can board at either end.
+
+### Local loops
 
 Try a full loop on Bollin in Tignes or Combettes in Les Arcs. Ride down to the chairlift with the same name, then take it back up. You can stop, turn in place and push over a rise. There is no finish line.
 
@@ -85,7 +95,7 @@ Browsers find each other through public Nostr relays ([Trystero](https://github.
 
 ## Mountain life
 
-Mountain restaurants and bars have signs, parasols, deckchairs and skis in the rack. Music notes on the map mark four [après-ski terraces](VENUES.md#outdoor-après-ski) with DJ sets, lights and dancing crowds. Visit Cocorico at Val Claret or La Folie Douce in Val d’Isère from the Tignes map. Use Places to reach the latter directly, as the Val d’Isère approach is outside the piste extract. The Les Arcs map has La Folie Douce at Arc 1800 and L’Arpette near the park. The music fades as you ride away.
+Mountain restaurants and bars have signs, parasols, deckchairs and skis in the rack. Music notes on the map mark four [après-ski terraces](VENUES.md#outdoor-après-ski) with DJ sets, lights and dancing crowds. Visit Cocorico at Val Claret or ride the Daille gondola to La Folie Douce in Val d’Isère. Both terraces also appear under Places. The Les Arcs map has La Folie Douce at Arc 1800 and L’Arpette near the park. The music fades as you ride away.
 
 The lifts are the real models. Tommeuses is an eight-seat chair, Lanches a four-seat bubble chair and the Grande Motte a 116-person tram that shuttles up and down. Station signs carry the French codes (TSD, TSF, TC, TPH), and riding a lift shows what it is and how long until the top. Other skiers and snowboarders carve down the pistes around you, and people sit on the chairs going up. Phones keep the shorter view distance, and desktops see about a third further. See [MAPS.md](MAPS.md#lift-details) for the lift data.
 
@@ -143,7 +153,7 @@ Free ride uses [OpenSkiData piste and lift coordinates](MAPS.md) at real scale o
 
 The map uses [building footprints](BUILDINGS.md) and [lake outlines](LAKES.md) from IGN BD TOPO® and [restaurants and bars](VENUES.md) from OpenStreetMap. Near pistes and lifts, the 3D walls follow the mapped outlines, including gaps between wings. Estimated piste widths narrow at walls along village streets such as those in Arc 1950. The game omits building sections that block a mapped centreline or lift access. Snow cover, forests, rock formations, façades, lift equipment and travel times are simulated. The [Perce-Neige funicular in Tignes runs in a tunnel](https://etf.fr/mobilite-ferroviaire/a-2-800-metres-daltitude-etf-est-intervenue-dans-le-tunnel-du-funiculaire-perce-neige-de-tignes/). Its cab view uses a modelled interior and interpolates altitude between the stations.
 
-The data is a snapshot for play. For navigation and current conditions consult the official [Tignes](https://www.tignes.net/ski/domaine-skiable/plan-des-pistes) and [Les Arcs](https://www.lesarcs.com/fr/guide-pratique-les-arcs/domaines-et-remontees-mecaniques) maps.
+The data is a snapshot for play. For navigation and current conditions consult the official [Tignes](https://www.tignes.net/ski/domaine-skiable/plan-des-pistes), [Val d’Isère](https://www.valdisere.com/live/plan-des-pistes/) and [Les Arcs](https://www.lesarcs.com/fr/guide-pratique-les-arcs/domaines-et-remontees-mecaniques) maps.
 
 ## Assets
 

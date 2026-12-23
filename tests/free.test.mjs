@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { makeResort, FreeRide, liftName } from '../dist/resort.js';
+import { makeResort, FreeRide, liftName, areaAt, areaStart } from '../dist/resort.js';
+import { liftKind } from '../dist/lifts.js';
+import { snapshot, placeOf } from '../dist/net.js';
 import { slot, finishOptions } from '../dist/race.js';
 import { footprintGeometry } from '../dist/scenery.js';
 import { Mesh, Raycaster, Vector3 } from '../dist/vendor/three.module.js';
@@ -15,6 +17,7 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
   const read = suffix => readFileSync(new URL('../dist/data/'+id+suffix,import.meta.url));
   const grid = read('-elevation.bin');
   const heights = new Int16Array(grid.buffer, grid.byteOffset, grid.byteLength/2);
+  const columns=id==='tignes'?1201:901;
   const buildings=JSON.parse(read('-buildings.json'));
   const lakes=JSON.parse(readFileSync(new URL('../dist/data/lakes.json',import.meta.url)))[id];
   const venues=JSON.parse(read('-venues.json'));
@@ -92,10 +95,69 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
     assert.ok(!world.houseAt(1077.56,-1234.335));
   });
 
+  if(id==='tignes')test('Tovière → Creux → Tommeuses → Henri is a continuous snowboard trip',()=>{
+    const run=new FreeRide(world,true,undefined,world.lifts.find(l=>l.name==='Tovière'));
+    const follow=points=>{
+      for(const [x,z] of points){
+        for(let i=0;i<60*90&&Math.hypot(x-run.x,z-run.z)>5;i++){
+          const angle=Math.atan2(x-run.x,run.z-z)-run.yaw;
+          const error=Math.atan2(Math.sin(angle),Math.cos(angle));
+          const steer=Math.max(-1,Math.min(1,error*2.7));
+          run.step(dt,{steer,brake:run.speed>8||Math.abs(error)>.73,tuck:run.speed<6,boost:run.speed<2.1});
+        }
+        assert.ok(Math.hypot(x-run.x,z-run.z)<=5);
+      }
+    };
+    run.boardLift();
+    run.step(run.ride.seconds,{});
+    assert.equal(run.piste.name,'Creux');
+    follow(run.piste.points.slice(1));
+    assert.equal(areaAt(id,run.x,run.z),'val-disere');
+    assert.equal(run.station.name,'Tommeuses');
+    run.boardLift();
+    run.step(run.ride.seconds,{});
+    follow(run.piste.points.slice(1)); // summit connector
+    follow(world.pistes.find(p=>p.name==='Henri').points);
+    assert.equal(areaAt(id,run.x,run.z),'tignes');
+    assert.equal(run.station.name,'Tufs');
+    assert.equal(run.falls,0);
+  });
+
+  if(id==='tignes')test('Val village lifts, the Leissières return chair and the eastern glacier use the shared grid',()=>{
+    const start=areaStart(world,'val-disere');
+    assert.equal(start.name,'Olympique');
+    assert.equal(liftKind(start).code,'3S');
+    for(const name of ['Daille','Olympique','Laisinant','Fornet']){
+      const [x,z]=world.lifts.find(l=>l.name===name).points[0];
+      assert.equal(areaAt(id,x,z),'val-disere');
+      assert.ok(world.houses.some(h=>h.detailed&&Math.hypot(h.x-x,h.z-z)<400));
+    }
+    const lift=world.lifts.find(l=>l.name==='Leissières');
+    const run=new FreeRide(world,true,undefined,lift);
+    for(const reverse of [false,true]){
+      run.boardLift();
+      assert.equal(run.ride.reverse,reverse);
+      run.step(run.ride.seconds/4,{});
+      const mate=placeOf(world,snapshot(run,id,'Rider'));
+      assert.deepEqual([mate.x,mate.z,mate.yaw],[run.x,run.z,run.yaw]);
+      run.boardLift(); // skip to the opposite terminal
+      const [x,z]=lift.points.at(reverse?0:-1);
+      assert.ok(Math.hypot(run.x-x,run.z-z)<45);
+    }
+    const glacier=new FreeRide(world,true,undefined,world.pistes.find(p=>p.name==='Pissaillas'));
+    const top=glacier.altitude;
+    advance(glacier,3,{tuck:true});
+    assert.ok(glacier.x>11000&&top>3000&&glacier.altitude<top-1);
+    assert.ok(glacier.speed>5);
+    for(const line of [...world.pistes,...world.lifts])for(const [x,z] of line.points){
+      assert.ok(x<world.east-100&&x> -8900&&Math.abs(z)<8900);
+    }
+  });
+
   test(id+' · lake outlines agree with local terrain heights',()=>{
     const coverage=new Map();
     for(let i=0;i<heights.length;i++){
-      if(!world.water((i%901-450)*20,(Math.floor(i/901)-450)*20))continue;
+      if(!world.water((i%columns-450)*20,(Math.floor(i/columns)-450)*20))continue;
       coverage.set(heights[i],(coverage.get(heights[i])||0)+1);
     }
     for(const lake of lakes.slice(0,2))assert.ok(coverage.get(lake.height)>20,lake.name);
@@ -105,9 +167,10 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
     const run = new FreeRide(world,false);
     assert.equal(run.start.name, first);
     assert.ok(Math.abs(run.altitude-altitude)<2);
-    const k=450*901+450;
+    assert.equal(heights.length,columns*901);
+    const k=450*columns+450;
     assert.equal(world.ground(0,0), heights[k]);
-    assert.equal(world.ground(10,10), (heights[k]+heights[k+1]+heights[k+901]+heights[k+902])/4);
+    assert.equal(world.ground(10,10), (heights[k]+heights[k+1]+heights[k+columns]+heights[k+columns+1])/4);
     for(const piste of world.pistes) {
       const start = new FreeRide(world,true,undefined,piste);
       assert.deepEqual([start.x,start.z], piste.points[0]);
@@ -138,7 +201,7 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
       assert.ok(offset>=11 && offset<=70, liftName(world,lift));
       assert.equal(run.altitude,world.surface(run.x,run.z));
       assert.equal(run.speed,0);
-      assert.deepEqual(events,[['land','Summit',liftName(world,lift)]]);
+      assert.deepEqual(events,[['land',lift.bidirectional?'Arrived':'Summit',liftName(world,lift)]]);
     }
   });
 

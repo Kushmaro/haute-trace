@@ -60,13 +60,13 @@ export function snapshot(run,resort,name,said=null){
     speed:round(run.speed),edge:round(run.edge??run.turn),tuck:round(run.tuck),brake:round(run.brakeAmount??+run.brake),
     air:round(run.air),spin:round(run.spin,1000),flip:round(run.flip,1000),cork:round(run.cork||0,1000),grip:round(run.grip||0),
     crash:round(run.crash),stride:round(run.stride||0),ga:run.gait||'',gd:run.grabDir||'',td:run.trickDir||'',l:lift,lt:round(run.ride?.t||0,10000),
-    ...poseState(run),...shout};
+    reverse:!!run.ride?.reverse,...poseState(run),...shout};
 }
 
 // Where a friend is on the map: a lift rider is where their chair is, not where they boarded.
 export function placeOf(world,s){
   const lift=s.l>=0?world.lifts[s.l]:null;
-  if(lift?.at){const p=lift.at(s.lt);return {x:p.x,z:p.z,yaw:p.yaw,lift};}
+  if(lift?.at){const p=lift.at(s.lt,s.reverse);return {x:p.x,z:p.z,yaw:p.yaw,lift};}
   return {x:s.x,z:s.z,yaw:s.heading,lift:null};
 }
 
@@ -213,7 +213,7 @@ export class Crew {
     }
     rider.seq=seq;
     if(rider.resort){
-      const sample={at:now,...poseState(data)};
+      const sample={at:now,reverse:data.reverse===true,...poseState(data)};
       for(const k of [...numeric,...angular])sample[k]=Number.isFinite(data[k])?data[k]:0;
       sample.l=Number.isInteger(data.l)?data.l:-1;
       // Only directions the rider model can pose. Anything else is neutral.

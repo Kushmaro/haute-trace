@@ -12,7 +12,7 @@ export const TERRACE={w:10,d:6};  // terrace size in metres, along and out from 
 // Each dance floor sits on the clear side of its mapped building. Positions
 // and outward bearings are fitted to the game terrain, see VENUES.md.
 const stages={
-  tignes:{'La Folie Douce':[3413,368,-1.28],Cocorico:[-150.3,856,-2.3]},
+  tignes:{'La Folie Douce':[3415,363,.235],Cocorico:[-150.3,856,-2.3]},
   'les-arcs':{'La Folie Douce':[-1909.5,-744,1.759],"L'Arpette":[-961.5,-1436,1]}
 };
 
@@ -39,10 +39,8 @@ function danceFloor(world,[x,z,yaw]){
 // Arrive on snow facing the stage, leaving room behind for the chase camera.
 export function partyView(world,venue){
   const {x,z,out:[s,c]}=venue.terrace;
-  // Clear the chalet that flanks the La Daille approach on the left.
-  const side=world.id==='tignes'&&venue.name==='La Folie Douce'?2.4:0;
   for(const d of [9,7,11,6]){
-    const a=x+s*d+c*side,b=z+c*d-s*side,yaw=atan2(x-a,b-z);
+    const a=x+s*d,b=z+c*d,yaw=atan2(x-a,b-z);
     if(!world.houseAt(a,b,1)&&!world.water(a,b)&&!world.obstacle?.(a,b))
       return {x:a,z:b,yaw};
   }

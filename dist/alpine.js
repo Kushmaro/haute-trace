@@ -101,27 +101,28 @@ export function atmosphere(scene,light,evening,arcade=false){
 // Sweep the height field along the sunlight vector once. Even a distant
 // ridgeline outside the camera shadow map can put a valley in shade.
 export function reliefShadows(world,light){
-  const field=new Float32Array(901*901);
+  const {columns}=world, field=new Float32Array(columns*901);
   const sx=Math.sign(light.x),sz=Math.sign(light.z);
   // Both resort suns follow integer grid directions. Walk every
   // intersecting ray, starting at its sun-facing edge.
   const east=Math.abs(light.x)>Math.abs(light.z);
   const stride=Math.round(east?Math.abs(light.x/light.z):Math.abs(light.z/light.x));
   const rise=20*stride*light.y/Math.max(Math.abs(light.x),Math.abs(light.z));
-  const offset=east?stride*sx+901*sz:sx+stride*901*sz;
-  for(let i=0;i<=900;i++){
-    const along=(east?sx:sz)>0?900-i:i;
-    for(let j=0;j<=900;j++){
+  const offset=east?stride*sx+columns*sz:sx+stride*columns*sz;
+  const rows=east?columns:901, span=east?901:columns;
+  for(let i=0;i<rows;i++){
+    const along=(east?sx:sz)>0?rows-1-i:i;
+    for(let j=0;j<span;j++){
       const u=east?along:j, v=east?j:along, cross=j+(east?sz:sx);
-      const k=u+901*v;
+      const k=u+columns*v;
       const h=world.ground((u-450)*20,(v-450)*20);
-      field[k]=i<stride||cross<0||cross>900?h:Math.max(h,field[k+offset]-rise);
+      field[k]=i<stride||cross<0||cross>=span?h:Math.max(h,field[k+offset]-rise);
     }
   }
   return (x,z,y)=>{
-    const u=Math.max(0,Math.min(899.999,x/20+450)),v=Math.max(0,Math.min(899.999,z/20+450));
-    const a=u%1,b=v%1,k=Math.floor(u)+901*Math.floor(v);
-    const top=(field[k]*(1-a)+field[k+1]*a)*(1-b)+(field[k+901]*(1-a)+field[k+902]*a)*b;
+    const u=Math.max(0,Math.min(columns-1.001,x/20+450)),v=Math.max(0,Math.min(899.999,z/20+450));
+    const a=u%1,b=v%1,k=Math.floor(u)+columns*Math.floor(v);
+    const top=(field[k]*(1-a)+field[k+1]*a)*(1-b)+(field[k+columns]*(1-a)+field[k+columns+1]*a)*b;
     return T.MathUtils.smoothstep(top-y,0,18);
   };
 }

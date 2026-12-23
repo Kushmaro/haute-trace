@@ -3,8 +3,8 @@ import { gamepad } from './gamepad.js';
 import { boards } from './snowboard.js';
 import { Practice } from './rewind.js';
 import { helmetLook } from './helmet-look.js';
-import { FreeRide, loadResort, resorts, liftName } from './resort.js';
-import { liftKind } from './lifts.js';
+import { FreeRide, loadResort, resorts, areaAt, areaStart, liftName } from './resort.js';
+import { inTunnel, liftKind } from './lifts.js';
 import { mountAtlas, drawRadar, colors } from './atlas.js';
 import { makeCourse, Run, trails } from './course.js';
 import { loadKit } from './kit.js';
@@ -68,7 +68,7 @@ Promise.allSettled([loadKit(part=>loading(part<1?'Loading riders and scenery…'
   .then(()=>{if(state==='home'&&!$('start').disabled)loading('',1);});
 const paused=()=>state==='paused';
 const active=()=>state==='countdown'||state==='riding';
-const lookAround=helmetLook($('race'),()=>active()&&mode===1&&!run.ride?.lift.underground);
+const lookAround=helmetLook($('race'),()=>active()&&mode===1&&!inTunnel(run.ride));
 function choose(i,b) {
   index=prefs.index=i;
   board=prefs.board=b;
@@ -137,18 +137,20 @@ function selectTrail(i=index) {
 }
 $('trail').onclick=()=>mountainMap();
 function mapCredits(id){
-  const official=id==='tignes'?'https://www.tignes.net/ski/domaine-skiable/plan-des-pistes':
+  const official=id==='val-disere'?'https://www.valdisere.com/live/plan-des-pistes/':
+    id==='tignes'?'https://www.tignes.net/ski/domaine-skiable/plan-des-pistes':
     'https://www.lesarcs.com/fr/guide-pratique-les-arcs/domaines-et-remontees-mecaniques';
   return `<div class="credits"><a href="${official}" target="_blank" rel="noopener">Official resort map ↗</a> · Routes from <a href="https://www.openskidata.org/" target="_blank" rel="noopener">OpenSkiData</a> /
     <a href="https://openskimap.org/" target="_blank" rel="noopener">OpenSkiMap.org</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL),
     <a href="https://skimap.org/" target="_blank" rel="noopener">Skimap.org</a>, <a href="https://whosonfirst.org/" target="_blank" rel="noopener">Who’s On First</a>, © <a href="https://mapterhorn.com/" target="_blank" rel="noopener">Mapterhorn</a> ·
     Terrain © <a href="https://www.data.gouv.fr/datasets/rge-alti-r" target="_blank" rel="noopener">IGN RGE ALTI®</a> ·
     Buildings and lakes © <a href="https://www.data.gouv.fr/datasets/bd-topo-r" target="_blank" rel="noopener">IGN BD TOPO®</a> ·
-    Download <a href="./data/tignes.json" download>Tignes</a> / <a href="./data/les-arcs.json" download>Les Arcs</a> data.
+    Download <a href="./data/tignes.json" download>Tignes – Val d’Isère</a> / <a href="./data/les-arcs.json" download>Les Arcs</a> data.
     For gameplay only. Routes, signs and elevation are approximate. SIM numbers are game markers only.</div>`;
 }
 
-async function mountainMap(id=resortId){
+const ridingArea=()=>areaAt(course.id,run.x,run.z);
+async function mountainMap(id=paused()&&run.free?ridingArea():resortId){
   const riding=paused(), leave=riding?resume:dismiss;
   const tabs=Object.entries(resorts).map(([key,{name}])=>
     '<button data-resort="'+key+'" aria-pressed="'+(key===id)+'">'+name+'</button>').join('');
@@ -164,7 +166,7 @@ async function mountainMap(id=resortId){
   if(!target.isConnected||!panel.open)return;
   const live=riding && run.course===world;
   const mates=crew.room?{list:()=>crew.visible(world.id).map(o=>({id:o.id,name:o.name,color:o.color,...placeOf(world,o.state)})),go:goTo}:null;
-  mountAtlas(target,world,live?run:null,feature=>launch(world,feature),leave,mates);
+  mountAtlas(target,world,live?run:null,feature=>launch(world,feature),leave,mates,id);
 }
 
 async function startFree(){
@@ -180,7 +182,7 @@ async function startFree(){
       if(!panel.open)modal('Map unavailable','<p>Check your connection and try again.</p>',dismiss);
       return;
     }
-    if(state==='home'&&!panel.open)await launch(world);
+    if(state==='home'&&!panel.open)await launch(world,areaStart(world,resortId));
   }
   finally{button.disabled=false;label.textContent='Free ride';loading('',1);}
 }
@@ -274,7 +276,7 @@ const tips=[
   {id:'park',when:()=>!!run.piste?.park&&run.piste.park!=='fun',text:()=>run.piste.park==='park'?
     'Pick a line by its colour and size. Ride straight over the blue lip to take off, then try a trick or grab.':
     'Follow the gates on '+run.piste.name+'. Ride the banked turns and carry speed over the rollers.'},
-  {id:'venue',when:()=>venueNear(),text:()=>{const v=venueNear();return v.kind==='party'?v.name+' · Après-ski terrace. Open Places on the map to visit the other stages.':v.name+' · '+(v.kind==='bar'?'Bar':'Mountain restaurant')+' in '+course.name+'.';}},
+  {id:'venue',when:()=>venueNear(),text:()=>{const v=venueNear();return v.kind==='party'?v.name+' · Après-ski terrace. Open Places on the map to visit the other stages.':v.name+' · '+(v.kind==='bar'?'Bar':'Mountain restaurant')+' in '+resorts[ridingArea()].name+'.';}},
 ];
 let tipUntil=0,tipNext=0,venueCheck=0,venueSeen=null;
 function venueNear(){
@@ -325,12 +327,14 @@ function freeHud(){
   if(ride){
     // What you are riding, from the real lift data, and how long to the top.
     const kind=liftKind(ride.lift);
-    $('area').textContent=kind.code+(kind.seats&&!kind.cabin?' · '+kind.seats+' seats':'')+' · '+Math.ceil((1-ride.t)*ride.seconds)+' s to the top';
+    const capacity=kind.cabin?' · '+kind.seats+' people':kind.seats?' · '+kind.seats+' seats':'';
+    const remaining=Math.ceil((1-ride.t)*ride.seconds);
+    $('area').textContent=kind.code+(touchUI()?'':capacity)+' · '+remaining+(ride.lift.bidirectional?' s to arrival':' s to the top');
     const passed=ride.lift.towers?.filter(t=>t<ride.t).length||0;
-    if(passed>towersPassed&&!ride.lift.underground)audio.play('tower');
+    if(passed>towersPassed&&!inTunnel(ride))audio.play('tower');
     towersPassed=passed;
   }else{
-    const area=visiting&&run.start.area||course.name;
+    const area=visiting&&run.start.area||resorts[ridingArea()].name;
     $('area').textContent=area+' · '+(visiting?run.start.kind:run.snow.label);
     towersPassed=0;
   }
@@ -338,11 +342,11 @@ function freeHud(){
   $('progress').hidden=!ride;
   if(ride)$('distance').style.width=ride.t*100+'%';
   $('board-lift').hidden=!available;
-  if(available)$('board-label').textContent=ride?'Skip to top':'Ride '+liftName(course,lift);
+  if(available)$('board-label').textContent=ride?(lift.bidirectional?'Skip ride':'Skip to top'):'Ride '+liftName(course,lift);
   $('push').hidden=!standing;
   $('combo').textContent=[run.switchStance?'Switch':'',run.score?fmt(run.score)+' PTS':''].filter(Boolean).join(' · ');
   hints(standing,available);
-  if(mode===1||practice.active||visiting&&standing)$('coach').hidden=true;
+  if(ride||mode===1||practice.active||visiting&&standing)$('coach').hidden=true;
   else coach();
   touch[3].textContent=standing?'Push':'Tuck';
   const shiftKey=$('touch').querySelector('[data-key="Boost"]'), gait=shiftName();
@@ -558,7 +562,7 @@ function fillCrew(list){
     const row=document.createElement('div'), dot=document.createElement('i'), text=document.createElement('span');
     row.className='mate';
     dot.style.background='#'+crew.color(f.id).toString(16).padStart(6,'0');
-    const where=f.resort?resorts[f.resort]?.name||f.resort:'In the menu';
+    const where=f.resort?resorts[areaAt(f.resort,f.state?.x,f.state?.z)]?.name||f.resort:'In the menu';
     text.append(f.name);
     const small=document.createElement('small');
     small.textContent=where+(f.state?.l>=0?' · on a lift':'')+(f.lost?' · reconnecting':'');
@@ -879,7 +883,7 @@ function start(selected,feature) {
   best=!run.free && prefs[recordKey(index,board)]?.samples;
   if(run.free){
     radarTime=-1;
-    resortId=prefs.resort=course.id;
+    resortId=prefs.resort=ridingArea();
     choose(index,board);
   }else{
     record(samples,run);
@@ -907,7 +911,7 @@ function pauseMenu(){
   if(!active()&&!paused())return;
   if(practice.active)finishPractice(false);
   clearKeys(); state='paused'; audio.update({active:false});
-  modal('Paused','<p>'+(run.free?course.name+' · Free ride':course.resort+' · '+course.name)+' · '+(board?'Snowboarder':'Skier')+'</p>'+
+  modal('Paused','<p>'+(run.free?resorts[ridingArea()].name+' · Free ride':course.resort+' · '+course.name)+' · '+(board?'Snowboarder':'Skier')+'</p>'+
     action('resume','Resume','Esc')+'<div class="actions">'+(run.free?'<button id="crew-open" class="secondary" data-hotkey="F">'+(crew.status==='offline'?'Ride with friends':'Friends ('+crew.size+')')+'</button>'+
       (race&&!race.joined&&race.open(clock())?'<button id="race-join" class="secondary" data-hotkey="J">Join race</button>':
        race&&!race.dismissed&&(race.joined||race.withdrawn)?'<button id="race-view" class="secondary" data-hotkey="J">'+(race.finished===null&&!race.withdrawn?'Race standings':'Race results')+'</button>':
@@ -960,6 +964,8 @@ function finish() {
 // Phones buzz on impacts. Android only; other browsers have no vibrate().
 const buzz={land:18,trick:[20,40,30],crash:[70,40,90]};
 function signal(name,text='',sub=''){
+  if(text==='Summit'&&sub==='Tovière')sub='Creux → Val d’Isère';
+  if(text==='Summit'&&sub==='Tommeuses')sub='Henri → Val Claret';
   if(name==='crash'&&canPractice())sub=usingController?'Hold D-pad up to rewind':touchUI()?'Hold the rewind arrow to retry':'Hold Backspace to rewind';
   if((name==='land'||name==='trick')&&!sub&&run.touchdown===run.time){
     audio.play('land',run.impact);
@@ -977,7 +983,7 @@ function signal(name,text='',sub=''){
   noticeUntil=run.time+(name==='trick'?1.65:.96);
 }
 function changeCamera(){
-  if(run?.ride?.lift.underground)return;
+  if(inTunnel(run?.ride))return;
   lookAround.reset();
   mode=(mode+1)%4;
   if(state==='riding')signal('click',['Chase','Helmet','Close','Wide'][mode],mode===1?
@@ -1026,7 +1032,7 @@ function hud(){
     $('rewound').textContent='−'+practice.elapsed.toFixed(1)+' s';
     $('scrub').style.setProperty('--back',Math.min(100,practice.elapsed/15*100)+'%');
   }
-  $('view').hidden=!!run.ride?.lift.underground;
+  $('view').hidden=inTunnel(run.ride);
   if(run.time>noticeUntil) { $('callout').textContent=''; $('sub').textContent=''; }
   $('charge').style.width=run.charge*100+'%';
   // Little hops off rollers don't need the air panel; real airs and charges do.

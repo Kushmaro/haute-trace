@@ -1,11 +1,13 @@
 # Village buildings
 
-The building data derives from [BD TOPO® by IGN France](https://www.data.gouv.fr/datasets/bd-topo-r), retrieved on 14 December 2026 under the [Etalab Open Licence 2.0](https://github.com/etalab/licence-ouverte/blob/master/open-licence.md). Retain the source and retrieval date when redistributing these extracts.
+The building data derives from [BD TOPO® by IGN France](https://www.data.gouv.fr/datasets/bd-topo-r) under the [Etalab Open Licence 2.0](https://github.com/etalab/licence-ouverte/blob/master/open-licence.md). We retrieved the Les Arcs data on 14 December 2026 and the Tignes – Val d’Isère data on 24 December 2026. Retain the source and retrieval date when redistributing these extracts.
 
 | Extract | Building sections | Sections with IGN outlines | Sections with fitted rectangles |
 | --- | ---: | ---: | ---: |
-| [Tignes](dist/data/tignes-buildings.json) | 819 | 383 | 436 |
+| [Tignes – Val d’Isère](dist/data/tignes-buildings.json) | 1,908 | 696 | 1,212 |
 | [Les Arcs](dist/data/les-arcs-buildings.json) | 2,571 | 825 | 1,746 |
+
+The Tignes extract includes the shared mountain and the villages of La Daille, Val d’Isère, Le Laisinant and Le Fornet.
 
 Each row contains `[x, z, width, depth, angle, height, rings?]`. Distances are in metres in the [terrain grid](ELEVATION.md). The angle is a rotation around the positive y axis in radians. The width runs along `(cos(angle), -sin(angle))` in the x–z plane. The optional last field holds the exterior outline followed by any courtyards. Each ring contains pairs of `[x, z]` coordinates with an implicit closing edge.
 

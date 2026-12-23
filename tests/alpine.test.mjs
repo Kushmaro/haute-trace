@@ -48,10 +48,11 @@ for (const [resort, sun, x, z] of [
   ['Les Arcs', new Vector3(22, 8.6, -88), -20, 80]
 ]) {
   test(`${resort} · a ridge shades the ground away from the sun`, () => {
-    const world = { ground: (x, z) => x === 0 && z === 0 ? 200 : 0 };
+    const ridge=resort==='Tignes'?12000:0;
+    const world = { columns:resort==='Tignes'?1201:901, ground: (x, z) => x === ridge && z === 0 ? 200 : 0 };
     const shade = reliefShadows(world, sun);
-    assert.equal(shade(x, z, 0), 1);
-    assert.equal(shade(-x, -z, 0), 0);
-    assert.equal(shade(x, z, 210), 0);
+    assert.equal(shade(ridge+x, z, 0), 1);
+    assert.equal(shade(ridge-x, -z, 0), 0);
+    assert.equal(shade(ridge+x, z, 210), 0);
   });
 }

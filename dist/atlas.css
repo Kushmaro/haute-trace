@@ -1,5 +1,6 @@
 #panel:has(#atlas){width:min(1080px,96vw);padding:clamp(20px,3vw,34px)}
 #panel:has(#atlas) h2{margin-bottom:14px}
+#panel [data-resort]{white-space:nowrap;padding-inline:5px}
 #atlas{display:grid;grid-template-columns:minmax(0,1fr) clamp(215px,24vw,255px);gap:clamp(18px,2.4vw,32px);margin:14px 0}
 #atlas .terrain{position:relative;min-height:clamp(315px,54dvh,575px);overflow:hidden;background:#d7e9f1;border-radius:6px}
 #atlas canvas{width:100%;height:100%;cursor:grab}
@@ -26,11 +27,17 @@
 #atlas .map-actions{display:grid;gap:12px;margin:6px 4px}
 #atlas .action{margin:0;width:100%;height:51px;font-size:1.4rem}
 #atlas .secondary{min-height:43px}
+#atlas .map-link{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:4px;padding:11px 9px;background:#e2ecf4;color:var(--ink);border-radius:4px;font-size:.92rem}
+#atlas .map-link b{font-weight:800}
+#atlas .map-link:hover,#atlas .map-link[aria-expanded=true]{background:#ffcf61}
+#crossing-note{grid-column:1/-1;font-size:.94rem;line-height:1.28}
 @media(max-width:760px){
   #panel:has(#atlas){padding:20px 15px}
   #panel:has(#atlas) h2{font-size:1.85rem}
   #atlas{grid-template-columns:minmax(0,1fr);gap:10px;margin:10px 0}
   #atlas .terrain{min-height:clamp(240px,45dvh,480px)}
+  #atlas:has(.map-link) .terrain{min-height:clamp(210px,calc(92dvh - 420px),420px)}
+  #atlas:has(.map-link[aria-expanded=true]) .terrain{height:clamp(210px,calc(92dvh - 502px),420px);min-height:0}
   #atlas .map-name{font-size:1.25rem}
   #atlas .map-options{display:grid;grid-template-columns:1fr auto;gap:8px 10px}
   #atlas .map-key{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 11px;font-size:.8rem;margin:0;padding:0 0 8px}

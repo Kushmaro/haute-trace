@@ -1,7 +1,7 @@
 import { lens, paceAt, speedPass } from './speed.js';
 import { helmetEye, setEye, poseArms } from './helmet.js';
 import { forearms } from './body.js';
-import { liftEye } from './lifts.js';
+import { inTunnel, liftEye } from './lifts.js';
 import { atmosphere, snowNoise } from './alpine.js';
 import { createTunnel } from './tunnel.js';
 import * as T from './vendor/three.module.js';
@@ -693,8 +693,8 @@ export class View {
       let x=s.x, z=s.z, y=h(x,z)+.012, body=true;
       if(s.l>=0){
         const lift=c.lifts[s.l];
-        if(!lift || lift.underground){pivot.visible=tag.visible=false;continue;}
-        const p=lift.at(s.lt);
+        if(!lift || s.lt>=lift.tunnelStart){pivot.visible=tag.visible=false;continue;}
+        const p=lift.at(s.lt,s.reverse);
         x=p.x;z=p.z;y=p.y-.96;
         body=!aerialLift(lift.type) && lift.type!=='funicular';
         pivot.position.set(x,y+.83,z);
@@ -768,7 +768,7 @@ export class View {
 
   drawFree(run,dt,mode){
     const {x,z,yaw,ride,air,course:c}=run;
-    if(ride?.lift.underground){
+    if(inTunnel(ride)){
       this.tunnel ||= createTunnel();
       this.tunnel.update(ride.t,this.camera.aspect);
       this.camX=null;

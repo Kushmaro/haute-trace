@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { Group } from '../dist/vendor/three.module.js';
 import { makeScenery } from '../dist/scenery.js';
 import { readFileSync } from 'node:fs';
-import { buildLifts, prepareLifts, liftKind } from '../dist/lifts.js';
-import { withDetails } from '../dist/resort.js';
+import { buildLifts, prepareLifts, liftKind, inTunnel } from '../dist/lifts.js';
+import { makeResort, withDetails } from '../dist/resort.js';
 
 test('lift travel uses horizontal distance through each bend and duplicate vertex', () => {
   const lift = {type:'chair_lift', points:[[10, 5], [10, -95], [10, -95], [310, -95]]};
@@ -20,7 +20,7 @@ test('lift travel uses horizontal distance through each bend and duplicate verte
   assert.equal(lift.at(1).yaw, Math.PI/2);
 });
 
-test('only Perce-Neige passes below the ridge between the two stations', () => {
+test('Perce-Neige starts in the tunnel while Les Arcs Express stays on the surface', () => {
   const [tunnel, surface] = ['Funiculaire Perce-Neige', "Funiculaire Les Arcs' Express"]
     .map(name => ({type:'funicular', name, points:[[0,0],[1000,0]]}));
   const ground = x => 2100 + .25*x + 80*Math.sin(Math.PI*x/1000);
@@ -28,8 +28,30 @@ test('only Perce-Neige passes below the ridge between the two stations', () => {
   for (const t of [0,1]) assert.deepEqual(tunnel.at(t), surface.at(t));
   assert.equal(tunnel.underground, true);
   assert.equal(surface.underground, false);
+  assert.ok(inTunnel({lift:tunnel,t:0}));
+  assert.ok(!inTunnel({lift:surface,t:1}));
   assert.ok(tunnel.at(.5).y < ground(500)-70);
   assert.ok(surface.at(.5).y > ground(500));
+});
+
+test('Funival follows the surface to its mapped portal and tunnels to Bellevarde', () => {
+  const read = suffix => readFileSync(new URL('../dist/data/tignes'+suffix,import.meta.url));
+  const grid = read('-elevation.bin');
+  const world = makeResort('tignes', JSON.parse(read('.json')), new Int16Array(grid.buffer,grid.byteOffset,grid.byteLength/2));
+  const [lift] = world.lifts.filter(l => l.name==='Funival');
+  assert.deepEqual(lift.sources, ['way/23139362','way/30721497']);
+  const start = lift.tunnelStart;
+  assert.ok(start*lift.length>490 && start*lift.length<500);
+  assert.ok(!inTunnel({lift,t:start-.001}));
+  assert.ok(inTunnel({lift,t:start}));
+  const portal = lift.at(start);
+  assert.deepEqual([portal.x,portal.z], lift.points[lift.portalIndex]);
+  for (const t of [0,.1,.2,start,1]) {
+    const {x,y,z}=lift.at(t);
+    assert.ok(Math.abs(y-world.ground(x,z)-1.65)<1e-6);
+  }
+  const {x,y,z}=lift.at(.5);
+  assert.ok(y<world.ground(x,z)-90);
 });
 
 test('both ends stay at boarding height and aerial spans clear convex terrain', () => {
@@ -95,6 +117,7 @@ for (const resort of ['tignes', 'les-arcs']) test(`${resort} · chairs carry rea
   const chairs = withDetails(lifts, details).filter(l => l.type === 'chair_lift');
   const tagged = chairs.filter(l => l.seats);
   assert.ok(tagged.length >= chairs.length*.85, `${tagged.length} of ${chairs.length}`);
+  if(resort==='tignes')assert.equal(tagged.length,chairs.length);
   for (const l of tagged) assert.ok(l.seats >= 2 && l.seats <= 8, `${l.name} ${l.seats}`);
 });
 

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from statistics import median
 
-from elevation import DATA, RESORTS, SIZE, STEP
+from elevation import DATA, RESORTS, SIZE, STEP, columns
 
 
 def lake_height(points, grid):
@@ -22,7 +22,7 @@ def lake_height(points, grid):
             for (x0, z0), (x1, z1) in zip(points, points[1:])
             if (z0 > z) != (z1 > z)
         )
-        base = (row + SIZE // 2) * SIZE + SIZE // 2
+        base = (row + SIZE // 2) * (len(grid) // SIZE) + SIZE // 2
         for left, right in zip(crossings[::2], crossings[1::2]):
             samples.extend(grid[base + math.ceil(left / STEP):base + math.ceil(right / STEP)])
     return median(samples)
@@ -31,7 +31,7 @@ def lake_height(points, grid):
 def lakes(resort, source):
     lon, lat = RESORTS[resort]
     scale = 111320 * math.cos(math.radians(lat))
-    grid = struct.unpack(f"<{SIZE * SIZE}h", (DATA / f"{resort}-elevation.bin").read_bytes())
+    grid = struct.unpack(f"<{columns(resort) * SIZE}h", (DATA / f"{resort}-elevation.bin").read_bytes())
     data = json.loads(source.read_text())
     if data["numberMatched"] != len(data["features"]):
         raise ValueError(f"{resort} water extract was truncated")

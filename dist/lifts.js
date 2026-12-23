@@ -14,6 +14,7 @@ export function liftKind(lift) {
     const detachable=lift.detachable ?? seats>=4;
     return {seats,bubble:!!lift.bubble,detachable,code:(detachable?'TSD':'TSF')+' '+seats};
   }
+  if (type==='gondola' && lift.name==='Olympique') return {seats:lift.seats||30,code:'3S',cabin:1.38};
   if (type==='gondola') return {seats:lift.seats||8,code:'TC '+(lift.seats||8)};
   // Cabin size grows with capacity: 15 people is a small box, 116 a big tram.
   if (type==='cable_car') return {seats:lift.seats||60,code:'TPH',cabin:min(2.6,max(1.15,Math.sqrt((lift.seats||60)/10)*.8))};
@@ -32,19 +33,23 @@ function towerStops(length) {
   return stops.sort((a,b)=>a-b);
 }
 
+export const inTunnel = ride => !!ride && ride.t>=ride.lift.tunnelStart;
+
 // Distances are horizontal metres along the original line, including bends.
 export function prepareLifts(world) {
   for (const lift of world.lifts) {
     const route = [];
-    let length = 0;
-    for (const [x,z] of lift.points) {
+    let length = 0, portal = Infinity;
+    for (const [i,[x,z]] of lift.points.entries()) {
       const prev = route.at(-1);
-      if (prev && x === prev.x && z === prev.z) continue;
       if (prev) length += Math.hypot(x-prev.x, z-prev.z);
+      if (i===lift.portalIndex) portal=length;
+      if (prev && x === prev.x && z === prev.z) continue;
       route.push({x,z,s:length});
     }
     lift.length = length;
     lift.underground=lift.type==='funicular' && lift.name==='Funiculaire Perce-Neige';
+    lift.tunnelStart=lift.underground?0:portal/length;
     function point(s) {
       let lo = 0, hi = route.length-1;
       while (hi-lo > 1) {
@@ -60,9 +65,10 @@ export function prepareLifts(world) {
       const p = point(s);
       return world.ground(p.x,p.z);
     };
-    const stops = lift.underground?[0,1]:towerStops(length), n = stops.length-1, sky = aerial(lift.type);
+    const tunnel=lift.tunnelStart<1;
+    const stops = tunnel?[lift.tunnelStart,1]:towerStops(length), n = stops.length-1, sky = aerial(lift.type);
     lift.towers = stops.slice(1,-1);
-    const supports = stops.map(t => height(length*t)+(lift.underground?1.65:min(12,2.7+.23*length*min(t,1-t))));
+    const supports = stops.map(t => height(length*t)+(tunnel?1.65:min(12,2.7+.23*length*min(t,1-t))));
     const cable = (i,f) => supports[i]*(1-f)+supports[i+1]*f - 4.8*f*(1-f);
     // Raise complete spans over convex ridges instead of following every bump.
     if (sky) for (let i=0; i<n; i++) {
@@ -76,14 +82,21 @@ export function prepareLifts(world) {
         else { supports[i]+=extra; supports[i+1]+=extra; }
       }
     }
-    lift.at = t => {
+    lift.at = (t,reverse=false) => {
+      if(reverse)t=1-t;
       t = min(1,max(0,t));
       const s=t*length, p=point(s);
       let i=0;
       while (t>stops[i+1]) i++;
       const a=point(max(0,s-4)), b=point(min(length,s+4));
       p.yaw = Math.atan2(b.x-a.x, a.z-b.z);
-      p.y = lift.underground ? supports[0]*(1-t)+supports[1]*t :
+      if(reverse){
+        p.x+=lane*cos(p.yaw);
+        p.z+=lane*sin(p.yaw);
+        p.yaw+=PI;
+      }
+      // Funival follows the surface to its portal, then climbs inside the ridge.
+      p.y = t>=lift.tunnelStart ? supports[0]+(supports[1]-supports[0])*(t-lift.tunnelStart)/(1-lift.tunnelStart) :
         sky ? cable(i,(t-stops[i])/(stops[i+1]-stops[i])) :
         world.ground(p.x,p.z)+(lift.type==='funicular'?1.65:1);
       return p;
@@ -146,8 +159,8 @@ const riderSeat = seats => seats%2?0:-pitch()/2;
 
 // Keep the eye on the occupied seat as the cable bends. The ride's altitude
 // is the vehicle datum, not the height of the terrain beneath the passenger.
-export function liftEye({lift,t},altitude,snow=0){
-  const {x,z,yaw}=lift.at(t), type=lift.type;
+export function liftEye({lift,t,reverse},altitude,snow=0){
+  const {x,z,yaw}=lift.at(t,reverse), type=lift.type;
   if(chair(type)){
     const side=riderSeat(liftKind(lift).seats);
     return {x:x+side*cos(yaw),y:altitude+.56,z:z+side*sin(yaw),yaw,pitch:-.19,seated:true};
@@ -358,8 +371,11 @@ export function buildLifts(world, scene, models) {
       distance+=Math.hypot(x-a,z-b);
       stops.push(distance/length);
     }
-    const samples=stops.sort((a,b)=>a-b).map(lift.at);
-    for(const offset of rail||carpet?[-.82,.82]:[0,lane]){
+    const samples=stops.sort((a,b)=>a-b).filter(t=>lift.underground || t<=lift.tunnelStart).map(t=>lift.at(t));
+    const kind=liftKind(lift), set=chair(type)?chairsFor(kind.seats):null;
+    // Two track ropes flank the moving haul rope on each Olympique lane.
+    const ropes=kind.code==='3S'?[-.42,0,.42,lane-.42,lane,lane+.42]:[0,lane];
+    for(const offset of rail||carpet?[-.82,.82]:ropes){
       let prev;
       for(const p of samples){
         const point=[p.x+offset*cos(p.yaw),p.y+(rail?-1.5:carpet?-.91:2.9),p.z+offset*sin(p.yaw)];
@@ -368,8 +384,7 @@ export function buildLifts(world, scene, models) {
       }
     }
     const cable=new T.Float32BufferAttribute(coords,3);
-    const bounds=new T.Box3().setFromBufferAttribute(cable);
-    const kind=liftKind(lift), set=chair(type)?chairsFor(kind.seats):null;
+    const bounds=new T.Box3().setFromBufferAttribute(cable).expandByPoint(ends[1]);
     const vehicle=set?set.frame:sky?gondolas:[rail?train:tow];
     // Sculpted vehicles are modelled around the cable they hang from.
     const hang=vehicle===gondolas||set&&kit.ready?2.9:0;
@@ -415,7 +430,7 @@ export function buildLifts(world, scene, models) {
     }
     let vertices=0;
     for(const {lift,cable,bounds,ends,poles,vehicle,scale,count,sky,rail,carpet,set,kind,tram,hang} of routes){
-      const on=ride?.lift===lift;
+      const on=ride?.lift===lift, reverse=on&&ride.reverse;
       const visible=on || (x>bounds.min.x-1600 && x<bounds.max.x+1600 &&
         z>bounds.min.z-1600 && z<bounds.max.z+1600);
       for(const p of ends) {
@@ -440,10 +455,11 @@ export function buildLifts(world, scene, models) {
       const phase=on?ride.t:time*(sky?5.8:3.2)/lift.length;
       // Trams shuttle: one cabin up while the other comes down, then back.
       const shuttle=u=>{u%=2;return u<1?u:2-u;};
-      const cabin=tram?kind.cabin:1;
+      const cabin=kind.cabin||1;
       for(let i=0;i<count && !carpet;i++) {
         const t=on && !i ? ride.t : tram ? shuttle(phase) : (phase+i/count)%1;
-        const p=lift.at(t);
+        if(t>=lift.tunnelStart) continue;
+        const p=lift.at(t,reverse);
         if(near(p,900) || (on && !i)){
           if(helmet && on && !i && (rail||vehicle===gondolas)) place(interior,p);
           else if(rail) place(train,p,0,0,false,1,1,1,grade(lift,t));
@@ -459,12 +475,12 @@ export function buildLifts(world, scene, models) {
           }
         }
         if(!rail){
-          const q=lift.at(1-t);
+          const q=lift.at(reverse?t:1-t), side=reverse?0:lane;
           if(near(q,900)){
-            place(detail(vehicle,q),q,lane,hang,true,cabin,1+(cabin-1)*.45,cabin);
-            if(set && kind.bubble) place(set.open,q,lane,0,true);
+            place(detail(vehicle,q),q,side,hang,!reverse,cabin,1+(cabin-1)*.45,cabin);
+            if(set && kind.bubble) place(set.open,q,side,0,!reverse);
           }
-          if(set && near(q,420)) seated(lift,kind.seats,i,q,lane,true,detail);
+          if(set && near(q,420)) seated(lift,kind.seats,i,q,side,!reverse,detail);
         }
       }
       if(on && !sky && !rail){
