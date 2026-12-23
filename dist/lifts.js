@@ -1,5 +1,6 @@
 import * as T from './vendor/three.module.js';
 import { createRider } from './rider.js';
+import { kit, model as sculpted } from './kit.js';
 
 const chair = type => type === 'chair_lift' || type === 'chairlift';
 const aerial = type => chair(type) || type === 'gondola' || type === 'cable_car';
@@ -190,8 +191,8 @@ export function buildLifts(world, scene, models) {
   const wire=new T.LineBasicMaterial({color:navy});
   const batches=[], dummy=new T.Object3D();
   const capacity=world.lifts.reduce((count,lift)=>count+2*Math.ceil(lift.length/65),0);
-  function batch(geometry,count=capacity) {
-    const mesh=new T.InstancedMesh(geometry,material,count);
+  function batch(geometry,count=capacity,paint=material) {
+    const mesh=new T.InstancedMesh(geometry,paint,count);
     mesh.frustumCulled=false;
     mesh.castShadow=true;
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
@@ -206,8 +207,14 @@ export function buildLifts(world, scene, models) {
     dummy.updateMatrix();
     mesh.setMatrixAt(mesh.count++,dummy.matrix);
   }
-  const towers=batch(models.pylon), stations=batch(model(terminal),world.lifts.length*2);
-  const gondolas=batch(models.gondola), seats=batch(model(seat));
+  // Sculpted lifts come with a lighter model for the distance.
+  function pair(name,fallback) {
+    if(!kit.ready) return [batch(fallback)];
+    return ['','_lod1'].map(l=>{const {geometry,material:paint}=sculpted(name+l);return batch(geometry,capacity,paint);});
+  }
+  const towers=pair('pylon',models.pylon), stations=batch(model(terminal),world.lifts.length*2);
+  const gondolas=pair('gondola',models.gondola), seats=pair('chair',model(seat));
+  const hang=mesh=>mesh===gondolas||kit.ready&&mesh===seats?2.9:0;
   const passengers=[batch(passenger(false),1),batch(passenger(true),1)];
   const train=batch(model(box=>{
     box(orange,0,-.3,0,2.95,2.25,8);
@@ -250,7 +257,7 @@ export function buildLifts(world, scene, models) {
     }
     const cable=new T.Float32BufferAttribute(coords,3);
     const bounds=new T.Box3().setFromBufferAttribute(cable);
-    const vehicle=chair(type)?seats:sky?gondolas:rail?train:tow;
+    const vehicle=chair(type)?seats:sky?gondolas:[rail?train:tow];
     const count=rail||type==='cable_car'?1:Math.ceil(length/(sky?85:65));
     return {lift,cable,bounds,ends,poles,vehicle,scale,count,sky,rail,carpet};
   });
@@ -263,10 +270,29 @@ export function buildLifts(world, scene, models) {
   scene.add(cables);
 
   return run=>{
-    const {x,z,time,ride}=run, kit=run.board?1:0;
+    const {x,z,time,ride}=run, sport=run.board?1:0;
     const near=(p,r)=>(p.x-x)**2+(p.z-z)**2<r*r;
+    const detail=(levels,p)=>levels[near(p,75)?0:levels.length-1];
     for(const mesh of batches) mesh.count=0;
     for(const rider of standing) if(rider) rider.group.visible=false;
+    function guest(){
+      if(!standing[sport]){
+        const rider=createRider(run.board,run.board?0x008698:orange);
+        rider.group.traverse(m=>{ if(m.isMesh) m.castShadow=true; });
+        standing[sport]=rider;
+        scene.add(rider.group);
+      }
+      const rider=standing[sport];
+      rider.group.visible=true;
+      return rider;
+    }
+    // The rider's own body on the second of the four seats.
+    function sit(p,time){
+      const {group,pose}=guest();
+      group.position.set(p.x-.28*cos(p.yaw),p.y-.22,p.z-.28*sin(p.yaw));
+      group.rotation.set(0,-p.yaw,0,'YXZ');
+      pose({time,sit:1});
+    }
     let vertices=0;
     for(const {lift,cable,bounds,ends,poles,vehicle,scale,count,sky,rail,carpet} of routes){
       const on=ride?.lift===lift;
@@ -289,30 +315,27 @@ export function buildLifts(world, scene, models) {
       if(!visible || lift.underground) continue;
       lines.array.set(cable.array,vertices*3);
       vertices+=cable.count;
-      for(const p of poles) if(near(p,920)) place(towers,p,lane/2,0,false,lane/6,p.h,1);
+      for(const p of poles) if(near(p,920)) place(detail(towers,p),p,lane/2,0,false,lane/6,p.h,1);
       const phase=on?ride.t:time*(sky?5.8:3.2)/lift.length;
       for(let i=0;i<count && !carpet;i++) {
         const t=on && !i ? ride.t : (phase+i/count)%1;
         const p=lift.at(t);
         if(near(p,680) || (on && !i)){
           if(rail) place(train,p,0,0,false,1,1,1,grade(lift,t));
-          else place(vehicle,p,0,vehicle===gondolas?2.9:0);
-          if(on && !i && vehicle===seats) place(passengers[kit],p,-.42);
+          else place(detail(vehicle,p),p,0,hang(vehicle));
+          if(on && !i && vehicle===seats){
+            if(kit.ready) sit(p,time);
+            else place(passengers[sport],p,-.42);
+          }
         }
         if(!rail){
           const q=lift.at(1-t);
-          if(near(q,680)) place(vehicle,q,lane,vehicle===gondolas?2.9:0,true);
+          if(near(q,680)) place(detail(vehicle,q),q,lane,hang(vehicle),true);
         }
       }
       if(on && !sky && !rail){
         const p=lift.at(ride.t);
-        if(!standing[kit]){
-          const rider=createRider(run.board,run.board?0x008698:orange);
-          standing[kit]=rider;
-          scene.add(rider.group);
-        }
-        const rider=standing[kit];
-        rider.group.visible=true;
+        const rider=guest();
         rider.group.position.set(p.x,p.y-.96,p.z);
         rider.group.rotation.set(grade(lift,ride.t),-p.yaw,0,'YXZ');
         rider.pose({time});

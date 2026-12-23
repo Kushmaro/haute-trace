@@ -2,6 +2,7 @@ import { moves, padDirection, readControls } from './freestyle.js';
 import { FreeRide, loadResort, resorts, liftName } from './resort.js';
 import { mountAtlas, drawRadar, colors } from './atlas.js';
 import { makeCourse, Run, trails } from './course.js';
+import { loadKit } from './kit.js';
 import { trailMap } from './map.js';
 import { MountainAudio } from './audio.js';
 import { View } from './view.js';
@@ -13,6 +14,9 @@ import { Race, raceId, finishOptions, slot, raceTime, ordinal, resumable, COUNTD
 
 const $ = id => document.getElementById(id);
 const audio = new MountainAudio();
+loadKit();
+// The models arrive with the map. Without them the built-in shapes still work.
+const loadRide=async id=>(await Promise.all([loadResort(id),loadKit()]))[0];
 const panel = $('panel');
 const keys = new Set(), pads={Trick:'',Grab:''};
 const touch = [...document.querySelectorAll('#touch button')];
@@ -97,7 +101,7 @@ function selectTrail(i=index) {
     selectTrail(+button.dataset.id);
     panel.querySelector('.selected').focus({preventScroll:true});
   };
-  $('pick').onclick=()=>{choose(i,board);start(preview);};
+  $('pick').onclick=async()=>{$('pick').disabled=true;await loadKit();if(!$('pick')?.isConnected)return;choose(i,board);start(preview);};
   $('records').onclick=()=>records(i);
 }
 $('trail').onclick=()=>mountainMap();
@@ -124,7 +128,7 @@ async function mountainMap(id=resortId){
     mountainMap(button.dataset.resort);
   };
   let world;
-  try {world=await loadResort(id);}
+  try {world=await loadRide(id);}
   catch{target.textContent='Map download failed. Select a resort to retry.';return;}
   if(!target.isConnected||!panel.open)return;
   const live=riding && run.course===world;
@@ -137,7 +141,7 @@ async function startFree(){
   const label=button.lastChild;
   label.textContent='Loading…';
   let world;
-  try{world=await loadResort(resortId);}
+  try{world=await loadRide(resortId);}
   catch{
     if(!panel.open)modal('Map unavailable','<p>Check your connection and try again.</p>',dismiss);
     return;
@@ -237,7 +241,7 @@ async function joinRace(){
   const pending=race;
   if(!pending?.open(clock())||pending.joined)return;
   let world;
-  try{world=await loadResort(pending.resort);}catch{return;}
+  try{world=await loadRide(pending.resort);}catch{return;}
   if(race!==pending||!race.open(clock())||race.joined)return;
   const p=slot(race,race.slot,world);
   if(!p)return notice('No room at the start','Try a wider starting area');
@@ -433,7 +437,7 @@ async function goTo(id){
   const f=crew.list().find(r=>r.id===id);
   if(!f?.resort||!f.state)return;
   let world;
-  try{world=await loadResort(f.resort);}catch{return;}
+  try{world=await loadRide(f.resort);}catch{return;}
   const {x,z,heading}=f.state;
   const spot=world.behind(x,z,heading);
   if(!spot)return;

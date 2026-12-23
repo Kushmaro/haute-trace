@@ -1,6 +1,8 @@
 import * as T from './vendor/three.module.js';
 import { landscapeModels, footprintGeometry } from './scenery.js';
 import { randomSeed } from './course.js';
+import { kit, model } from './kit.js';
+import { facadeGeometry, facadeSite } from './facade.js';
 
 const tile=144, horizon=2200, local=740;
 
@@ -71,13 +73,33 @@ function collides(p,x,z) {
   return dx*dx+dz*dz < (p.kind==='rock'?1.04:.46)**2;
 }
 
+// Every kind has one or more looks, each with a near, middle and far model.
+function makeLooks(models,material) {
+  const looks={};
+  for(const [kind,levels] of Object.entries(landscapeModels(models)))
+    looks[kind]=[levels.map(geometry=>({geometry,material}))];
+  if(!kit.ready) return looks;
+  const levels=(name,far)=>[model(name),model(name+'_lod1'),far||model(name+'_lod2')];
+  const chalet=looks.chalet[0][2], block=looks.residence[0][2];
+  return {
+    pine:[levels('pine')], fir:[levels('fir'),levels('sapling',model('fir_lod2'))],
+    rock:['rock_a','rock_b','rock_c'].map(n=>levels(n)), crag:['crag_a','crag_b'].map(n=>levels(n)),
+    chalet:[levels('chalet',chalet)], residence:[levels('residence',block),levels('hotel',block)],
+  };
+}
+// The same spot always shows the same look.
+const vary=(x,z)=>Math.abs(Math.sin(x*12.9898+z*78.233)*43758.5453)%1;
+
 export function createLandscape(world,scene,models) {
   const material=new T.MeshLambertMaterial({vertexColors:true});
   const batches={}, matrix=new T.Matrix4();
   const budgets={pine:[140,860,3500],fir:[182,1120,4400],rock:[110,390,310],
     crag:[96,420,2100],chalet:[110,640,2400],residence:[60,420,1800]};
-  for(const [kind,levels] of Object.entries(landscapeModels(models))) {
-    batches[kind]=levels.map((geometry,lod)=>{
+  // Sculpted trees switch to cards sooner, so the cards need room for more.
+  if(kit.ready){budgets.pine[2]=5200;budgets.fir[2]=6400;}
+  const shrink=kit.ready?{pine:.3,fir:.3}:{};
+  for(const [kind,looks] of Object.entries(makeLooks(models,material))) {
+    batches[kind]=looks.map(levels=>levels.map(({geometry,material},lod)=>{
       const mesh=new T.InstancedMesh(geometry,material,budgets[kind][lod]);
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.frustumCulled=false;
@@ -85,37 +107,90 @@ export function createLandscape(world,scene,models) {
       mesh.count=0;
       scene.add(mesh);
       return mesh;
-    });
+    }));
   }
-  const meshes=Object.values(batches).flat();
+  const meshes=Object.values(batches).flat(2);
   const neighbourhoods=new Map(), simple=[];
   for(const house of world.houses){
     if(!house.detailed){simple.push(house);continue;}
-    const key=Math.floor(house.x/400)+512*Math.floor(house.z/400);
+    const block=kit.ready?200:400;
+    const key=Math.floor(house.x/block)+512*Math.floor(house.z/block);
     if(!neighbourhoods.has(key))neighbourhoods.set(key,[]);
     neighbourhoods.get(key).push(house);
   }
+  const villages=[];
   for(const houses of neighbourhoods.values()){
+    if(kit.ready){
+      const far=new T.Mesh(facadeGeometry(world,houses,true),kit.materials.Buildings);
+      scene.add(far);
+      villages.push({houses,far,near:null});
+      continue;
+    }
     const mesh=new T.Mesh(footprintGeometry(world,houses),material);
     mesh.castShadow=mesh.receiveShadow=true;
     scene.add(mesh);
+  }
+  // Balconies, shutters and rounded snow only exist near the rider.
+  function finish(v) {
+    v.near=new T.Mesh(v.site.done(),kit.materials.Buildings);
+    v.site=null;
+    v.near.castShadow=v.near.receiveShadow=true;
+    scene.add(v.near);
+    show(v);
+  }
+  function show(v) {
+    const close=!!v.near && v.distance<480;
+    if(v.near) v.near.visible=close;
+    v.far.visible=!close;
+  }
+  function dress(x,z,jumped) {
+    for(const v of villages) v.distance=Math.min(...v.houses.map(h=>Math.hypot(h.x-x,h.z-z)));
+    villages.sort((a,b)=>a.distance-b.distance);
+    for(const v of villages) {
+      if(v.near && v.distance>900) {
+        v.near.geometry.dispose();
+        scene.remove(v.near);
+        v.near=null;
+      }
+      // Arriving by map or lift: the closest buildings can't wait.
+      if(jumped && !v.near && v.distance<150) while(!construct(v)){}
+      show(v);
+    }
+  }
+  function construct(v) {
+    v.site ||= Object.assign(facadeSite(world),{next:0});
+    v.site.add(v.houses[v.site.next++]);
+    if(v.site.next<v.houses.length) return false;
+    finish(v);
+    return true;
+  }
+  // Skiing towards a village: a few buildings per frame, nearest first.
+  function keepBuilding() {
+    const v=villages.find(v=>!v.near && v.distance<440);
+    if(!v) return;
+    const start=performance.now();
+    while(!construct(v) && performance.now()-start<2){}
   }
   const nearby=[];
   world.obstacle=(x,z)=>world.houseAt(x,z)||nearby.some(p=>collides(p,x,z));
   let lastX=Infinity,lastZ=Infinity,patches=new Map();
   return ({x,z})=>{
+    keepBuilding();
     if((lastX-x)**2+(lastZ-z)**2<24**2) return;
+    const jumped=(lastX-x)**2+(lastZ-z)**2>60**2;
     lastX=x;
     lastZ=z;
     nearby.length=0;
     for(const mesh of meshes) mesh.count=0;
+    dress(x,z,jumped);
 
     for(const house of simple){
       const {x:a,z:b,c,s,w,d,height}=house;
       const distance=(x-a)**2+(z-b)**2;
       if(distance>3600**2)continue;
       const block=w>11||d>9||height>12;
-      const levels=block?batches.residence:batches.chalet;
+      const looks=block?batches.residence:batches.chalet;
+      const levels=looks[Math.floor(vary(a,b)*looks.length)];
       let lod=distance<120**2?0:distance<550**2?1:2;
       while(lod<3 && levels[lod].count===levels[lod].instanceMatrix.count)lod++;
       if(lod===3)continue;
@@ -145,8 +220,10 @@ export function createLandscape(world,scene,models) {
       for(const p of points) {
         const d=(x-p.x)**2+(z-p.z)**2;
         if(d>p.range) continue;
-        const lod=d<p.close?0:d<p.middle?1:2;
-        const mesh=batches[p.kind][lod];
+        const near=shrink[p.kind]||1;
+        const lod=d<p.close*near?0:d<p.middle*near?1:2;
+        const looks=batches[p.kind], u=vary(p.x,p.z);
+        const mesh=looks[p.kind==='fir'&&u>.2?0:Math.floor(u*(p.kind==='fir'?5:1)*looks.length)%looks.length][lod];
         if(mesh.count===mesh.instanceMatrix.count) continue;
         const c=p.scale*Math.cos(p.angle), s=p.scale*Math.sin(p.angle);
         const cliff=p.kind==='crag';
@@ -154,7 +231,7 @@ export function createLandscape(world,scene,models) {
         const lean=cliff?.22*Math.cos(p.z):0;
         matrix.set(c,0,s,p.x, lean*c,p.scale*height,-lean*s,p.y-.08, -s,0,c,p.z, 0,0,0,1);
         mesh.setMatrixAt(mesh.count++,matrix);
-        if(!lod) nearby.push(p);
+        if(d<p.close) nearby.push(p);
       }
     }
     for(const mesh of meshes) {

@@ -1,5 +1,6 @@
 import * as T from './vendor/three.module.js';
 import { randomSeed } from './course.js';
+import { kit } from './kit.js';
 
 // One tile of noise supplies snow crystals, broken rock and high clouds.
 export function atmosphere(scene,light,evening){
@@ -14,7 +15,9 @@ export function atmosphere(scene,light,evening){
   const sky=new T.Mesh(new T.SphereGeometry(10000,40,22),new T.ShaderMaterial({
     side:T.BackSide,depthWrite:false,
     uniforms:{sun:{value:light.clone().normalize()},grain:{value:noise},
-      dusk:{value:Number(!!evening)},haze:{value:scene.fog.color}},
+      dusk:{value:Number(!!evening)},haze:{value:scene.fog.color},
+      peaks:{value:kit.maps.panorama||null},peaksAlpha:{value:kit.maps.panorama_alpha||null}},
+    defines:kit.ready?{PEAKS:1}:{},
     vertexShader:`
       varying vec3 ray;
       void main(){
@@ -27,6 +30,9 @@ export function atmosphere(scene,light,evening){
       uniform vec3 sun, haze;
       uniform sampler2D grain;
       uniform float dusk;
+      #ifdef PEAKS
+      uniform sampler2D peaks, peaksAlpha;
+      #endif
       float cloud(vec2 p){return texture2D(grain,p/256.).r;}
       void main(){
         vec3 n=normalize(ray);
@@ -41,6 +47,16 @@ export function atmosphere(scene,light,evening){
         sky=mix(sky,mix(vec3(1.),vec3(.96,.64,.59),dusk),mist);
         sky+=vec3(1.,.87,.67)*(pow(glow,12.)*.23+pow(glow,180.)*.54+smoothstep(.99979,.99990,glow));
         gl_FragColor=vec4(mix(haze,sky,smoothstep(-.05,.08,n.y)),1.);
+        #ifdef PEAKS
+        // Ranges beyond the mapped terrain: a strip from 9 degrees below to 13.5 above the horizon.
+        float lift=(asin(clamp(n.y,-1.,1.))+.15708)/.3927;
+        if(lift>0. && lift<1.){
+          vec2 at=vec2(.5+atan(n.x,-n.z)*.1591549,1.-lift);
+          vec3 range=texture2D(peaks,at).rgb*mix(vec3(1.),vec3(1.02,.74,.70),dusk);
+          range=mix(range,haze,.55*(1.-smoothstep(.22,.55,lift)));
+          gl_FragColor.rgb=mix(gl_FragColor.rgb,range,texture2D(peaksAlpha,at).r*smoothstep(.0,.2,lift));
+        }
+        #endif
         #include <colorspace_fragment>
       }`
   }));
@@ -74,8 +90,11 @@ export function reliefShadows(world,light){
 
 export function alpineSnow(noise){
   const mat=new T.MeshLambertMaterial({vertexColors:true});
+  const {snow_groomed_normal:groomed,snow_powder_normal:drifts,cliff_color:cliff,cliff_normal:cliffRelief}=kit.maps;
+  if(kit.ready)mat.defines={SCULPTED:1};
   mat.onBeforeCompile=shader=>{
     shader.uniforms.grain={value:noise};
+    if(kit.ready)Object.assign(shader.uniforms,{groomed:{value:groomed},drifts:{value:drifts},cliff:{value:cliff},cliffRelief:{value:cliffRelief}});
     shader.vertexShader='attribute vec4 piste; varying vec4 pisteInfo; varying vec3 snowPos;\n'+shader.vertexShader
       .replace('#include <begin_vertex>','#include <begin_vertex>\n pisteInfo=piste; snowPos=position;');
     shader.fragmentShader=`
@@ -83,7 +102,36 @@ export function alpineSnow(noise){
       varying vec4 pisteInfo;
       varying vec3 snowPos;
       float noiseAt(vec2 st){return texture2D(grain,st/256.).r-.5;}
-    `+shader.fragmentShader.replace('#include <map_fragment>',`
+      #ifdef SCULPTED
+      uniform sampler2D groomed, drifts, cliff, cliffRelief;
+      float cragAmount=0.;
+      // Bend a normal by a texture laid out along uv, using screen derivatives.
+      vec3 bend(vec3 n,vec3 q0,vec3 q1,vec2 uv,vec2 slope){
+        vec2 a=dFdx(uv),b=dFdy(uv);
+        vec3 u=cross(q1,n)*a.x+cross(n,q0)*b.x, v=cross(q1,n)*a.y+cross(n,q0)*b.y;
+        float size=max(dot(u,u),dot(v,v));
+        return size==0.?n:normalize(n+(u*slope.x+v*slope.y)*inversesqrt(size));
+      }
+      #endif
+    `+shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+      #ifdef SCULPTED
+      {
+        vec2 q=snowPos.xz;
+        float dist=length(vViewPosition), fade=1.-smoothstep(30.,140.,dist);
+        float combed=max(0.,pisteInfo.z)*(1.-smoothstep(.25,1.3,fwidth(pisteInfo.x)))*(1.-cragAmount);
+        vec2 comb=texture2D(groomed,pisteInfo.xy/3.).xy*2.-1.;
+        vec2 wind=texture2D(drifts,q/6.).xy*2.-1.+(texture2D(drifts,q/47.).xy*2.-1.)*.8;
+        vec3 base=normal, q0=dFdx(-vViewPosition), q1=dFdy(-vViewPosition);
+        normal=bend(base,q0,q1,q,wind*vec2(1.,-1.)*.62*(1.-combed)*(1.-cragAmount)*max(fade,.35));
+        normal=bend(normal,q0,q1,pisteInfo.xy,comb*vec2(1.,-1.)*.55*combed*fade);
+        vec3 facing=abs(base*mat3(viewMatrix));
+        float turn=smoothstep(.4,.6,facing.x/(facing.x+facing.z+.0001));
+        vec2 faceX=vec2(snowPos.z,snowPos.y), faceZ=vec2(snowPos.x,snowPos.y);
+        vec2 rx=texture2D(cliffRelief,vec2(faceX.x,-faceX.y)/24.).xy*2.-1., rz=texture2D(cliffRelief,vec2(faceZ.x,-faceZ.y)/24.).xy*2.-1.;
+        normal=bend(normal,q0,q1,faceX,rx*cragAmount*turn);
+        normal=bend(normal,q0,q1,faceZ,rz*cragAmount*(1.-turn));
+      }
+      #endif`).replace('#include <map_fragment>',`
       vec2 p=snowPos.xz;
       float depth=length(vViewPosition);
       vec2 rockUV=vec2(p.x+p.y*.47,snowPos.y*1.9-p.y*.08);
@@ -92,7 +140,19 @@ export function alpineSnow(noise){
       float crag=smoothstep(.08,.51,pisteInfo.w+rock*.27);
       float powder=1.-max(0.,pisteInfo.z);
       diffuseColor.rgb*=1.+powder*drift;
+      #ifdef SCULPTED
+      // Fractured strata seen from the side the face looks towards. A second,
+      // larger copy hides the repeat across a whole mountainside.
+      vec3 side=abs(normalize(vNormal)*mat3(viewMatrix));
+      float turnX=smoothstep(.4,.6,side.x/(side.x+side.z+.0001));
+      vec3 stone=mix(texture2D(cliff,vec2(p.x,-snowPos.y)/24.).rgb,texture2D(cliff,vec2(p.y,-snowPos.y)/24.).rgb,turnX);
+      vec3 broad=mix(texture2D(cliff,vec2(p.x,-snowPos.y)/131.,1.5).rgb,texture2D(cliff,vec2(p.y,-snowPos.y)/131.,1.5).rgb,turnX);
+      stone=mix(stone,broad,.25+.45*smoothstep(120.,900.,depth))*(.92+rock*.7);
+      cragAmount=crag;
+      diffuseColor.rgb=mix(diffuseColor.rgb,stone,crag);
+      #else
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.235,.31)*(.68+rock*.72),crag);
+      #endif
       if(depth<100.){
         float x=pisteInfo.x, along=pisteInfo.y;
         float grainy=noiseAt(p*39.)*.37+noiseAt(p*10.4)*.17+noiseAt(p*4.)*.1;
@@ -104,6 +164,9 @@ export function alpineSnow(noise){
         float cut=abs(mod(x+2.2*sin(along*.139)+.65*sin(along*.224),7.4)-3.7);
         float trench=abs(cut-.167);
         float rut=exp(-trench*20.)-.38*exp(-abs(trench-.11)*22.);
+        #ifdef SCULPTED
+        ridges*=.4;
+        #endif
         float piste=(ridges+lines-.23*rut)*stable*max(0.,pisteInfo.z);
         if(pisteInfo.z<-.5){
           float moguls=sin(along*1.93+sin(x*1.62)*1.5)*cos(x*1.61+drift)*.23;

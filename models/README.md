@@ -1,0 +1,40 @@
+# 3D models
+
+The skier, snowboarder, trees, rocks, buildings, lifts, snow and distant mountains are made in Blender 5.3 from the Python scripts in `src/`. `build.sh` runs them and packs the result into `dist/models`, which is all the game loads (about 14 MB).
+
+```sh
+models/build.sh            # everything
+models/build.sh trees      # one group, then repack
+models/build.sh pack       # only repack
+```
+
+The groups are `riders`, `rocks`, `trees`, `buildings`, `lifts`, `spray` and `panorama`. The script needs Node.js and Blender. Set `BLENDER` if Blender isn't in `/Applications`.
+
+## Change something
+
+- **By hand.** Open a file in `blend/`, edit it, save it and run `models/build.sh pack`. Keep the object, material and bone names, because the game looks them up. Rebuilding that group from its script later overwrites your edit.
+- **In the script.** Colours, sizes and shapes are near the top of each script. Run its group again.
+- **A texture.** Edit the PNG in `tex/`, then run `models/build.sh pack`.
+
+| Group | Scripts | Blender file | Used by |
+| --- | --- | --- | --- |
+| Riders | `rider_geo.py`, `rider_parts.py`, `rider_build.py` | `rider_ski`, `rider_board` | `dist/body.js` |
+| Rocks | `rocks.py` | `rocks` | `dist/landscape.js` |
+| Trees | `trees.py` | `trees` | `dist/landscape.js` |
+| Buildings | `tiles.py`, `build.py`, `hotels.py` | `buildings` | `dist/landscape.js`, `dist/facade.js` |
+| Lifts | `lifts.py` | `lifts` | `dist/lifts.js` |
+| Snow and cliffs | `tiles.py` | textures only | `dist/alpine.js` |
+| Spray | `spray.py` | textures only | `dist/view.js` |
+| Distant ranges | `panorama.py` | textures only | `dist/alpine.js` |
+
+`world.py`, `posing.py` and `shots.py` render preview photos: `blender -b -P src/shots.py -- <folder> <shot>`. Set `DRAFT=1` for a quick one. `village.blend` belongs to those photos.
+
+## How the game uses them
+
+- Models are in metres with Y up and face −Z. Names ending in `_lod1` and `_lod2` are lighter versions for the distance.
+- The riders have 16 bones and no animation of their own. `pose()` in `dist/rider.js` still decides every stance, and `dist/body.js` moves the bones to match. The bodies are modelled in the resting stance that `dump_poses.mjs` writes to `poses.json`. If you change that stance, rebuild the riders.
+- The jacket has its own material, so the game can colour it for friends and other skiers.
+- Mapped buildings keep their real outlines. `dist/facade.js` covers them with the same texture sheet, a lighter version of `footprint()` in `build.py`. Change both to change that style.
+- If the models can't load, the game falls back to its original built-in shapes.
+
+`glb/` (full-size exports for other tools), `renders/` and the caches in `blend/` are not in git. `build.sh` recreates the exports and caches.

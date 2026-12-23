@@ -87,4 +87,4 @@ The data is a snapshot for play. For navigation and current conditions consult t
 
 ## Assets
 
-Original 3D models and animations use Three.js 0.170.0. Audio is synthesized in Web Audio. The menu and background paintings were made with the built-in image generator. See the [art briefs](ART.md). Three.js, Trystero, Anton and Barlow licenses are bundled in [dist/vendor](dist/vendor).
+The 3D models are made in Blender. [models/README.md](models/README.md) explains how to change and rebuild them. Animations and rendering use Three.js 0.170.0. Audio is synthesized in Web Audio. The menu and background paintings were made with the built-in image generator. See the [art briefs](ART.md). Three.js, Trystero, Anton and Barlow licenses are bundled in [dist/vendor](dist/vendor).
