@@ -28,6 +28,9 @@
   #hints{display:none}
   #touch{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;justify-content:center;left:4%;right:4%}
   #touch button{width:clamp(50px,15vw,72px);aspect-ratio:1;border-radius:50%;background:#082649cb;color:white;font:800 clamp(14px,3vw,18px) Barlow,sans-serif;pointer-events:auto;touch-action:none;box-shadow:0 3px #082649}
+  #touch [data-hotkey]{flex-direction:column;gap:3px;line-height:1}
+  #touch [data-hotkey]::after{content:attr(data-hotkey);min-width:22px;padding:1px clamp(2px,1vw - 1.5px,4px);font:800 clamp(12px,.8em,14px)/1.1 Barlow,sans-serif;color:var(--ink);background:var(--paper);border-radius:4px;box-shadow:0 2px #b1cdda}
+  #touch :is([data-key=Up],[data-key=Down])::after{font-family:system-ui,sans-serif}
   #touch button.pressed{background:var(--red)}
   #touch [data-key=Right]{margin-right:auto;transform:rotate(180deg);box-shadow:0 -3px #082649}
   #touch [data-key=Space]{background:#e43818e8}
@@ -63,7 +66,7 @@
 #touch button[data-key=Trick],#touch button[data-key=Grab]{position:absolute;bottom:calc(100% + 13px);width:clamp(48px,14vw,65px);background:#123d61ed;border:2px solid #fffc}
 #touch [data-key=Grab]{right:0}
 #touch [data-key=Trick]{right:calc(clamp(48px,14vw,65px) + 10px)}
-#touch :is([data-key=Trick],[data-key=Grab]).pressed{background:var(--red);font-size:22px}
+#touch :is([data-key=Trick],[data-key=Grab]).pressed{background:var(--red)}
 .play-guide{display:grid;grid-template-columns:1fr 1fr;gap:28px}
 .play-guide table{width:100%;border-collapse:collapse;font-size:16px;text-align:left}
 .play-guide td,.play-guide th{border-bottom:1px solid #08264929;padding:7px 4px}
@@ -83,7 +86,7 @@
   #hud:has(#aerial:not([hidden])) #combo{display:none}
 }
 @media(max-height:500px){
-  #touch button[data-key=Trick],#touch button[data-key=Grab]{width:49px;bottom:calc(100% + 6px)}
+  #touch button[data-key=Trick],#touch button[data-key=Grab]{width:49px;bottom:calc(100% + 6px);font-size:14px}
   #touch [data-key=Trick]{right:56px}
   #aerial,.free:not(.on-lift) #prompts{bottom:90px}
   #combo{bottom:144px}
