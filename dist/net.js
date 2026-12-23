@@ -29,10 +29,22 @@ const round=(v,d=100)=>Math.round(v*d)/d;
 const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 const lerp=(a,b,t)=>a+(b-a)*t;
 const angle=(a,b,t)=>a+wrap(b-a)*t;
+const poseMin={grind:0,slide:-1,press:-1,balance:-1,tweak:-1,stance:0,landing:0,rebound:0,charge:0,spot:0,pop:0,wind:-1};
 const numeric=['x','z','alt','speed','edge','tuck','brake','air','spin','flip','cork','grip','crash','lt','stride'];
+const continuous=[...numeric,...Object.keys(poseMin)];
 // How a rider is moving themselves along: skating, a board's scoot, or walking uphill.
 const GAITS=['skate','scoot','walk'];
 const angular=['yaw','heading'];
+
+// Older clients omit these poses. A missing or malformed value is neutral.
+function poseState(data){
+  const pose={switchStance:+(data.switchStance===true||data.switchStance===1)};
+  for(const k in poseMin){
+    const v=k==='charge'?data.chargePose??data.charge:data[k];
+    pose[k]=Number.isFinite(v)?round(Math.max(poseMin[k],Math.min(1,v))):0;
+  }
+  return pose;
+}
 
 // One message describes the rider fully, so a late joiner never waits for a
 // separate hello and a dropped packet never leaves a stale name or board.
@@ -45,7 +57,8 @@ export function snapshot(run,resort,name,said=null){
     x:round(run.x),z:round(run.z),alt:round(run.altitude),yaw:round(run.yaw,1000),heading:round(run.heading??run.yaw,1000),
     speed:round(run.speed),edge:round(run.edge??run.turn),tuck:round(run.tuck),brake:round(run.brakeAmount??+run.brake),
     air:round(run.air),spin:round(run.spin,1000),flip:round(run.flip,1000),cork:round(run.cork||0,1000),grip:round(run.grip||0),
-    crash:round(run.crash),stride:round(run.stride||0),ga:run.gait||'',gd:run.grabDir||'',td:run.trickDir||'',l:lift,lt:round(run.ride?.t||0,10000),...shout};
+    crash:round(run.crash),stride:round(run.stride||0),ga:run.gait||'',gd:run.grabDir||'',td:run.trickDir||'',l:lift,lt:round(run.ride?.t||0,10000),
+    ...poseState(run),...shout};
 }
 
 // Where a friend is on the map: a lift rider is where their chair is, not where they boarded.
@@ -73,8 +86,15 @@ export function blend(samples,at){
   const out={...b};
   // Lift rides and respawns jump; never slide a rider across the mountain.
   if(a.l!==b.l || Math.hypot(b.x-a.x,b.z-a.z)>60)return out;
-  for(const k of numeric)out[k]=lerp(a[k],b[k],t);
+  for(const k of continuous)out[k]=lerp(a[k]??0,b[k]??0,t);
   for(const k of angular)out[k]=angle(a[k],b[k],t);
+  // Landing clears the turn counters. Express the last airborne pose in
+  // the new stance and finish the small remaining angle without rewinding.
+  if(a.spin&&!b.spin){
+    const spin=a.spin+((a.switchStance||0)-(b.switchStance||0))*.5;
+    out.spin=(spin-Math.round(spin))*(1-t);
+  }
+  if(a.flip&&!b.flip)out.flip=(a.flip-Math.round(a.flip))*(1-t);
   return out;
 }
 
@@ -187,7 +207,7 @@ export class Crew {
     }
     rider.seq=seq;
     if(rider.resort){
-      const sample={at:now};
+      const sample={at:now,...poseState(data)};
       for(const k of [...numeric,...angular])sample[k]=Number.isFinite(data[k])?data[k]:0;
       sample.l=Number.isInteger(data.l)?data.l:-1;
       // Only directions the rider model can pose. Anything else is neutral.

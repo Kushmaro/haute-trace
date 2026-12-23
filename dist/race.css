@@ -12,8 +12,10 @@
 #callout{font:400 clamp(2.6rem,6.1vw,6.4rem)/1.2 var(--d);letter-spacing:.018em;transform:skew(-9deg);display:block;text-transform:uppercase;color:var(--paper);text-shadow:0 .055em var(--ink),0 0 25px #0e2e5888}
 #sub{font-size:clamp(14px,1.3vw,20px);color:var(--paper);background:var(--ink);display:inline-block;padding:6px 15px;border-radius:3px;margin-top:8px}
 #sub:empty,#combo:empty{display:none}
+#hud:has(#callout:not(:empty),#aerial:not([hidden])) #coach{display:none}
 #messages.notice{top:29%}
 .notice #callout{font-size:clamp(1.7rem,3.8vw,4rem);text-shadow:0 .06em var(--ink),0 0 .25em #082649;background:none}
+.notice.long #callout{font-size:clamp(1.25rem,2.7vw,2.8rem);text-wrap:balance}
 #speedometer,#combo{position:absolute;bottom:var(--pad);left:var(--pad);color:var(--paper);background:#082649eb;padding:10px 24px;min-width:142px;transform:skew(-8deg);border-radius:4px;overflow:hidden}
 #speedometer strong{font:400 clamp(40px,4vw,70px)/1.2 var(--d)}
 #speedometer small{display:inline;padding-left:9px}
@@ -63,10 +65,13 @@
 #charge{bottom:8px;height:4px}
 #aerial{position:absolute;bottom:var(--pad);left:50%;transform:translateX(-50%) skewX(-6deg);display:flex;align-items:center;padding:9px 16px;gap:14px;color:var(--paper);font:400 clamp(18px,2.1vw,30px) var(--d);white-space:nowrap;text-transform:uppercase;background:#082649ed;border-radius:4px}
 #aerial b{font:800 .75em Barlow,sans-serif;color:#ffd069}
-#touch button[data-key=Trick],#touch button[data-key=Grab]{position:absolute;bottom:calc(100% + 13px);width:clamp(48px,14vw,65px);background:#123d61ed;border:2px solid #fffc}
+#balance{position:absolute;bottom:100%;left:5%;width:90%;height:6px;border-radius:4px;background:linear-gradient(90deg,#ff512d,#ffcf67 20%,#68e4c3 40% 60%,#ffcf67 80%,#ff512d);box-shadow:0 0 0 2px var(--ink)}
+#balance::after{content:"";position:absolute;top:-5px;left:var(--lean);transform:translateX(-50%);width:5px;height:16px;background:white;box-shadow:0 0 0 2px var(--ink);border-radius:3px}
+#touch button:is([data-key=Trick],[data-key=Grab],[data-key=Grind]){position:absolute;bottom:calc(100% + 13px);width:clamp(48px,14vw,65px);background:#123d61ed;border:2px solid #fffc}
+#touch [data-key=Grind]{left:50%;transform:translateX(-50%)}
 #touch [data-key=Grab]{right:0}
 #touch [data-key=Trick]{right:calc(clamp(48px,14vw,65px) + 10px)}
-#touch :is([data-key=Trick],[data-key=Grab]).pressed{background:var(--red)}
+#touch :is([data-key=Trick],[data-key=Grab],[data-key=Grind]).pressed{background:var(--red)}
 .play-guide{display:grid;grid-template-columns:1fr 1fr;gap:28px}
 .play-guide table{width:100%;border-collapse:collapse;font-size:16px;text-align:left}
 .play-guide td,.play-guide th{border-bottom:1px solid #08264929;padding:7px 4px}
@@ -85,9 +90,15 @@
   .free:not(.on-lift) #prompts{bottom:calc(196px + env(safe-area-inset-bottom))}
   #hud:has(#aerial:not([hidden])) #combo{display:none}
 }
+@media(max-width:600px){
+  #aerial{top:max(30%,calc(228px + env(safe-area-inset-top)));bottom:auto;width:max-content;text-align:center;padding:7px 12px;gap:10px}
+  #messages.notice{top:max(29%,calc(222px + env(safe-area-inset-top)))}
+  #hud:has(#aerial:not([hidden])) #messages.notice{display:none}
+}
 @media(max-height:500px){
-  #touch button[data-key=Trick],#touch button[data-key=Grab]{width:49px;bottom:calc(100% + 6px);font-size:14px}
+  #touch button:is([data-key=Trick],[data-key=Grab],[data-key=Grind]){width:49px;bottom:calc(100% + 6px);font-size:14px}
   #touch [data-key=Trick]{right:56px}
-  #aerial,.free:not(.on-lift) #prompts{bottom:90px}
+  #aerial{bottom:14px;top:auto;max-width:42%;font-size:15px;gap:8px;padding:7px 11px;text-align:center}
+  .free:not(.on-lift) #prompts{bottom:90px}
   #combo{bottom:144px}
 }

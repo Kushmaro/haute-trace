@@ -35,6 +35,14 @@ test('ghost waits for two samples and never unwinds completed tricks', () => {
   assert.equal(pose.flip, 0);
 });
 
+test('a ghost rides out a 540 switch without rewinding through the landing',()=>{
+  const course=makeCourse(0),samples=[];
+  const run={time:0,s:5,offset:0,turn:0,tuck:0,air:.1,spin:1.5,flip:0};
+  record(samples,run);
+  record(samples,{...run,time:.1,s:7,air:0,spin:0,switchStance:true});
+  assert.equal(playback(samples,.05,course).spin,.5);
+});
+
 test('each trail regenerates the same gates, ramps and hazards', () => {
   for (const index of trails.keys()) {
     const a = makeCourse(index), b = makeCourse(index);

@@ -63,7 +63,8 @@ export class MountainAudio {
     return { source, filter, gain: gain.gain };
   }
 
-  update({ speed, turn = 0, air = 0, brake, board, active, ride, powder, party = 0, carve = false }) {
+  update({ speed, turn = 0, air = 0, brake, board, active, ride, powder, party = 0, carve = false,
+    grind = '', slide = 0, balance = 0 }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     if (!active || this.muted) {
@@ -79,6 +80,7 @@ export class MountainAudio {
     }
     this.active = true;
     this.ride = ride;
+    this.powder = powder;
     this.peak = air > 0 ? Math.max(this.peak || 0, air) : 0;
     const v = ride ? 6 : Math.min(40, Math.abs(speed));
     const fast = rush(v, 22), gale = rush(v, 28);
@@ -96,8 +98,29 @@ export class MountainAudio {
       layer.gain.setTargetAtTime(hiss * (1 + pulse), t, 0.07);
     }
 
-    // Separate the broad wash of displaced snow from the sharper loaded edge.
+    // The same contact layers change material as the base meets a rail or box.
     const contact = air > 0 || ride ? 0 : Math.min(1, v / 9);
+    if (!contact) grind = '';
+    const metal = grind === 'rail';
+    if (grind !== (this.grind || '')) {
+      this.grind = grind;
+      this.snow.filter.Q.setTargetAtTime(metal ? 2.4 : 0.65, t, 0.012);
+      this.edge.filter.Q.setTargetAtTime(metal ? 13 : grind ? 1.6 : 0.65, t, 0.012);
+      if (grind) this.play(grind, contact);
+    }
+    if (grind) {
+      // The steel tube rings above the scrape. A plastic top has a lower,
+      // wider rasp. Loading an edge adds chatter as the rider tips off-centre.
+      const load = Math.abs(balance), across = Math.abs(slide);
+      const rattle = 1 + (0.08 + 0.17*load)*(Math.sin(t*68) + 0.55*Math.sin(t*103));
+      this.snow.filter.frequency.setTargetAtTime((metal ? 440 : 240) + 17*v + 110*across, t, 0.022);
+      this.edge.filter.frequency.setTargetAtTime((metal ? 1970 : 780) + 30*v + 320*across + 70*rattle, t, 0.018);
+      this.snow.gain.setTargetAtTime(contact * (metal ? 0.32 : 0.19) * rattle, t, 0.012);
+      this.edge.gain.setTargetAtTime(contact * (metal ? 0.37 : 0.09) * (1 + load + 0.35*across) * rattle, t, 0.012);
+      this.pan.pan.setTargetAtTime(0.35*balance - 0.17*slide, t, 0.025);
+      return this.party(party, t);
+    }
+    // Separate the broad wash of displaced snow from the sharper loaded edge.
     const cut = Math.min(1, Math.abs(turn) + (brake ? 0.9 : 0));
     // A carve is a clean, steady hiss; a skid chatters and scrapes higher.
     const chatter = carve ? 1 : 1 + cut * (0.1*Math.sin(t*47) + 0.08*Math.sin(t*71));
@@ -163,7 +186,7 @@ export class MountainAudio {
     source.stop(at + 0.06);
   }
 
-  play(name) {
+  play(name, strength) {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
     const voice = (hz, end, volume, duration, delay = 0, noise = false) => {
@@ -190,9 +213,16 @@ export class MountainAudio {
       source.onended = () => this.voices.delete(source);
       source.stop(t + duration);
     };
+    if (name === 'rail' || name === 'box') {
+      const metal = name === 'rail', hit = strength ?? 1;
+      voice(metal ? 570 : 245, metal ? 510 : 110, 0.1*hit, 0.11);
+      voice(metal ? 3200 : 1400, 630, 0.36*hit, 0.09, 0, true);
+      if (metal) voice(1620, 1580, 0.047*hit, 0.19);
+    }
     if (name === 'jump') {
-      voice(420, 120, 0.38, 0.15, 0, true);
-      voice(1650, 4800, 0.31, 0.42, 0, true);
+      voice(160, 83, 0.09, 0.08);
+      voice(this.grind ? 2400 : 740, 180, 0.32, 0.13, 0, true);
+      voice(1050, 3900, 0.19, 0.32, 0.018, true);
     }
     if (name === 'miss') voice(330, 165, 0.12, 0.26);
     // A hand bell on the fun course: a bright strike with inharmonic partials.
@@ -207,12 +237,12 @@ export class MountainAudio {
       voice(170, 80, 0.15, 0.08, 0.12);
       voice(900, 400, 0.05, 0.06, 0, true);
     }
-    if ((name === 'land' && !this.ride) || name === 'crash' || name === 'trick') {
+    if ((name === 'land' && !this.ride) || name === 'crash') {
       const crash = name === 'crash';
-      const impact = crash ? 1.45 : 0.62 + 0.16*Math.min(3, this.peak || 0);
-      voice(125, 43, 0.21*impact, 0.22);
-      voice(740, 175, 0.38*impact, 0.28, 0, true);
-      voice(crash ? 2900 : 2100, 370, 0.39*impact, crash ? 1.25 : 0.47, 0, true);
+      const impact = crash ? 1.45 : 0.32 + 0.83*(strength ?? Math.min(1, 0.34 + 0.2*(this.peak || 0)));
+      voice(125, 43, 0.21*impact, 0.12 + 0.09*impact);
+      voice(this.powder ? 490 : 740, 175, 0.38*impact, 0.28, 0, true);
+      voice(crash ? 2900 : this.powder ? 1100 : 2100, 370, 0.39*impact, crash ? 1.25 : 0.2 + 0.27*impact, 0.012, true);
     }
     chimes[name]?.forEach((hz, i) => {
       const short = name === 'click' || name === 'count';
