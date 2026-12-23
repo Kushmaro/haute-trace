@@ -11,16 +11,35 @@ import { clamp } from './course.js';
 const size=400, rings=phone?6:8;   // 20 m tiles out to 2.6 or 3.4 km, then horizon strips
 const {floor,cos,sin,hypot}=Math;
 
+// Where a triangle straddles two runs, its texture coordinates can turn
+// inside out, or jump hundreds of metres in one cell. Fade the grooming
+// at all three corners so adjacent triangles also ease into worn snow.
+export function groomingMask(piste,faces,step){
+  const mask=new Float32Array(piste.length/4).fill(1);
+  for(let i=0;i<faces.length;i+=3){
+    const a=faces[i]*4,b=faces[i+1]*4,c=faces[i+2]*4;
+    if(!(piste[a+2]||piste[b+2]||piste[c+2]))continue;
+    const x=piste[b]-piste[a],y=piste[b+1]-piste[a+1];
+    const u=piste[c]-piste[a],v=piste[c+1]-piste[a+1];
+    const area=(x*v-y*u)/(step*step);
+    const perimeter2=x*x+y*y+u*u+v*v+(x-u)**2+(y-v)**2;
+    const strain=Math.max(Math.abs(area-1),perimeter2/(4*step*step)-1);
+    const weight=1-T.MathUtils.smoothstep(strain,.2,.65);
+    if(weight<1)for(let k=i;k<i+3;k++)mask[faces[k]]=Math.min(mask[faces[k]],weight);
+  }
+  return mask;
+}
+
 // Near tiles subdivide the same 20 m height cells as distant tiles.
 // Both resolutions meet at every edge without skirts or vertical seams.
 function terrainTile(world,shadeAt,left,top,step,edge=-1){
   const horizon=edge>=0;
   const n=horizon?261:size/step+1, rows=horizon?65:n;
-  const verts=new Float32Array(n*rows*3), uv=new Float32Array(n*rows*2);
+  const verts=new Float32Array(n*rows*3), sunlight=new Float32Array(n*rows);
   const tints=new Float32Array(n*rows*3), normals=new Float32Array(n*rows*3);
   const piste=new Float32Array(n*rows*4);
   const faces=new Uint16Array((n-1)*(rows-1)*6);
-  const snow=new T.Color(0xf8fbff), shade=new T.Color(0xb6cde3), blue=new T.Color(0x759bc9);
+  const snow=new T.Color(0xf5faff), shade=new T.Color(0xb6cde3);
   const tint=new T.Color(), height=world.ground, near=!horizon&&step<20;
   // Loose snow above the elevation model (groomed pistes sit lower). Far tiles
   // sample it at their 20 m vertices; near tiles everywhere, except along their
@@ -48,7 +67,7 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
     }
     const y=height(x,z)+loose[k];
     verts[k*3]=x;verts[k*3+1]=y;verts[k*3+2]=z;
-    uv[k*2]=x/13;uv[k*2+1]=z/13;
+    sunlight[k]=1-shadeAt(x,z,y);
     let dx=(height(x-6,z)-height(x+6,z))/12,dz=(height(x,z-6)-height(x,z+6))/12;
     if(near){dx+=(i>0&&i<n-1?loose[k-1]-loose[k+1]:0)/(2*step);dz+=(j>0&&j<rows-1?loose[k-n]-loose[k+n]:0)/(2*step);}
     const inv=1/Math.sqrt(1+dx*dx+dz*dz);
@@ -61,7 +80,9 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
         const width=world.pisteWidth(path,x,z);
         powder*=clamp((path.distance-width+3)/5,.08,1);
         piste[4*k]=(x-path.x)*cos(path.yaw)+(z-path.z)*sin(path.yaw);
-        piste[4*k+1]=path.along;
+        // Continue the grooming beyond endpoints instead of collapsing
+        // an entire apron to one horizontal line in the texture.
+        piste[4*k+1]=path.along+(x-path.x)*sin(path.yaw)-(z-path.z)*cos(path.yaw);
         const surface=path.piste.surface;
         const texture=surface==='mogul'?-1:surface==='backcountry'?0:1;
         piste[4*k+2]=texture*clamp((width-path.distance+1)/4,0,1);
@@ -69,7 +90,9 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
       if(powder>.2 && world.area(x,z))powder=.10;
     }
     piste[4*k+3]=world.water(x,z)?-1:clamp((.91-inv)*3.3+noise*.27,0,1)*powder*1.46;
-    tint.copy(snow).lerp(shade,powder*.61).lerp(blue,shadeAt(x,z,y)*.83).toArray(tints,k*3);
+    // Glacial bowls receive less bounced light than exposed crests.
+    const bowl=(height(x-70,z)+height(x+70,z)+height(x,z-70)+height(x,z+70)-4*y)/135;
+    tint.copy(snow).lerp(shade,powder*.49).multiplyScalar(1-clamp(bowl,-.3,1)*.31).toArray(tints,k*3);
     if(i<n-1 && j<rows-1){
       faces[f++]=k;faces[f++]=k+n;faces[f++]=k+1;
       faces[f++]=k+1;faces[f++]=k+n;faces[f++]=k+n+1;
@@ -80,7 +103,8 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
   geo.setAttribute('position',new T.BufferAttribute(verts,3));
   geo.setAttribute('normal',new T.BufferAttribute(normals,3));
   geo.setAttribute('color',new T.BufferAttribute(tints,3));
-  geo.setAttribute('uv',new T.BufferAttribute(uv,2));
+  geo.setAttribute('sunlight',new T.BufferAttribute(sunlight,1));
+  geo.setAttribute('grooming',new T.BufferAttribute(near?groomingMask(piste,faces,step):new Float32Array(n*rows),1));
   geo.setIndex(new T.BufferAttribute(faces,1));
   return geo;
 }
@@ -174,12 +198,12 @@ function markers(world,scene){
 
 // The real terrain parks, drawn at 1 m along and 1.5 m across so kickers,
 // rollers and banked turns keep their shape. One mesh per park.
-function parks(world,scene,noise,shade){
+function parks(world,scene,noise,shade,shadeAt){
   const surface=alpineSnow(noise,shade);
   surface.polygonOffset=true;surface.polygonOffsetFactor=-1;surface.polygonOffsetUnits=-2;
   for(const piste of world.parks||[]){
     const {points:p,at,length,width}=piste, w=width+2, cols=Math.ceil(2*w/1.5)+1, rows=Math.floor(length)+1;
-    const verts=new Float32Array(rows*cols*3), uv=new Float32Array(rows*cols*2), tints=new Float32Array(rows*cols*3);
+    const verts=new Float32Array(rows*cols*3), sunlight=new Float32Array(rows*cols), tints=new Float32Array(rows*cols*3);
     const marks=new Float32Array(rows*cols*4), faces=new Uint32Array((rows-1)*(cols-1)*6);
     let seg=1;
     for(let r=0,k=0,f=0;r<rows;r++){
@@ -190,7 +214,7 @@ function parks(world,scene,noise,shade){
       for(let c=0;c<cols;c++,k++){
         const across=-w+c*2*w/(cols-1), x=cx+across*cos(yaw), z=cz+across*sin(yaw);
         verts.set([x,world.surface(x,z)+.04,z],k*3);
-        uv.set([x/13,z/13],k*2);
+        sunlight[k]=1-shadeAt(x,z,verts[k*3+1]);
         tints.set([.97,.98,1],k*3);
         marks.set([across,s,clamp((width-Math.abs(across)+1)/4,0,1),0],k*4);
         if(r<rows-1&&c<cols-1)faces.set([k,k+cols,k+1,k+1,k+cols,k+cols+1],(f++)*6);
@@ -200,7 +224,8 @@ function parks(world,scene,noise,shade){
     geo.setAttribute('piste',new T.BufferAttribute(marks,4));
     geo.setAttribute('position',new T.BufferAttribute(verts,3));
     geo.setAttribute('color',new T.BufferAttribute(tints,3));
-    geo.setAttribute('uv',new T.BufferAttribute(uv,2));
+    geo.setAttribute('sunlight',new T.BufferAttribute(sunlight,1));
+    geo.setAttribute('grooming',new T.BufferAttribute(new Float32Array(rows*cols).fill(1),1));
     geo.setIndex(new T.BufferAttribute(faces,1));
     geo.computeVertexNormals();
     const mesh=new T.Mesh(geo,surface);
@@ -210,11 +235,12 @@ function parks(world,scene,noise,shade){
 }
 
 export function buildTerrain(world,scene,noise,light){
-  const shade=snowShade(light), models=makeScenery(),land=createLandscape(world,scene,models,shade);
+  const shade=snowShade(light), shadeAt=reliefShadows(world,light), models=makeScenery();
+  const land=createLandscape(world,scene,models,shade,shadeAt);
   const lifts=buildLifts(world,scene,models), posts=markers(world,scene), venues=createVenues(world,scene);
-  const tiles=new Map(), material=alpineSnow(noise,shade), shadeAt=reliefShadows(world,light);
+  const tiles=new Map(), material=alpineSnow(noise,shade);
   material.addEventListener('dispose',()=>shade.map.dispose());
-  parks(world,scene,noise,shade);
+  parks(world,scene,noise,shade,shadeAt);
   let ix,iz;
   function refresh(){
     const keep=new Set();

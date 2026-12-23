@@ -137,7 +137,7 @@ export function snowShade(light){
   };
 }
 
-export function createLandscape(world,scene,models,shade) {
+export function createLandscape(world,scene,models,shade,shadeAt) {
   const material=new T.MeshLambertMaterial({vertexColors:true});
   const batches={}, matrix=new T.Matrix4();
   const budgets=phone?{pine:[140,860,3500],fir:[182,1120,4400],rock:[110,390,310],
@@ -220,6 +220,9 @@ export function createLandscape(world,scene,models,shade) {
     const start=performance.now();
     while(!construct(v) && performance.now()-start<2){}
   }
+  // Give distant foliage and outcrops the same cool ridge shadows as
+  // the ground below. Treetops can extend past a shadow boundary.
+  const tint=new T.Color();
   const nearby=[];
   // What you would hit at (x,z) flying at height y: its top and kind, or null.
   // What stops you at a point, if you are lower than its top. obstacle(x,z)
@@ -291,6 +294,8 @@ export function createLandscape(world,scene,models,shade) {
         const height=stretch(p);
         const lean=cliff?.22*Math.cos(p.z):0;
         matrix.set(c,0,s,p.x, lean*c,p.scale*height,-lean*s,p.y-.08, -s,0,c,p.z, 0,0,0,1);
+        const dim=shadeAt(p.x,p.z,p.y+.6*tops[p.kind]*p.scale);
+        mesh.setColorAt(mesh.count,tint.setRGB(1-.69*dim,1-.49*dim,1-.19*dim));
         mesh.setMatrixAt(mesh.count++,matrix);
         if(d<254**2)shade.stamp(p,d);
         if(d<p.close) nearby.push(p);
@@ -302,6 +307,11 @@ export function createLandscape(world,scene,models,shade) {
         mesh.instanceMatrix.clearUpdateRanges();
         mesh.instanceMatrix.addUpdateRange(0,mesh.count*16);
         mesh.instanceMatrix.needsUpdate=true;
+        if(mesh.instanceColor){
+          mesh.instanceColor.clearUpdateRanges();
+          mesh.instanceColor.addUpdateRange(0,mesh.count*3);
+          mesh.instanceColor.needsUpdate=true;
+        }
       }
     }
   };

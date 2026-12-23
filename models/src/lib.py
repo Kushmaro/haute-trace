@@ -141,7 +141,7 @@ def save(name):
     # All variants share the game origin. Open the library with one complete
     # model in view. The Outliner's eye switches between meshes without
     # moving their origins or disabling them for rendering and export.
-    primary={'lifts':'gondola','trees':'pine','rider_ski':'rider_ski','rider_board':'rider_board'}.get(name)
+    primary={'lifts':'gondola','trees':'pine','rocks':'crag_a','rider_ski':'rider_ski','rider_board':'rider_board'}.get(name)
     if primary:
         focus=bpy.data.objects[primary]
         active(focus)
