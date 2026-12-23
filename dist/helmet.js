@@ -2,7 +2,7 @@ import { clamp } from './course.js';
 
 // Keep the eye on the rider's side of the slope normal. Never rotate it
 // with the skis through a flip or a switch landing. The gaze stays on the exit.
-export function helmetEye(run,y,yaw,grade,rise,reduced,lookPitch=0){
+export function helmetEye(run,y,yaw,grade,rise,reduced,lookPitch=0,deckPitch=grade){
   const {speed,time,air,board}=run;
   const {sin,cos,min,abs,atan2}=Math;
   const moving=min(1,speed/8),edge=(run.edge??run.turn)*moving;
@@ -14,7 +14,9 @@ export function helmetEye(run,y,yaw,grade,rise,reduced,lookPitch=0){
   const height=rise-.16*load-.125*run.tuck-.06*abs(edge)-compression+vibration;
   const lateral=reduced?0:edge*(board?.17:.21)-.065*step+.10*run.balance;
   // Lean over the bindings when glancing down at the tips.
-  const back=(board?.20:.13)+.34*min(0,lookPitch);
+  // Keep the eye ahead of the waist as the deck tips over a lip.
+  // The horizon follows the longer slope to soften each bump.
+  const back=(board?.20:.13)+.34*min(0,lookPitch)-clamp(grade-deckPitch,0,.30)*onSnow;
   const pitch=clamp(grade,-.85,.56)*(.36+.64*onSnow);
   const rear=back*cos(pitch)+height*sin(pitch);
   const x=run.x+cos(yaw)*lateral-sin(yaw)*rear;
@@ -63,7 +65,7 @@ export function poseArms(group,run,eye,lean,aspect,reduced){
       arm.fit();
       continue;
     }
-    const trailing=board?(i?1-run.stance:run.stance):0;
+    const trailing=board?(!!i!==!!run.goofy?1-run.stance:run.stance):0;
     const plant=board?0:s*stride;
     // Keep the grips in the narrower field of a portrait phone.
     const spread=(board?.60:.53)*(1-.55*narrow)+.09*trailing-(.26-.16*narrow)*tuck

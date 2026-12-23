@@ -36,6 +36,7 @@ export function lockRail(run,hit,keys){
   hit.dir=keys.railDir||(Math.abs(run.slide)===1?(run.slide<0?'left':'right'):keys.trickDir||'');
   hit.style=style(run,hit.dir);
   run.clearAir();
+  run.clearPress();
   run.balance=offset;
   run.brake=false;
   run.tuck=run.brakeAmount=0;
@@ -58,7 +59,8 @@ export function rideRail(run,keys,dt){
   run.press+=(end-run.press)*blend;
   // An off-centre catch and a press both pull towards the edge. A short
   // counter-steer recovers balance, while holding it too long tips you off.
-  run.balance+=dt*(run.balance*1.35+(keys.steer||0)*3.25+side*.37+end*.31);
+  run.pressTime=end?run.pressTime+dt:0;
+  run.balance+=dt*(run.balance*(1.35+run.pressDifficulty)+(keys.steer||0)*3.25+side*.37+end*.31);
   if(Math.abs(run.balance)>1)return run.fall();
   const grade=Math.hypot(1,f.pitch);
   run.speed=Math.max(1,run.speed-dt*(9.81*f.pitch/grade+(f.kind==='rail'?.48:.93)));

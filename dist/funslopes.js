@@ -301,6 +301,7 @@ export function funProps(world,scene){
   return (run,dt)=>{
     const out={};
     if(!run.free||run.ride)return out;
+    if(run.rewinding){for(const c of clocks)c.running=null;return out;}
     for(const b of bells){
       const near=(b.x-run.x)**2+(b.z-run.z)**2<2.4**2;
       if(near&&!b.rung&&run.speed>2){b.rung=true;b.phase=1;out.bell=true;}

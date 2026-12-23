@@ -1,14 +1,24 @@
 # Haute Trace
 
-Explore Tignes and Les Arcs in a browser on skis or a snowboard. Free ride starts on Double M in Tignes or Aiguille Rouge in Les Arcs. Open the mountain map to start somewhere else.
+Explore Tignes, Val d’Isère and Les Arcs on skis or a snowboard. Free ride starts on Double M in Tignes, at the Olympique cable car in Val d’Isère or on Aiguille Rouge in Les Arcs.
 
 ## Free ride
 
-Push off, steer through intersections and take any line across the snow. The small map turns with the rider. Coloured lines follow pistes, dashed lines show lifts and yellow dots mark lift bases. Ski within 45 m of a base and press E or tap Ride. Lifts run at an accelerated speed and unload automatically. Press E again to go straight to the top.
+Push off, steer through intersections and take any line across the snow. The small map turns with the rider. Coloured lines follow pistes, dashed lines show lifts and yellow dots mark lift bases. When the lift prompt appears within 45 m of a base, press R or tap Ride. Lifts run at an accelerated speed and unload automatically. Press R again to go straight to the top.
 
 Open the map with M or tap the small map. Zoom, pan or choose a route by name. Tap a village label to select a nearby lift. In Arc 1950, tap the pink Le Hameau des Oursons marker to select the Marmottes chairlift. Look for the hotel name above the building when skiing nearby. During a run, the Lifts tab highlights the nearest base. Choose Go to lift to relocate there, or Resume to keep skiing from your current position.
 
 Choose **Places** on the map, then **Visit** to arrive on snow facing a landmark or an après-ski terrace. The two churches are in Tignes 1800 and Le Lac. In Les Arcs, look for the clock tower in Arc 1950 and the dormer windows of Le Hameau des Oursons. The [Blender models](BUILDINGS.md) use the existing mapped building footprints.
+
+### Tignes ↔ Val d’Isère
+
+Both map tabs show the same mountain. Choose **To Val d’Isère** or **To Tignes** to highlight the crossing. Choose **Go to lift** to start at that station. You can also reach the crossing on snow without changing maps.
+
+- From Le Lac, ride **Tovière** and follow **Creux** down the Val d’Isère side. To return to Val Claret, take **Tommeuses**, follow the short summit connector and turn onto **Henri**.
+- For a longer in-game loop, branch off Creux onto **Edelweiss** and follow **Les Tines** to **Marmottes Express**. Cross the summit to the black **Face de Bellevarde** run and descend to Val village. Ride **Olympique** back up. Follow **Verte** and **Mont Blanc** toward the short connector to Creux and the Tommeuses base.
+- The Val d’Isère map also has the **Fornet** cable car, **Funival** from La Daille and the **Leissières** chair, which you can board at either end.
+
+### Local loops
 
 Try a full loop on Bollin in Tignes or Combettes in Les Arcs. Ride down to the chairlift with the same name, then take it back up. You can stop, turn in place and push over a rise. There is no finish line.
 
@@ -19,6 +29,20 @@ Open **Settings** from the sliders button on the main menu or from the Free Ride
 Press **C** once, tap the camera or press **Y** on a controller for helmet view. Drag across the snow to look around without steering. Hold **[** or **]** on the keyboard or left or right on the D-pad to glance sideways. Release to look ahead. Try it on a chairlift to study the pistes below or inside a gondola to see where you’ll unload. Enclosed lifts share a modelled interior. The underground funicular keeps its tunnel view.
 
 The helmet follows your weight through turns, dips as you absorb a landing and keeps the landing in sight during tricks. Listen for pole plants on skis, the pushing boot on a snowboard and the outside edge biting as you turn. As you accelerate the camera lowers, the field of view widens and the wind builds. The speed display turns yellow at 80 km/h and red at 100 km/h. The system setting for reduced motion disables camera shake, speed-dependent zoom and peripheral blur.
+
+## Snowboard practice
+
+In **Your rider**, choose Regular (left foot first) or Goofy (right foot first). The default all-mountain board balances edge hold and flex. The shorter freestyle twin responds quickly to presses and rides switch easily. The powder board has a wider, raised nose and floats higher at speed in loose snow.
+
+Try the opening stretch of **Double M**. Ride the right shoulder about 150 m from the start to find a side hit. First let the lip do the work, then rewind, hold Space on the approach and release near the crest. On the next pair of rollers, tuck into each face and release at the crest to carry speed over the back. Try the same moves on Aiguille Rouge. The rollers, banks, bumps and side hits are simulated over the mapped mountain.
+
+* **Edge control** — Hold V through a turn to cut an arc. Turn sharply without V to skid. Tap Brake for a speed check or hold Carve and Brake together to sideslip. On a controller, pull the left stick partway back to feather the brake.
+* **Press and butter** — Outside park lines, hold E with ↑ for the nose or ↓ for the tail. On touch, drag Press vertically. On a controller, hold X and move the right stick. Jump off the nose for a nollie.
+* **Balance** — Tap ← or → to keep the white marker in the green. The gold arrow shows which way to correct. Hold a direction to butter over the loaded foot. Use the turn buttons on touch or the left stick on a controller. The target narrows and the rider tips faster over time, even through a 180. Release the press to ride out before the marker reaches either end and you fall.
+* **Landings** — Wind up before takeoff with Q and an arrow. Let go early to slow a spin. As the board comes around, use ← or → to correct the last few degrees. Hold Brake just before impact to absorb a heavy landing.
+* **Repeat a line** — Hold Backspace, the rewind arrow or D-pad up for up to 15 seconds of rider history. Release to continue. Press N to set a marker on snow and Enter to retry from the same position, direction and speed. On a controller use Select and the right stick button. The pause menu also has both actions. A marker lasts for the current Free Ride and can be reused after changing boards.
+
+Rewind rolls back your rider, tricks and score. Other riders keep their own positions. Boarding a lift clears the rewind history. Practice controls are unavailable on lifts and in races. Rewinding cancels the current parallel slalom time.
 
 ## Play locally
 
@@ -33,21 +57,25 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Action | Key |
 | --- | --- |
 | Start from the menu | Enter |
-| Carve left or right | A / D or left / right |
-| Push, tuck or brake | W / S or up / down |
+| Carve left or right | ← / → |
+| Push, tuck or brake | ↑ / ↓ |
 | Skate (skis), scoot (board) or walk uphill | Shift (Skate, Scoot or Walk on a phone) |
 | Lock the edges for a clean carve | Hold V (Carve on a phone) |
-| Board or skip a lift | E on the ground |
+| Sideslip on a board | V + ↓ |
+| Nose or tail press on snow | E + ↑ or ↓, tap ← or → to balance or hold to butter |
+| Rewind in Free Ride | Hold Backspace |
+| Set a session marker / retry | N / Enter |
+| Board or skip a lift | R when the lift prompt is visible |
 | Jump higher | Hold Space, then release |
-| Spin or flip | Z + one or two arrows, hold to extend |
-| Grab | X + one or two arrows, A or D to tweak |
-| 180 to switch | Tap A or D in the air |
-| Grind assist, slides and presses | B + arrows, A or D to balance, Space to pop off |
-| Backflip or frontflip | Q / E while airborne |
+| Spin or flip | Q + one or two arrows, hold to extend |
+| Grab | W + one or two arrows, hold sideways or diagonally to tweak |
+| 180 to switch | Tap ← or → in the air |
+| Grind assist, slides and presses | E + arrows, release E and tap ← or → to balance, Space to pop off |
+| Backflip or frontflip | Q + ↓ / Q + ↑ |
 | Cycle chase, helmet, close and wide views | C |
 | Glance left or right in helmet view | [ / ] or drag |
 | Trail map | M |
-| Recover on the piste | R |
+| Recover on the piste | R without a lift prompt |
 | Pause | Escape or P |
 | Shout to friends | 1 to 4, or the Shout button |
 
@@ -67,7 +95,7 @@ Browsers find each other through public Nostr relays ([Trystero](https://github.
 
 ## Mountain life
 
-Mountain restaurants and bars have signs, parasols, deckchairs and skis in the rack. Music notes on the map mark four [après-ski terraces](VENUES.md#outdoor-après-ski) with DJ sets, lights and dancing crowds. Visit Cocorico at Val Claret or La Folie Douce in Val d’Isère from the Tignes map. Use Places to reach the latter directly, as the Val d’Isère approach is outside the piste extract. The Les Arcs map has La Folie Douce at Arc 1800 and L’Arpette near the park. The music fades as you ride away.
+Mountain restaurants and bars have signs, parasols, deckchairs and skis in the rack. Music notes on the map mark four [après-ski terraces](VENUES.md#outdoor-après-ski) with DJ sets, lights and dancing crowds. Visit Cocorico at Val Claret or ride the Daille gondola to La Folie Douce in Val d’Isère. Both terraces also appear under Places. The Les Arcs map has La Folie Douce at Arc 1800 and L’Arpette near the park. The music fades as you ride away.
 
 The lifts are the real models. Tommeuses is an eight-seat chair, Lanches a four-seat bubble chair and the Grande Motte a 116-person tram that shuttles up and down. Station signs carry the French codes (TSD, TSF, TC, TPH), and riding a lift shows what it is and how long until the top. Other skiers and snowboarders carve down the pistes around you, and people sit on the chairs going up. Phones keep the shorter view distance, and desktops see about a third further. See [MAPS.md](MAPS.md#lift-details) for the lift data.
 
@@ -97,13 +125,13 @@ The bar at the bottom of the screen shows the few keys that matter right now, an
 
 ## Tricks and grabs
 
-Hold Space to build height. While holding it, tap Z + ←, let go of those two keys, then tap X + ↑. Release Space to launch a left 360 with a nose grab. You can also pick moves in the air. Start early enough to land upright. The jump indicator shows your chosen moves and the charge or time in the air.
+Hold Space to build height. While holding it, tap Q + ←, let go of those two keys, then tap W + ↑. Release Space to launch a left 360 with a nose grab. You can also pick moves in the air. Start early enough to land upright. The jump indicator shows your chosen moves and the charge or time in the air.
 
-Use two arrows together for a diagonal. For example, Z + ↑ + → selects a right cork 360. Open **How to play** to see all eight directions for the selected equipment. You can steer and tuck with WASD while choosing moves.
+Use two arrows together for a diagonal. For example, Q + ↑ + → selects a right cork 360. Open **How to play** to see all eight directions for the selected equipment. Release Q, W or E to use the arrows for movement again.
 
-Tap a trick for one rotation. Hold it to add half turns or repeat flips while there is enough airtime. Hold a grab to keep it, change direction to swap hands, and use A or D to tweak it. A 180 or 540 lands switch. Land square to keep your speed and points. Coming down hard or skidding costs both, and landing sideways or upside down loses the combo.
+Tap a trick for one rotation. Hold it to add half turns or repeat flips while there is enough airtime. Hold W to keep a grab and change direction to swap hands. Hold a sideways or diagonal grab to tweak it. A 180 or 540 lands switch. Land square to keep your speed and points. Coming down hard or skidding costs both, and landing sideways or upside down loses the combo.
 
-On **Alpha Park · Jib** or **SPARK · XS boxes**, ride straight down the centre to lock on automatically. Hold B for a wider catch. Add ← or → for a slide, ↑ or ↓ for a nose or tail press, or a diagonal for a noseslide or tailslide. You can also jump on and land a 90 or 270 directly into a slide. Tap A or D to keep the balance marker centred. Ride off the end or tap Space to pop into a trick. Distance and style count once you land on snow.
+On **Alpha Park · Jib** or **SPARK · XS boxes**, ride straight down the centre to lock on automatically. Hold E for a wider catch. Add ← or → for a slide, ↑ or ↓ for a nose or tail press, or a diagonal for a noseslide or tailslide. You can also jump on and land a 90 or 270 directly into a slide. Release E and tap ← or → to keep the balance marker centred. Ride off the end or tap Space to pop into a trick. Distance and style count once you land on snow.
 
 On touch devices, hold Push to get going. Hold Jump and drag Trick or Grab in any direction, then release Jump to take off. Drag Grind on a rail or box line to pick a style. Use the turn buttons to balance and tap Jump to pop off.
 
@@ -125,7 +153,7 @@ Free ride uses [OpenSkiData piste and lift coordinates](MAPS.md) at real scale o
 
 The map uses [building footprints](BUILDINGS.md) and [lake outlines](LAKES.md) from IGN BD TOPO® and [restaurants and bars](VENUES.md) from OpenStreetMap. Near pistes and lifts, the 3D walls follow the mapped outlines, including gaps between wings. Estimated piste widths narrow at walls along village streets such as those in Arc 1950. The game omits building sections that block a mapped centreline or lift access. Snow cover, forests, rock formations, façades, lift equipment and travel times are simulated. The [Perce-Neige funicular in Tignes runs in a tunnel](https://etf.fr/mobilite-ferroviaire/a-2-800-metres-daltitude-etf-est-intervenue-dans-le-tunnel-du-funiculaire-perce-neige-de-tignes/). Its cab view uses a modelled interior and interpolates altitude between the stations.
 
-The data is a snapshot for play. For navigation and current conditions consult the official [Tignes](https://www.tignes.net/ski/domaine-skiable/plan-des-pistes) and [Les Arcs](https://www.lesarcs.com/fr/guide-pratique-les-arcs/domaines-et-remontees-mecaniques) maps.
+The data is a snapshot for play. For navigation and current conditions consult the official [Tignes](https://www.tignes.net/ski/domaine-skiable/plan-des-pistes), [Val d’Isère](https://www.valdisere.com/live/plan-des-pistes/) and [Les Arcs](https://www.lesarcs.com/fr/guide-pratique-les-arcs/domaines-et-remontees-mecaniques) maps.
 
 ## Assets
 

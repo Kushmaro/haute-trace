@@ -19,9 +19,11 @@ export function gamepad(pad,previousButtons=0){
   const brake=held(1)||y>.45,grind=held(2);
   const input={
     steer,tuck:y<-.45&&!brake,brake,boost:held(10),carve:held(4)||held(5),
+    brakePressure:brake?(held(1)?1:Math.min(1,(y-.35)/.65)):0,
     jump:held(0),grind,railDir:grind&&!grab?dir:'',flip:0,tweak:+held(5)-held(4),
     trick:!!dir&&!grab&&!grind,trickDir:grab||grind?'':dir,
     grab,grabDir:grab ? dir||(left&&right?'up':left?'left':'right') : ''
   };
-  return {input,buttons,pause:tapped(9),camera:tapped(3),recover:tapped(13),glance:+held(15)-held(14)};
+  return {input,buttons,pause:tapped(9),camera:tapped(3),recover:tapped(13),glance:+held(15)-held(14),
+    rewind:held(12),mark:tapped(8),retry:tapped(11)};
 }

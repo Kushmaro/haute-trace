@@ -12,8 +12,9 @@ import { signView } from './sign-view.js';
 import { driftScale } from './snow-conditions.js';
 import { parkSigns } from './park-signs.js';
 import { freestyleLines } from './park-view.js';
+import { tileSize as size } from './terrain-features.js';
 
-const size=400, nearStep=4, rings=phone?6:8;   // 20 m tiles out to 2.6 or 3.4 km, then horizon strips
+const nearStep=4, rings=phone?6:8;   // 20 m tiles out to 2.6 or 3.4 km, then horizon strips
 const {floor,cos,sin,hypot}=Math;
 
 // Where a triangle straddles two runs, its texture coordinates can turn
@@ -46,11 +47,66 @@ function drift(x,z,loose){
 }
 
 // Sample the same diagonal as the terrain triangles under the skis.
-export function driftHeight(field,u,v){
-  const n=Math.sqrt(field.length), i=floor(u),j=floor(v),k=i+n*j;
+export function driftHeight(field,u,v,n=Math.sqrt(field.length)){
+  const i=floor(u),j=floor(v),k=i+n*j;
   const a=u-i,b=v-j;
   return a+b<=1?field[k]*(1-a-b)+field[k+1]*a+field[k+n]*b:
     field[k+n+1]*(a+b-1)+field[k+n]*(1-a)+field[k+1]*(1-b);
+}
+
+// Refine only the cells beneath snow formations, down to 1 m. Midpoints
+// inherit the same drift, lighting and texture coordinates as their original
+// triangle. Keep the regular vertices first for driftHeight under the rider.
+function shapeTerrain(geo,world,left,top,n,forms){
+  const cells=new Uint8Array((n-1)**2);
+  for(const p of forms){
+    const r=p.radius;
+    for(let j=floor((p.z-top-r)/nearStep);j<=(p.z-top+r)/nearStep;j++)
+      for(let i=floor((p.x-left-r)/nearStep);i<=(p.x-left+r)/nearStep;i++)cells[i+j*(n-1)]=1;
+  }
+  const edges=new Map(), pairs=[], faces=[], base=geo.index.array;
+  function midpoint(a,b){
+    const key=Math.min(a,b)*(size+1)**2+Math.max(a,b);
+    if(edges.has(key))return edges.get(key);
+    const k=n*n+pairs.length/2;
+    edges.set(key,k);
+    pairs.push(a,b);
+    return k;
+  }
+  function split(a,b,c,depth){
+    if(!depth){faces.push(a,b,c);return;}
+    const u=midpoint(a,b),v=midpoint(b,c),w=midpoint(c,a);
+    split(a,u,w,depth-1);split(u,b,v,depth-1);
+    split(w,v,c,depth-1);split(u,v,w,depth-1);
+  }
+  for(let i=0;i<base.length;i+=3)split(base[i],base[i+1],base[i+2],cells[floor(i/6)]*2);
+  geo.setIndex(faces);
+  for(const [name,{array,itemSize:w}] of Object.entries(geo.attributes)){
+    const values=new Float32Array(array.length+w*pairs.length/2);
+    values.set(array);
+    for(let i=0,k=array.length;i<pairs.length;i+=2){
+      for(let j=0;j<w;j++)values[k++]=(values[pairs[i]*w+j]+values[pairs[i+1]*w+j])*.5;
+    }
+    geo.setAttribute(name,new T.BufferAttribute(values,w));
+  }
+  const {position,normal,color,piste}=geo.attributes,relief=world.relief;
+  for(let k=0;k<position.count;k++){
+    const x=position.getX(k),z=position.getZ(k),height=relief(x,z);
+    if(!height)continue;
+    const y=position.getY(k)+height;
+    position.setY(k,y+(world.surface(x,z)-y)*T.MathUtils.smoothstep(height,0,.1));
+    const dx=relief(x-.5,z)-relief(x+.5,z),dz=relief(x,z-.5)-relief(x,z+.5);
+    const nx=normal.getX(k)/normal.getY(k)+dx;
+    const nz=normal.getZ(k)/normal.getY(k)+dz;
+    const inv=1/Math.sqrt(1+nx*nx+nz*nz);
+    normal.setXYZ(k,nx*inv,inv,nz*inv);
+    // Wind softens the grooming over ridges. The sides see less reflected
+    // light from the snow than the crest, especially on an overcast slope.
+    const wind=T.MathUtils.smoothstep(height,.015,.44);
+    const flank=T.MathUtils.smoothstep(Math.sqrt(dx*dx+dz*dz),.025,.284);
+    if(piste.getZ(k)>0)piste.setZ(k,piste.getZ(k)*(1-.83*wind));
+    color.setXYZ(k,color.getX(k)*(1-.53*flank),color.getY(k)*(1-.39*flank),color.getZ(k)*(1-.21*flank));
+  }
 }
 
 // Near tiles subdivide the same 20 m height cells as distant tiles.
@@ -152,6 +208,8 @@ export function terrainTile(world,shadeAt,left,top,step,edge=-1){
   geo.setAttribute('drift',new T.BufferAttribute(banks,1));
   geo.setAttribute('grooming',new T.BufferAttribute(near?groomingMask(piste,faces,step):new Float32Array(n*rows),1));
   geo.setIndex(new T.BufferAttribute(faces,1));
+  const forms=near&&step===nearStep&&world.landforms?.(left,top);
+  if(forms)shapeTerrain(geo,world,left,top,n,forms);
   return geo;
 }
 
@@ -180,7 +238,7 @@ function markers(world,scene){
           if(edge<2)continue;
           const u=px+dx*edge,v=pz+dz*edge;
           if(world.parkAt(u,v)||signs.occupied(u,v))continue;
-          points.push({x:u,z:v,y:piste.park?world.surface(u,v):world.ground(u,v),piste,right:side===1});
+          points.push({x:u,z:v,y:world.surface(u,v),piste,right:side===1});
         }
       }
       s+=len;
@@ -302,7 +360,9 @@ export function buildTerrain(world,scene,noise,light){
   }
   update.driftAt=(x,z)=>{
     const a=floor(x/size),b=floor(z/size),tile=tiles.get(a+','+b+',true');
-    return tile?driftScale(shade.session.value)*driftHeight(tile.geometry.attributes.drift.array,(x-a*size)/nearStep,(z-b*size)/nearStep):0;
+    if(!tile)return 0;
+    const grid=tile.geometry.attributes.drift.array;
+    return driftScale(shade.session.value)*driftHeight(grid,(x-a*size)/nearStep,(z-b*size)/nearStep,size/nearStep+1);
   };
   return update;
 }

@@ -84,7 +84,7 @@
           <span><svg><use href="#map"/></svg> Map</span>
         </button>
         <div id="prompts">
-          <button id="board-lift" hidden><kbd>E</kbd><span id="board-label"></span></button>
+          <button id="board-lift" aria-keyshortcuts="R" hidden><kbd>R</kbd><span id="board-label"></span></button>
           <button id="push"><kbd>↑</kbd> Push off</button>
         </div>
         <div id="stats">
@@ -94,27 +94,34 @@
         </div>
         <div id="progress"><div id="distance"></div></div>
         <div id="messages"><strong id="callout"></strong><small id="sub"></small></div>
-        <div id="speedometer"><strong id="speed">0</strong><small>km/h</small><div id="charge"></div></div>
-        <div id="aerial" hidden><span id="move"></span><b id="hang"></b><i id="balance" hidden></i></div>
+        <div id="speedometer"><strong id="speed">0</strong><small>km/h</small><div id="charge"></div><span id="edge-label"></span></div>
+        <div id="scrub" hidden><span>Rewind</span><b id="rewound"></b><i></i></div>
+        <div id="aerial" hidden>
+          <span id="move"></span><b id="hang"></b>
+          <i id="balance" role="meter" aria-label="Balance" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0" hidden><span></span></i>
+        </div>
         <div id="combo"></div>
-        <div id="hints"><kbd>←</kbd><kbd>→</kbd> Carve <kbd>Space</kbd> Jump <kbd>Z</kbd> + arrows Trick <kbd>X</kbd> + arrows Grab</div>
+        <div id="hints"><kbd>←</kbd><kbd>→</kbd> Carve <kbd>Space</kbd> Jump <kbd>Q</kbd> + arrows Trick <kbd>W</kbd> + arrows Grab</div>
         <div id="touch">
-          <button data-key="Left" aria-label="Left"><svg><use href="#turn"/></svg></button>
-          <button data-key="Right" aria-label="Right"><svg><use href="#turn"/></svg></button>
-          <button data-key="Down" data-hotkey="↓" aria-keyshortcuts="ArrowDown S">Brake</button>
-          <button data-key="Up" data-hotkey="↑" aria-keyshortcuts="ArrowUp W">Tuck</button>
+          <button data-key="Left" aria-label="Left" aria-keyshortcuts="ArrowLeft"><svg><use href="#turn"/></svg></button>
+          <button data-key="Right" aria-label="Right" aria-keyshortcuts="ArrowRight"><svg><use href="#turn"/></svg></button>
+          <button data-key="Down" data-hotkey="↓" aria-keyshortcuts="ArrowDown">Brake</button>
+          <button data-key="Up" data-hotkey="↑" aria-keyshortcuts="ArrowUp">Tuck</button>
           <button data-key="Space" data-hotkey="Space" aria-keyshortcuts="Space">Jump</button>
           <button data-key="Boost" aria-label="Hold to skate">Skate</button>
           <button data-key="Carve" aria-label="Hold to carve">Carve</button>
-          <button data-key="Trick" data-hotkey="Z" aria-keyshortcuts="Z T" aria-label="Drag to choose a trick">Trick</button>
-          <button data-key="Grab" data-hotkey="X" aria-keyshortcuts="X G" aria-label="Drag to choose a grab">Grab</button>
-          <button id="grind" data-key="Grind" data-hotkey="B" aria-keyshortcuts="B" aria-label="Hold to assist a grind, drag to slide or press" hidden>Grind</button>
+          <div id="tricks">
+            <button data-key="Trick" data-hotkey="Q" aria-keyshortcuts="Q" aria-label="Drag to choose a trick">Trick</button>
+            <button data-key="Grab" data-hotkey="W" aria-keyshortcuts="W" aria-label="Drag to choose a grab">Grab</button>
+            <button id="grind" data-key="Grind" data-hotkey="E" aria-keyshortcuts="E" aria-label="Hold to assist a grind, drag to slide or press" hidden>Grind</button>
+          </div>
         </div>
       </div>
     </section>
     <div id="tools">
       <button class="round" id="settings" aria-label="Settings" title="Settings"><svg><use href="#sliders"/></svg></button>
-      <button class="round onrun" id="view" aria-label="Change camera" title="Camera (C)"><svg><use href="#camera"/></svg></button>
+      <button class="round onrun" id="view" aria-label="Change camera" aria-keyshortcuts="C" title="Camera (C)"><svg><use href="#camera"/></svg></button>
+      <button class="round onrun" id="rewind" aria-label="Hold to rewind" aria-keyshortcuts="Backspace" title="Hold to rewind (Backspace)" hidden><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.4 7M3 4v7h7"/><path d="M12 8v5l3 2"/></svg></button>
       <button class="round" id="volume" aria-label="Mute sound" title="Sound"><svg><use href="#sound"/></svg></button>
       <button class="round" id="full" aria-label="Full screen" title="Full screen"><svg><use href="#expand"/></svg></button>
       <button class="round onrun" id="stop" aria-label="Pause" title="Pause (Esc)"><svg><use href="#pause"/></svg></button>

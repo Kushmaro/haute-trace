@@ -4,8 +4,10 @@ The venue data comes from [OpenStreetMap](https://www.openstreetmap.org/copyrigh
 
 | Extract | Venues | Bar or party tags | Placed from extract |
 | --- | ---: | ---: | ---: |
-| [Tignes](dist/data/tignes-venues.json) | 71 | 15 | 57 |
+| [Tignes](dist/data/tignes-venues.json) | 71 | 15 | 56 |
 | [Les Arcs](dist/data/les-arcs-venues.json) | 100 | 11 | 82 |
+
+The Tignes venue snapshot predates the map extension. It includes La Folie Douce but covers only part of Val d’Isère. La Fruitière shares its surveyed building with La Folie Douce, so the game shows one sign there.
 
 Each row contains `[x, z, kind, name]`, in metres in the [terrain grid](ELEVATION.md). `kind` is `food` for `amenity=restaurant`, `cafe` and `fast_food`, and `party` for `bar`, `pub`, `nightclub` and `biergarten`. La Folie Douce is mapped as a restaurant but is known for its terrace party, so it is the one name-based exception (`APRES` in the extractor). The extract keeps named venues within 250 m of a mapped piste or lift. A venue mapped twice within 12 m keeps its first name.
 
@@ -17,12 +19,12 @@ Ordinary terraces go on the wall facing down the slope when there is room. They 
 
 ## Outdoor après-ski
 
-The four dance floors were checked against the operators’ and resorts’ descriptions. Map positions for both Folie Douce sites and L’Arpette come from the extracts above. The Tignes directory supplies one extra venue, bringing the totals to 58 venues on the Tignes map and 82 in Les Arcs, excluding park lodges.
+The four dance floors were checked against the operators’ and resorts’ descriptions. Map positions for both Folie Douce sites and L’Arpette come from the extracts above. The Tignes directory supplies one extra venue, bringing the totals to 57 venues on the Tignes – Val d’Isère map and 82 in Les Arcs, excluding park lodges.
 
-| Map | Venue and reference | Location in the game |
+| Resort | Venue and reference | Location in the game |
 | --- | --- | --- |
 | Tignes | [Cocorico](https://en.tignes.net/resort-guide/directory/going-out-in-tignes/bars-tignes/cocorico-apres-ski) | The Val Claret snow front at the foot of the Grande Motte funicular. The directory map gives 45.452236° N, 6.897982° E. |
-| Tignes | [La Folie Douce Val d’Isère](https://www.lafoliedouce.com/fr/val-isere-spectacle-apres-ski-clubbing.html) | The La Daille side of Val d’Isère on the eastern edge of this map. The Tignes piste extract omits its Val d’Isère approach. |
+| Val d’Isère | [La Folie Douce Val d’Isère](https://www.lafoliedouce.com/fr/val-isere-spectacle-apres-ski-clubbing.html) | In the courtyard about 45 m southeast of the Daille gondola’s upper station. |
 | Les Arcs | [La Folie Douce Les Arcs](https://www.lafoliedouce.com/en/apres-ski-clubbing-les-arcs.html) | Arc 1800 near the Villards gondola. |
 | Les Arcs | [L’Arpette](https://www.lesarcs.com/nl/verblijven/alle-winkels-en-restaurants/larpette) | Beside the Arpette run near the snow park. |
 

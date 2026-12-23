@@ -4,14 +4,18 @@ The game ships two downloadable network extracts under the [Open Database Licens
 
 | Network | Piste segments | Piste polygons | Lift lines | Official resort map |
 | --- | ---: | ---: | ---: | --- |
-| [Tignes](dist/data/tignes.json) | 188 | 42 | 42 | [Tignes – Val d’Isère](https://www.tignes.net/ski/domaine-skiable/plan-des-pistes) |
+| [Tignes – Val d’Isère](dist/data/tignes.json) | 377 | 73 | 81 | [Tignes](https://www.tignes.net/ski/domaine-skiable/plan-des-pistes) and [Val d’Isère](https://www.valdisere.com/live/plan-des-pistes/) |
 | [Les Arcs](dist/data/les-arcs.json) | 476 | 83 | 75 | [Les Arcs – Peisey-Vallandry](https://www.lesarcs.com/fr/guide-pratique-les-arcs/domaines-et-remontees-mecaniques) |
 
 Network data comes from [OpenSkiData](https://www.openskidata.org/) and [OpenSkiMap.org](https://openskimap.org/), © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL), [Skimap.org](https://skimap.org/), [Who's On First](https://whosonfirst.org/) and © [Mapterhorn](https://mapterhorn.com/). The game renders elevations from a separate [IGN terrain grid](ELEVATION.md). The official resort maps above are references for comparison.
 
 ## What the counts mean
 
-A single named piste may have several segments, branches and an area outline. Counts include connectors, snow parks, unnamed features and small lifts. The extractor selects the Tignes side of Tignes – Val d’Isère and the Les Arcs sector of Paradiski, including Peisey-Vallandry. It skips selected rail passing loops and the Vanoise Express connection to La Plagne.
+A single named piste may have several segments, branches and an area outline. Counts include connectors, snow parks, unnamed features and small lifts. The extractor selects the connected Tignes – Val d’Isère network and the Les Arcs sector of Paradiski, including Peisey-Vallandry. It skips selected rail passing loops and the Vanoise Express connection to La Plagne.
+
+The Tignes and Val d’Isère tabs pan across one shared coordinate system. The game places the display boundary near the Tovière–Fresse ridge. The [operator](https://www.valdisere.ski/) describes the Tommeuses chair as a link via Tovière. The map shortcuts highlight Tovière with Creux and Tommeuses with Henri. The game also supports both directions on Leissières and joins the surface and tunnel ways of Funival into one ride.
+
+The [Val d’Isère piste listing](https://www.valdisere.com/live/plan-des-pistes/) supplies the full Fontaine Froide lift name and red grade for Boarder X des Experts. Its gates and rollers and both P’tit Cross layouts are simulated along the mapped runs.
 
 Village labels are anchored to nearby lift terminals. Arc 1950 is labelled at its centre. Le Hameau des Oursons uses the position of [OpenStreetMap way 963433193](https://www.openstreetmap.org/way/963433193). Zoom in to separate close labels. The extractor preserves `mogul` and `backcountry` grooming tags as `surface` on individual lines and polygons. These tags affect the snow texture and resistance. A piste can have several surfaces along its length.
 
@@ -40,7 +44,7 @@ Tignes has two free fun slopes that OpenStreetMap does not map: « Animaux super
 
 ## Rebuild the extracts
 
-This checkout uses OpenSkiData format `16.0.0` from the build completed on 13 December 2026 at 23:51 UTC. Its OpenStreetMap snapshot is from 01:00 UTC that day. For identical output, use that build's original `runs.geojson` and `lifts.geojson`. The [published metadata](https://tiles.openskimap.org/metadata.json) and files change daily.
+Tignes – Val d’Isère uses OpenSkiData format `16.1.0` from the build completed on 23 December 2026 at 06:12 UTC. Les Arcs uses format `16.0.0` from 13 December 2026 at 23:51 UTC. Each OpenStreetMap snapshot is from 01:00 UTC that day. For identical output, use each build’s original `runs.geojson` and `lifts.geojson`. Pass `tignes` or `les-arcs` after the directory to rebuild a single network. The [published metadata](https://tiles.openskimap.org/metadata.json) and files change daily.
 
 Run these commands from the project root for a fresh build. [OpenSkiData's download terms](https://www.openskidata.org/#downloads) allow automated downloads at most once per day. Reuse an existing local export when available. Allow about 1 GB of disk space.
 
@@ -56,14 +60,14 @@ python3 tools/trails.py "$export_dir"
 
 ## Lift details
 
-Seat counts, bubbles and grips come from the OpenStreetMap ways behind each lift line. They were retrieved through the [Overpass API](https://overpass-api.de/) on 14 December 2026, © OpenStreetMap contributors (ODbL).
+Seat counts, bubbles and grips come from the OpenStreetMap ways behind each lift line. We retrieved them through the [Overpass API](https://overpass-api.de/) on 14 December 2026 for Les Arcs and 24 December 2026 for Tignes – Val d’Isère, © OpenStreetMap contributors (ODbL). For six chairs with missing tags, France’s CAIRN register supplies the seat counts and grip types for [Rosset](https://cairn.din.developpement-durable.gouv.fr/consultationInternet.do?d-3594431-p=12&method=Rechercher&noFamille=3), [Borsat, Glacier and Grand Pré](https://cairn.din.developpement-durable.gouv.fr/consultationInternet.do?d-3594431-p=13&method=Rechercher&noFamille=3) and [Rogoney and Village](https://cairn.din.developpement-durable.gouv.fr/consultationInternet.do?d-3594431-p=14&method=Rechercher&noFamille=3).
 
 | Extract | Lifts with details | With seat counts |
 | --- | ---: | ---: |
-| [Tignes](dist/data/tignes-lift-details.json) | 27 | 25 |
+| [Tignes – Val d’Isère](dist/data/tignes-lift-details.json) | 56 | 50 |
 | [Les Arcs](dist/data/les-arcs-lift-details.json) | 44 | 41 |
 
-Each file maps a lift's source way (`way/…`, as in `sources`) to the `aerialway:occupancy`, `bubble`, `detachable`, `heating` and `capacity` tags it carries, as `seats`, `bubble`, `detachable`, `heating` and `capacity`. In the game a chair gets its real number of seats, a bubble when it has one and a smaller station and closer chairs when it is fixed-grip. A tram's cabin grows with its capacity. The station signs use the French codes: TSD for a detachable chair, TSF for a fixed-grip one, TC for a gondola, TPH for a tram and TK for a drag lift. A chair with no tags is drawn as a detachable quad, and a gondola as an eight-seat cabin.
+Each file maps a lift's source way (`way/…`, as in `sources`) to the `aerialway:occupancy`, `bubble`, `detachable`, `heating` and `capacity` tags it carries, as `seats`, `bubble`, `detachable`, `heating` and `capacity`. In the game a chair gets its real number of seats, a bubble when it has one and a smaller station and closer chairs when it is fixed-grip. A tram's cabin grows with its capacity. [Olympique](https://www.valdisere.ski/fr/coup-de-coeur-face-de-bellevarde) has circulating 30-person cabins on a three-rope system. The station signs use the French codes: TSD for a detachable chair, TSF for a fixed-grip one, TC for a gondola, TPH for a tram and TK for a drag lift. A chair with no tags is drawn as a detachable quad, and a gondola as an eight-seat cabin.
 
 ```sh
 cache="$(mktemp -d)"

@@ -65,7 +65,7 @@ export class MountainAudio {
 
   update({ speed, turn = 0, air = 0, brake, board, active, ride, powder, party = 0, carve = false,
     grind = '', slide = 0, balance = 0, firm = 0, loose = 0,
-    helmet = false, edge = turn, gait = '', stride = 0, cadence = 0 }) {
+    helmet = false, edge = turn, gait = '', stride = 0, cadence = 0, slip = 0, butter = 0 }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     if (!active || this.muted) {
@@ -134,10 +134,11 @@ export class MountainAudio {
       return this.party(party, t);
     }
     // Separate the broad wash of displaced snow from the sharper loaded edge.
-    const cut = Math.min(1, Math.abs(close ? lean : turn) + (brake ? 0.9 : 0));
+    const skid=board?Math.min(1,Math.abs(slip)*1.6+.55*butter):0;
+    const cut = Math.min(1, Math.abs(close ? lean : turn) + (brake ? 0.9 : 0) + skid*.55);
     // A carve is a clean, steady hiss; a skid chatters and scrapes higher.
     const chatter = carve ? 1 : 1 + cut * (0.1*Math.sin(t*47) + 0.08*Math.sin(t*71));
-    const scrape = ((board ? 1050 : 1700) + 25*v + 950*cut) * (carve ? 0.72 : 1) * (1+.45*firm-.18*loose);
+    const scrape = ((board ? 1050 : 1700) + 25*v + 950*cut) * (carve ? 0.72 : 1) * (1+.45*firm-.18*loose-.25*skid);
     this.snow.filter.frequency.setTargetAtTime((powder ? 370 : 610) + 14*v + 310*firm - 155*loose, t, 0.06);
     this.snow.gain.setTargetAtTime(contact * (0.07 + 0.17*cut) * (powder ? 1.4 : 1), t, 0.025);
     this.edge.filter.frequency.setTargetAtTime(scrape * (powder ? 0.62 : 1), t, 0.05);

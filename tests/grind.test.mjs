@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { FreeRide, makeResort } from '../dist/resort.js';
 import { linePoint } from '../dist/park-lines.js';
+import { keyNames, readControls } from '../dist/freestyle.js';
+import { Practice } from '../dist/rewind.js';
 
 const dt=1/90, jibs=[];
 for(const id of ['tignes','les-arcs']){
@@ -43,6 +45,36 @@ for(const board of [false,true])test(`${board?'Board':'Skis'} · ride on, slide 
 });
 
 const rail=jibs.find(j=>j.f.kind==='rail');
+test('release E to counterbalance with the arrows without changing the slide',()=>{
+  const {run}=approach(rail);
+  const keys=new Set([keyNames.KeyE,keyNames.ArrowRight]);
+  rideUntil(run,()=>run.rail?.distance>1,readControls(keys,{}));
+  assert.equal(run.rail.style.name,'Boardslide');
+  const before=run.balance;
+  keys.clear();
+  keys.add(keyNames.ArrowLeft);
+  run.step(dt,readControls(keys,{}));
+  assert.ok(run.balance<before);
+  assert.equal(run.rail.dir,'right');
+});
+
+test('rewinding into a grind restores its cursor and scores the exit only once',()=>{
+  const {run}=approach(rail),p=new Practice();
+  rideUntil(run,()=>run.rail?.distance>1);
+  const {distance,points}=run.rail;
+  p.record(run);
+  assert.ok(!p.mark(run));
+  rideUntil(run,()=>run.score>0);
+  const score=run.score;
+  assert.ok(p.rewind(run,1));
+  assert.equal(run.rail.distance,distance);
+  assert.equal(run.rail.points,points);
+  assert.equal(run.score,0);
+  p.resume(run,false);
+  rideUntil(run,()=>run.score>0);
+  assert.equal(run.score,score);
+});
+
 test('grind assist catches a slightly wide approach and holds a boardslide',()=>{
   const {run:wide}=approach(rail,true,10,.4);
   for(let i=0;i<140;i++){wide.step(dt,{tuck:true});assert.ok(!wide.rail);}
@@ -71,6 +103,10 @@ test('a descending ollie can land in a nose press partway along a rail',()=>{
   assert.ok(run.rail&&Math.abs(run.rail.s-rail.f.s)<1);
   rideUntil(run,()=>run.press>.8,keys);
   assert.equal(run.rail.style.name,'Nose press');
+  assert.ok(run.pressDifficulty>0);
+  rideUntil(run,()=>!run.rail);
+  assert.ok(run.air&&!run.falls);
+  assert.equal(run.pressTime,0);
 });
 
 test('a sideways landing on metal carries a 90 or 270 straight into a slide',()=>{

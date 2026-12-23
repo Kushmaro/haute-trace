@@ -16,6 +16,25 @@ const courses={
       [275,14,.46,.61,.53],[371,13,.4,.52],[439,14,.54,.35]],
     gates:[87,-202,344]
   },
+  'way/211929053':{ // Val d'Isère, Boarder X des Experts
+    entry:32,
+    packs:[[48,13,.57,.79,.92],[111,14,.73,1.05],[511,13,.84,1.1],
+      [595,12,.56,.75,.91],[685,15,.92,1.19],[736,13,.78,.96,.68],
+      [951,15,.84,1.13,.91],[1092,13,.64,.92,.79],[1196,16,.91,1.18],
+      [1315,14,.65,.87,.73]],
+    gates:[-151,199,-244,306,-367,455,-484,559,-810,855,-1025]
+  },
+  'way/1484652449':{ // Val d'Isère, P'tit Cross, blue
+    entry:24,
+    packs:[[35,13,.3,.49,.38],[190,12,.39,.55],[318,12,.44,.61],[434,14,.33,.46,.36]],
+    gates:[-105,136,-170,234,-264,297,-358,412]
+  },
+  'way/1081413175':{ // Val d'Isère, P'tit Cross, green. Leave the initial rise clear.
+    entry:30,
+    packs:[[368,14,.22,.33,.27],[427,15,.32,.42],[540,13,.25,.36],
+      [605,14,.24,.4,.32],[686,15,.27,.39],[767,14,.23,.35,.29]],
+    gates:[111,344,585,862]
+  },
   // The two Col de la Chal routes share their approach and runout.
   'way/1150433857':{ // Les Arcs, red
     entry:180,
@@ -37,7 +56,7 @@ const smooth=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
 export function crossShape(piste,along,across,bend){
   const course=courses[piste.sources?.[0]];
   if(!course)return null;
-  const easy=piste.level==='easy', side=Math.abs(across);
+  const easy=piste.level==='easy'||piste.level==='novice', side=Math.abs(across);
   const width=Math.min(piste.width-1,easy?11:10);
   if(side>=width)return 0;
   let height=0;

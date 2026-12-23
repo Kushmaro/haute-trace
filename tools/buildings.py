@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.request import urlopen
 from elevation import DATA, RESORTS
 
-BBOX = {'tignes': '6.853,45.403,6.963,45.516', 'les-arcs': '6.745,45.536,6.884,45.620'}
+BBOX = {'tignes': '6.853,45.403,7.100,45.516', 'les-arcs': '6.745,45.536,6.884,45.620'}
 
 
 def buildings(name, cache):

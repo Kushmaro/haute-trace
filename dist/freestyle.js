@@ -20,21 +20,27 @@ export function padDirection(x,y){
   return Object.keys(moves)[(angle+8)%8];
 }
 
-// Keep WASD independent of the arrows, so holding W for speed doesn't turn
-// a left-arrow grab into an upper-left grab.
-export function readControls(keys,pads){
+export const keyNames={ArrowLeft:'Left',ArrowRight:'Right',ArrowUp:'Up',ArrowDown:'Down',
+  KeyQ:'Trick',KeyW:'Grab',KeyE:'Grind',KeyR:'RideOrRecover',Space:'Space',
+  ShiftLeft:'Boost',ShiftRight:'Boost',KeyV:'Carve',Backspace:'Rewind'};
+
+// Arrows aim moves. During a press on snow, a horizontal arrow also pivots
+// the board. On a rail, release Grind to balance without changing style.
+export function readControls(keys,pads,pressable=false){
   const down=k=>+keys.has(k);
   const x=down('Right')-down('Left'),y=down('Down')-down('Up');
   const trick=keys.has('Trick'),grab=keys.has('Grab'),grind=keys.has('Grind');
   const usingArrows=trick||grab||grind;
+  const butter=pressable&&grind&&y!==0&&!trick&&!grab;
+  const counter=pressable&&grind&&(keys.has('Left')&&keys.has('Right')||keys.has('TouchLeft')&&keys.has('TouchRight'));
   const dir=direction(x,y);
   return {
-    steer:down('D')-down('A') || (usingArrows?0:x),
-    tuck:!!(down('W')||!usingArrows&&y<0),
-    brake:!!(down('S')||!usingArrows&&y>0),
-    jump:keys.has('Space'),flip:down('Back')-down('Front'),
+    steer:down('TouchRight')-down('TouchLeft') || (!usingArrows||butter?x:0),
+    tuck:!usingArrows&&y<0,
+    brake:!usingArrows&&y>0,
+    jump:keys.has('Space'),tweak:grab?x:0,
     boost:keys.has('Boost'),carve:keys.has('Carve'),
-    grind,railDir:pads.Grind || (grind?dir:''),
+    grind,counter,railDir:pads.Grind || (grind?dir:''),
     trick:trick||!!pads.Trick,
     trickDir:pads.Trick || (trick?dir:''),
     grabDir:pads.Grab || (grab?dir:''),
@@ -58,6 +64,7 @@ function rotation(t,end){
 export class RiderMotion {
   clearMoves(){
     this.clearAir();
+    this.clearPress();
     this.airTime=0;
     this.catchTurn=0;
     this.switchStance=false;
@@ -68,16 +75,28 @@ export class RiderMotion {
     this.touchdown=undefined;
   }
 
+  clearPress(){
+    this.pressInput=this.pressFoot=this.pressTime=0;
+    this.pressSteer=this.pressSteerTime=this.pressPivot=0;
+  }
+
+  get pressDifficulty(){
+    return Math.min(1,this.pressTime/10);
+  }
+
   clearAir(){
     this.trickDir=this.grabDir='';
     this.grab=this.spin=this.flip=this.rotationTime=this.grip=0;
     this.cork=this.pop=this.spot=this.tweak=this.tweakTime=0;
-    this.loadAtTakeoff=0;
+    this.loadAtTakeoff=this.popFoot=this.coil=this.lipLoad=0;
+    this.heldSteer=this.trim=this.brace=0;
+    this.hop=false;
     this.rotations=1;
     this.halfTurn=false;
   }
 
   get chargePose(){
+    if(this.hop)return this.loadAtTakeoff;
     return this.charge+this.loadAtTakeoff*smooth(clamp(1-this.airTime/.085));
   }
 
@@ -89,12 +108,14 @@ export class RiderMotion {
       this.landing=this.impact*smooth(clamp(t/.095))*smooth(clamp((.41-t)/.315));
       if(!this.air)this.spot=smooth(clamp(1-t/.095));
       this.rebound=this.impact*smooth(clamp((t-.19)/.19))*smooth(clamp((.62-t)/.24));
-      this.catchTurn*=Math.exp(-dt*17);
+      this.catchTurn*=Math.exp(-dt*(this.landingGrade==='Saved'?10:17));
     }
     if(!this.charge)this.wind*=Math.exp(-dt*12);
     if(!this.rail){
       const release=Math.exp(-dt*16);
-      this.grind*=release;this.slide*=release;this.press*=release;this.balance*=release;
+      this.grind*=release;this.slide*=release;
+      if(!this.pressTime)this.balance*=release;
+      if(!this.butter||this.air)this.press*=release;
     }
     const switching=Math.round(Math.abs(this.spin)*2)%2&&this.spot;
     this.stance+=((this.switchStance?1-switching:switching)-this.stance)*(1-Math.exp(-dt*15));
@@ -130,8 +151,8 @@ export class RiderMotion {
     }
   }
 
-  fall(){
-    this.signal('crash','Wipeout');
+  fall(reason='Wipeout'){
+    this.signal('crash',reason);
     this.falls++;
     this.crash=1;
     this.air=this.charge=this.streak=0;
@@ -139,28 +160,61 @@ export class RiderMotion {
     this.speed*=.3;
   }
 
-  jumpInput(dt,keys,grade=0){
+  jumpInput(dt,keys,grade=0,lipGrade=grade){
+    const board=this.free&&this.board;
     if(keys.jump)this.charge=Math.min(1,this.charge+dt*1.65);
     this.arm(keys);
     this.wind+=(sideOf(this.trickDir)*this.charge-this.wind)*(1-Math.exp(-dt*12));
+    // Holding a carve over a roller shouldn't start a 180. A fresh tap in
+    // the air still should, even when the rider takes off on an edge.
+    this.heldSteer=board&&Math.abs(keys.steer)>.55?Math.sign(keys.steer):0;
+    // The tail is still on the ramp when the bindings cross the crest.
+    this.lipLoad=board&&this.charge?Math.max(0,grade-lipGrade,this.lipLoad-dt*3):0;
     if(!keys.jump && this.previousJump && this.charge){
-      this.launch(this.free?4.1+this.charge*2.6:4.5+this.charge*3.1,0,grade);
+      if(board){
+        const pace=clamp(this.speed/13), lip=this.lip||0;
+        if(this.lipLoad)lipGrade=grade-this.lipLoad;
+        const snap=this.boardType==='freestyle'?.18:this.boardType==='powder'?-.14:0;
+        // Spring off the loaded end. On a steep kicker much of the upward
+        // velocity is already coming from the face under the bindings.
+        const spring=2.03+snap+.30*(this.flex||0)+(this.press>0?.12:.26)*(this.butter||0)+pace*(.49+.64*lip);
+        const rise=this.lipLoad*this.speed;
+        const impulse=(.98+.23*pace+spring*this.charge)/Math.hypot(1,.18*rise);
+        this.launch(impulse,0,lipGrade);
+      }else this.launch(this.free?4.1+this.charge*2.6:4.5+this.charge*3.1,0,grade);
     }
     this.previousJump=!!keys.jump;
+  }
+
+  takeoff(){
+    this.loadAtTakeoff=this.charge;
+    this.hop=this.board&&this.natural&&this.charge>0;
+    if(this.free&&this.board&&this.charge){
+      this.popFoot=this.press>.2?1:-1;
+      this.coil=this.wind;
+    }
+    this.clearPress();
+    this.charge=this.airTime=0;
+    this.pop=1;
   }
 
   launch(v,height,grade=0){
     this.flightSpeed=this.speed/Math.hypot(1,grade);
     this.vy=v-grade*this.flightSpeed;
     this.air=height+.01;
-    this.loadAtTakeoff=this.charge;
-    this.charge=this.airTime=0;
-    this.pop=1;
     this.natural=false;
+    this.takeoff();
     this.signal('jump');
   }
 
   inAir(dt,keys,steer,groundChange=0,toRail=false){
+    const board=this.free&&this.board;
+    // Let a rider finish extending just as the tail leaves a roller.
+    if(this.hop&&this.airTime<.09&&!keys.jump){
+      this.vy+=this.loadAtTakeoff*1.65;
+      this.natural=false;
+      this.signal('jump');
+    }
     this.airTime+=dt;
     const gravity=this.free?9.81:12;
     this.air+=this.vy*dt-gravity*.5*dt*dt-groundChange;
@@ -169,33 +223,65 @@ export class RiderMotion {
     // duration. A steep downslope leaves more time to finish a rotation.
     const relative=this.vy-groundChange/dt;
     const remaining=(relative+Math.sqrt(relative*relative+2*gravity*Math.max(0,this.air)))/gravity;
-    this.pop=1-smooth(clamp(this.airTime/.18));
+    // Keep a trick loaded across a small hop on the approach. A roller
+    // shouldn't spend the charge or start a spin the rider can't finish.
+    if(this.hop&&(!keys.jump||this.air>.32))this.hop=false;
+    if(this.hop){
+      this.pop=0;
+      if(this.air<=0){
+        this.charge=this.loadAtTakeoff;
+        this.wind=this.coil;
+        this.air=this.airTime=this.loadAtTakeoff=this.popFoot=this.lipLoad=0;
+        this.natural=this.hop=false;
+      }
+      return;
+    }
+    this.pop=1-smooth(clamp(this.airTime/(this.popFoot>0?.15:.18)));
     this.spot=1-smooth(clamp((remaining-.045)/.29));
+    if(board){
+      if(Math.abs(steer)<.3)this.heldSteer=0;
+      this.brace+=((keys.brake?this.spot:0)-this.brace)*(1-Math.exp(-dt*18));
+    }
     this.arm(keys);
-    if(!this.trickDir&&!this.flip&&!keys.flip&&!keys.grab&&!this.grabDir&&!keys.grind&&Math.abs(steer)>.55&&remaining>.38){
+    if(!this.trickDir&&!this.flip&&!keys.flip&&!keys.grab&&!this.grabDir&&!keys.grind&&Math.abs(steer)>.55&&Math.sign(steer)!==this.heldSteer&&remaining>.38){
       this.trickDir=steer<0?'left':'right';
       this.rotations=.5;
       this.halfTurn=true;
     }
     const dir=this.trickDir;
     if(dir){
-      this.rotationTime+=dt;
       const side=sideOf(dir);
+      // The wind-up only helps in its original direction. Opening the arms
+      // slows the turn, but keeps the single-rotation tap assist.
+      const wound=side?Math.max(0,side*this.coil):.5*this.loadAtTakeoff;
+      const open=keys.trickDir===dir?0:smooth(clamp((this.rotationTime-.1)/.32));
+      const rate=board?1+.36*wound+.1*this.loadAtTakeoff-.16*open:1;
+      const previous=this.rotationTime;
+      this.rotationTime+=dt*rate;
       const diagonal=side && dir.includes('-');
       const period=(diagonal?.92:side?.68:.76)-.15;
       let end=.15+this.rotations*period;
       const extra=side&&!dir.startsWith('down')?.5:1;
       if(!this.halfTurn&&keys.trickDir===dir&&this.rotations<3&&
-        this.rotationTime>=end-.16&&this.rotationTime<end-.15+dt&&remaining>extra*period+.19){
+        previous<end-.16&&this.rotationTime>=end-.16&&remaining*rate>extra*period+.19){
         this.rotations+=extra;
         end+=extra*period;
       }
       const progress=rotation(this.rotationTime,end),turn=progress*this.rotations;
       this.spin=side*turn;
+      // Spot the nearest ride-out. Steering into a miss can bring the feet
+      // back by up to 23° across the final third of a second.
+      if(board&&side&&(this.spot||this.trim)){
+        const finish=side*this.rotations*rotation(this.rotationTime+remaining*rate,end);
+        const error=Math.round(finish*2)/2-finish;
+        const save=steer*error>0&&!keys.grind?steer*Math.min(.064,Math.abs(error)):0;
+        this.trim+=(save*this.spot-this.trim)*(1-Math.exp(-dt*18));
+        this.spin+=this.trim;
+      }
       this.flip=dir==='up'?-turn:dir.startsWith('down')?turn:0;
       this.cork=dir.startsWith('up-')?side*1.24*smooth(clamp(this.rotationTime/.41))*smooth(clamp((end-this.rotationTime)/.18)):0;
     }else if(keys.flip || this.flip){
-      // Q/E remain quick flip shortcuts, with a spin if carving into the flip.
+      // A direct flip input carries the turn at takeoff into the flip.
       this.rotationTime+=dt;
       const side=this.flip?Math.sign(this.spin):Math.sign(steer);
       this.spin=side*rotation(this.rotationTime,.68);
@@ -224,9 +310,11 @@ export class RiderMotion {
     // On metal, a flat 90 or 270 sets up a slide. On snow it catches an edge.
     const quarters=toRail?Math.round(this.spin*4):Math.round(this.spin*2)*2;
     const half=Math.trunc(quarters/2),flips=Math.round(this.flip);
-    const yawError=Math.abs(this.spin-quarters/4),tilt=Math.abs(this.flip-flips);
-    if(yawError>.105||tilt>.073||Math.abs(this.cork)>.32||velocity>19)return this.fall();
-    this.catchTurn=this.spin-quarters/4;
+    const offset=this.spin-quarters/4, yawError=Math.abs(offset),tilt=Math.abs(this.flip-flips);
+    // Bracing softens the impact but won't save an inverted board.
+    const impact=velocity*(1-(toRail?0:.18*this.brace));
+    if(yawError>.105||tilt>.073||Math.abs(this.cork)>.32||impact>19)return this.fall();
+    this.catchTurn=offset;
     if(quarters%2){this.slide=quarters%2;this.grind=1;}
     if(half%2)this.switchStance=!this.switchStance;
     this.spin=quarters/4;this.flip=flips;
@@ -234,11 +322,13 @@ export class RiderMotion {
     if(!this.spin&&!this.flip)this.trickDir='';
     if(this.grab<.12){this.grab=0;this.grabDir='';}
     const shaky=yawError>.045||tilt>.034||Math.abs(this.slip||0)>.46;
-    const heavy=velocity>10.5;
-    this.landingGrade=shaky?'Skidded':heavy?'Heavy landing':velocity<4?'Soft landing':'Stomped';
-    this.impact=clamp(velocity/10+(shaky?.3:0))*(toRail?.5:1);
+    const saved=!toRail&&Math.abs(this.trim)>.035&&Math.abs(offset-this.trim)>.045;
+    const heavy=impact>10.5;
+    this.landingGrade=saved?'Saved':shaky?'Skidded':heavy?'Heavy landing':
+      velocity>=7&&this.brace>.55&&!toRail?'Absorbed':impact<4?'Soft landing':'Stomped';
+    this.impact=clamp(impact/10+(shaky?.3:0))*(toRail?.5:1);
     this.touchdown=this.time;
-    this.speed*=shaky?.77:heavy?.89:1;
+    this.speed*=saved?.88:shaky?.77:heavy?.89:1;
     const count=Number(!!quarters)+Number(!!flips)+Number(!!this.grab);
     let points=150*count*count+(this.trickDir.startsWith('up-')?150:0);
     if(quarters)points+=Math.round(75*(Math.abs(quarters)/2-2));
@@ -249,7 +339,7 @@ export class RiderMotion {
     if(toRail){
       if(points)this.chain={name,points};
     }else if(points){
-      points=Math.round(points*(shaky?.6:heavy?.85:1));
+      points=Math.round(points*(saved?.78:shaky?.6:heavy?.85:1));
       this.score+=points;
       this.signal('trick',name+'  +'+points);
       this.chain=null;

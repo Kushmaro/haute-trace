@@ -10,6 +10,16 @@ from elevation import DATA
 TAGS = {'aerialway:occupancy': 'seats', 'aerialway:bubble': 'bubble', 'aerialway:detachable': 'detachable',
         'aerialway:heating': 'heating', 'aerialway:capacity': 'capacity'}
 
+# Seats and grips missing from the OSM snapshot. French CAIRN entries in MAPS.md.
+CHAIRS = {
+    57382041: (4, True),  # Borsat
+    46658412: (4, False),  # Rosset
+    30753412: (4, False),  # Grand Pré
+    30699671: (6, True),  # Glacier
+    46821359: (4, False),  # Rogoney
+    46821332: (4, False),  # Village
+}
+
 
 def fetch(name, ids, cache):
     page = cache / f'{name}-lift-tags.json'
@@ -46,6 +56,10 @@ def extract(name, cache):
                     row[key] = int(digits)
             else:
                 row[key] = value == 'yes'
+        if element['id'] in CHAIRS:
+            seats, grip = CHAIRS[element['id']]
+            row.setdefault('seats', seats)
+            row.setdefault('detachable', grip)
         if row:
             details[f'way/{element["id"]}'] = row
     return dict(sorted(details.items()))
