@@ -1,3 +1,5 @@
+import { viewpoints } from './places.js';
+
 const ink = '#08264b';
 // French pistes are green, blue, red or black. OpenStreetMap's expert and
 // extreme runs here are blacks too (Pâquerettes, Robert Blanc, Génépi).
@@ -7,7 +9,7 @@ const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
 
 // Labels follow the village-side lift terminals unless a place gives its own
 // position. Tap a village or residence to find its lift.
-const villages={
+export const villages={
   tignes:[['Val Claret','Lanches'],['Le Lac','Palafour'],['Tignes 1800','Boisses'],
     ['Les Brévières','Brévières'],['Le Lavachet','Lavachet']],
   'les-arcs':[['Arc 1600','Cachette'],['Arc 1800','Transarc I'],['Arc 2000','Cabriolet',-1],
@@ -175,6 +177,10 @@ export function mountAtlas(element,world,run,go,close,mates=null) {
     if(r.name && !named.has(r.key)) named.set(r.key,r);
   }
   const labels = [...named.values()].sort((a,b)=>b.length-a.length);
+  const stops=viewpoints(world).map(feature=>({
+    feature,name:feature.name,key:'place:'+feature.name,color:feature.kind==='Après-ski'?'#ad2059':'#075152'
+  }));
+  for(const r of stops)named.set(r.key,r);
   const place=residence=>([name,lift,at=0])=>{
     const route=labels.find(r=>r.lift && r.name===lift);
     return route && {name,route,residence,point:Array.isArray(at)?at:route.feature.points.at(at)};
@@ -185,7 +191,7 @@ export function mountAtlas(element,world,run,go,close,mates=null) {
   const levels=Object.keys(colors).filter(level=>level==='lift'||level!=='expert'&&level!=='extreme'&&world.pistes.some(p=>p.level===level));
   element.innerHTML=`
     <div class="terrain">
-      <canvas role="img" aria-label="Pistes, lifts and stations. Choose a start point from the list or tap a route."></canvas>
+      <canvas role="img" aria-label="Pistes, lifts, landmarks and après-ski. Choose a start point from the list or tap the map."></canvas>
       <div class="map-name"></div>
       <div class="map-tools">
         <button aria-label="Zoom in" title="Zoom in">+</button>
@@ -197,7 +203,7 @@ export function mountAtlas(element,world,run,go,close,mates=null) {
     <div class="map-options">
       <div class="map-key">${levels.map(l=>'<span style="--key:'+colors[l]+'">'+l+'</span>').join('')}</div>
       <div class="switcher" role="group" aria-label="Choose start type">
-        <button>Pistes</button><button>Lifts</button>
+        <button>Pistes</button><button>Lifts</button><button>Places</button>
       </div>
       <label>Start point<select></select></label>
       <div class="map-friends" hidden></div>
@@ -212,14 +218,16 @@ export function mountAtlas(element,world,run,go,close,mates=null) {
   const canvas=find('canvas'), ctx=canvas.getContext('2d');
   const select=find('select'), start=find('.action');
   const switches=element.querySelectorAll('.switcher button');
-  function showType(lift) {
-    const list=labels.filter(r=>r.lift===lift).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+  const tab=r=>r.feature.view?2:r.lift?1:0;
+  function showType(category) {
+    const lift=category===1;
+    const list=category===2?stops:labels.filter(r=>r.lift===lift).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
     select.replaceChildren(...list.map(r=>{
       const duplicate=lift && list.some(s=>s!==r && s.name===r.name);
       const suffix=duplicate?' · '+Math.round(world.ground(...r.feature.points[0]))+' m':'';
-      return new Option(r.name+suffix,r.key);
+      return new Option((r.feature.kind==='Après-ski'?'Après-ski · ':'')+r.name+suffix,r.key);
     }));
-    switches.forEach((b,i)=>b.setAttribute('aria-pressed',!!i===lift));
+    switches.forEach((b,i)=>b.setAttribute('aria-pressed',i===category));
   }
 
   let width,height,scale,base,terrain,zoom=1,x=cx,z=cz,selected,friend=null,crowd=[];
@@ -284,15 +292,24 @@ export function mountAtlas(element,world,run,go,close,mates=null) {
       }
     }
     label(selected,startPoint,true);
+    for(const r of stops){
+      if(r===selected)continue;
+      const point=project(r.feature.points[0]),[a,b]=point,party=r.feature.kind==='Après-ski';
+      if(!party&&tab(selected)!==2)continue;
+      dot(ctx,point,9,r.color,'white',1.8);
+      ctx.fillStyle='white';ctx.font='bold 14px sans-serif';ctx.fillText(party?'♫':'◆',a,b);
+      boxes.unshift([a-10,b-10,a+10,b+10,r]);
+      if(tab(selected)===2)label(r,point,false,{name:r.name,residence:true});
+    }
     ctx.font='800 12px Barlow, sans-serif';
-    for(const place of places.filter(p=>p.residence)) {
+    for(const place of places.filter(p=>p.residence&&tab(selected)!==2)) {
       const [a,b]=project(place.point);
       dot(ctx,[a,b],6,'#d6336c');
       boxes.unshift([a-7,b-7,a+7,b+7,place.route]);
     }
     // Zoomed in, a residence label takes precedence over its village label.
     const order=scale>.15?[...places].sort((p,q)=>q.residence-p.residence):places;
-    for(const place of order)label(place.route,project(place.point),false,place);
+    for(const place of order)if(!place.residence||tab(selected)!==2)label(place.route,project(place.point),false,place);
     ctx.font='800 14px Barlow, sans-serif';
     for(const route of labels.filter(r=>r.lift===selected.lift)) {
       const p=route.feature.points, i=Math.floor((p.length-1)/2);
@@ -324,16 +341,16 @@ export function mountAtlas(element,world,run,go,close,mates=null) {
 
   function choose(route,focus=false) {
     friend=null;
-    if(route.lift!==selected?.lift)showType(route.lift);
+    if(!selected||tab(route)!==tab(selected))showType(tab(route));
     selected=route;
     select.value=route.key;
     const {points,level}=route.feature, [a,b]=points[0];
     const info=find('.map-info');
     const surface=route.feature.surface;
     const kind=route.lift?route.feature.type.replaceAll('_',' '):surface==='mogul'?'Moguls':surface==='backcountry'?'Ungroomed':level;
-    info.textContent=kind+' · '+Math.round(world.ground(a,b))+' m';
+    info.textContent=(route.feature.kind||kind)+' · '+Math.round(world.ground(a,b))+' m';
     info.style.setProperty('--key',route.color);
-    start.textContent=route.lift?'Go to lift':'Start here';
+    start.textContent=route.feature.view?'Visit':route.lift?'Go to lift':'Start here';
     if(focus) { x=a; z=b; zoom=Math.max(2,zoom); }
     if(terrain) draw();
   }
@@ -342,7 +359,14 @@ export function mountAtlas(element,world,run,go,close,mates=null) {
   choose(named.get(here?.key)||named.get('piste:'+world.start?.name)||labels[0]);
   // When on the hill, one tap on Lifts should find the nearest base.
   switches.forEach((button,i)=>button.onclick=()=>{
-    if(!!i===selected.lift)return;
+    if(i===tab(selected))return;
+    if(i===2){
+      const xs=stops.map(r=>r.feature.points[0][0]),zs=stops.map(r=>r.feature.points[0][1]);
+      const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...zs),bottom=Math.max(...zs);
+      x=(left+right)/2;z=(top+bottom)/2;
+      zoom=clamp(Math.min((width-130)/(right-left),(height-112)/(bottom-top))/base,1,16);
+      return choose(stops.find(r=>r.name===run?.start.name)||stops[0]);
+    }
     if(!i)return choose(named.get('piste:'+world.start.name),true);
     const [a,b]=run?[run.x,run.z]:world.start.points.at(-1);
     const distance=({feature:{points:[[u,v]]}})=>(a-u)**2+(b-v)**2;

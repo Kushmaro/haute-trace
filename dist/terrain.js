@@ -8,6 +8,8 @@ import { colors, residences } from './atlas.js';
 import { wallDistance } from './footprints.js';
 import { clamp } from './course.js';
 import { SNOW } from './parks.js';
+import { signView } from './sign-view.js';
+import { driftScale } from './snow-conditions.js';
 import { parkSigns } from './park-signs.js';
 import { freestyleLines } from './park-view.js';
 
@@ -111,7 +113,13 @@ export function terrainTile(world,shadeAt,left,top,step,edge=-1){
         const texture=surface==='mogul'?-1:surface==='backcountry'?0:1;
         piste[4*k+2]=texture*clamp((width-path.distance+1)/4,0,1);
       }
-      if(powder>.2 && world.area(x,z))powder=.10;
+      if(powder>.2){
+        const area=world.area(x,z);
+        if(area){
+          powder=.10;
+          if(!path&&!area.surface)piste[4*k+2]=1;
+        }
+      }
     }
     const rock=world.water(x,z)?-1:clamp((.91-inv)*3.3+noise*.27,0,1)*powder*1.46;
     piste[4*k+3]=rock;
@@ -149,7 +157,7 @@ export function terrainTile(world,shadeAt,left,top,step,edge=-1){
 
 function markers(world,scene){
   const points=[];
-  const hotels=[];
+  const hotels=[],signs=signView(world,scene);
   for(const [name,,[x,z]] of residences[world.id]||[]){
     const house=world.houses.find(h=>wallDistance(h,x,z)===0);
     if(!house)continue;
@@ -171,9 +179,8 @@ function markers(world,scene){
           const edge=world.clearDistance(px,pz,dx,dz,width,.75);
           if(edge<2)continue;
           const u=px+dx*edge,v=pz+dz*edge;
-          if(world.parkAt(u,v))continue;
-          const sign=edge===width&&side===1&&piste.name&&(next-23)%248===0&&piste.park!=='park';
-          points.push({x:u,z:v,y:piste.park?world.surface(u,v):world.ground(u,v),piste,yaw,right:side===1,sign});
+          if(world.parkAt(u,v)||signs.occupied(u,v))continue;
+          points.push({x:u,z:v,y:piste.park?world.surface(u,v):world.ground(u,v),piste,right:side===1});
         }
       }
       s+=len;
@@ -186,38 +193,14 @@ function markers(world,scene){
   poles.frustumCulled=bands.frustumCulled=caps.frustumCulled=false;
   poles.castShadow=true;
   scene.add(poles,bands,caps);
-  const labels=new Map(), matrix=new T.Matrix4(), tint=new T.Color();
-  function label(piste){
-    if(labels.has(piste))return labels.get(piste);
-    const canvas=document.createElement('canvas');
-    canvas.width=512;canvas.height=96;
-    const ctx=canvas.getContext('2d');
-    ctx.fillStyle='white';ctx.fillRect(0,0,512,96);
-    ctx.fillStyle=colors[piste.level];ctx.fillRect(5,5,502,86);
-    ctx.textAlign='center';ctx.fillStyle='white';ctx.font='58px Anton, sans-serif';
-    ctx.fillText(piste.name.toUpperCase(),256,71,454);
-    ctx.fillStyle='#ced6da';
-    for(const x of [15,497])for(const y of [16,80]){
-      ctx.beginPath();ctx.arc(x,y,3,0,Math.PI*2);ctx.fill();
-    }
-    const map=new T.CanvasTexture(canvas);
-    map.colorSpace=T.SRGBColorSpace;
-    map.anisotropy=4;
-    const mesh=new T.Mesh(new T.BoxGeometry(3.24,.62,.06),new T.MeshLambertMaterial({color:0x9caab2}));
-    mesh.castShadow=true;
-    const face=new T.Mesh(new T.PlaneGeometry(3.2,.6),new T.MeshLambertMaterial({map,emissiveMap:map,emissive:0x767676}));
-    face.position.z=.031;
-    mesh.add(face);
-    scene.add(mesh);labels.set(piste,mesh);
-    return mesh;
-  }
+  const matrix=new T.Matrix4(), tint=new T.Color();
   let cx=Infinity,cz=Infinity;
   return ({x,z})=>{
     if((x-cx)**2+(z-cz)**2<18**2)return;
     cx=x;cz=z;
     for(const tag of hotels)tag.visible=hypot(tag.position.x-x,tag.position.z-z)<450;
     let n=0, m=0;
-    for(const mesh of labels.values())mesh.visible=false;
+    signs(x,z);
     for(const p of points){
       const d=(p.x-x)**2+(p.z-z)**2;
       if(d>390**2)continue;
@@ -225,11 +208,6 @@ function markers(world,scene){
       poles.setColorAt(n,tint.set(colors[p.piste.level]));
       bands.setMatrixAt(n++,matrix.makeTranslation(p.x,p.y+1.5,p.z));
       if(p.right)caps.setMatrixAt(m++,matrix.makeTranslation(p.x,p.y+1.99,p.z));
-      if(p.sign && d<135**2){
-        const mesh=label(p.piste);
-        mesh.position.set(p.x-.08*sin(p.yaw),p.y+2.28,p.z+.08*cos(p.yaw));
-        mesh.rotation.y=-p.yaw;mesh.visible=true;
-      }
     }
     poles.count=bands.count=n;caps.count=m;
     if(n)poles.instanceColor.needsUpdate=true;
@@ -285,6 +263,7 @@ function parks(world,scene,noise,shade,shadeAt){
 export function buildTerrain(world,scene,noise,light){
   const shade=snowShade(light), shadeAt=reliefShadows(world,light), models=makeScenery();
   shade.boots=new T.Vector4();
+  shade.session={value:0};
   const land=createLandscape(world,scene,models,shade,shadeAt);
   const lifts=buildLifts(world,scene,models), posts=markers(world,scene), venues=createVenues(world,scene);
   const tiles=new Map(), material=alpineSnow(noise,shade);
@@ -314,6 +293,7 @@ export function buildTerrain(world,scene,noise,light){
     }
   }
   function update(run){
+    shade.session.value=run.snowSession||0;
     const a=floor(run.x/size),b=floor(run.z/size);
     if(a!==ix||b!==iz){ix=a;iz=b;refresh();}
     if(run.powder&&!run.air&&!run.ride)shade.boots.set(run.x,run.z,sin(run.yaw),-cos(run.yaw));
@@ -322,7 +302,7 @@ export function buildTerrain(world,scene,noise,light){
   }
   update.driftAt=(x,z)=>{
     const a=floor(x/size),b=floor(z/size),tile=tiles.get(a+','+b+',true');
-    return tile?driftHeight(tile.geometry.attributes.drift.array,(x-a*size)/nearStep,(z-b*size)/nearStep):0;
+    return tile?driftScale(shade.session.value)*driftHeight(tile.geometry.attributes.drift.array,(x-a*size)/nearStep,(z-b*size)/nearStep):0;
   };
   return update;
 }

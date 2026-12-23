@@ -1,6 +1,6 @@
 # 3D models
 
-The skier, snowboarder, trees, rocks, buildings, lifts, snow and distant mountains are made in Blender 5.3 from the Python scripts in `src/`. `build.sh` runs them and packs the result into `dist/models`, which is all the game loads (about 16 MB).
+The skier, snowboarder, trees, rocks, buildings, lifts, snow and distant mountains are made in Blender 5.3 from the Python scripts in `src/`. `build.sh` runs them and packs the result into `dist/models`, which is all the game loads (about 17 MB).
 
 ```sh
 models/build.sh            # everything
@@ -8,7 +8,7 @@ models/build.sh trees      # one group, then repack
 models/build.sh pack       # only repack
 ```
 
-The groups are `riders`, `rocks`, `trees`, `buildings`, `snow`, `park`, `lifts`, `spray` and `panorama`. The script needs Node.js and Blender. Set `BLENDER` if Blender isn't in `/Applications`.
+The groups are `riders`, `rocks`, `trees`, `buildings`, `landmarks`, `snow`, `park`, `lifts`, `spray` and `panorama`. The script needs Node.js and Blender. Set `BLENDER` if Blender isn't in `/Applications`.
 
 ## Inspect the models
 
@@ -28,6 +28,7 @@ The meshes share the same origin. The game packer exports all levels of detail, 
 | Rocks | `rocks.py` | `rocks` | `dist/landscape.js` |
 | Trees | `trees.py` | `trees` | `dist/landscape.js` |
 | Buildings | `tiles.py`, `build.py`, `hotels.py` | `buildings` | `dist/landscape.js`, `dist/facade.js` |
+| Village landmarks | `landmarks.py` | `landmarks` | `dist/landmarks.js` |
 | Lifts and stations | `lifts.py`, `terminal.py` | `lifts` | `dist/lifts.js` |
 | Cliffs (buildings group) | `tiles.py` | textures only | `dist/alpine.js` |
 | Snow | `snow.py` | textures only | `dist/alpine.js` |

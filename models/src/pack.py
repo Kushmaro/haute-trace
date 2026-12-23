@@ -32,7 +32,7 @@ def tex(name,q=86,k=1,alpha=False):
     if k>1: a=shrink(a,k)
     write(name,a[...,:3],q)
     if alpha: write(name+'_alpha',np.repeat(a[...,3:],3,-1),q)
-for n in ('rider_ski','rider_board','trees','rocks','buildings','lifts','park'): glb(n)
+for n in ('rider_ski','rider_board','trees','rocks','buildings','lifts','park','landmarks'): glb(n)
 fresh(1,(64,64))
 for n in ('rider_ski','rider_board'): tex(n+'_color',88); tex(n+'_normal',88); tex(n+'_orm',85,2); tex(n+'_tint',88)
 for n in ('rocks','buildings'): tex(n+'_color',84,alpha=n=='buildings'); tex(n+'_normal',84)

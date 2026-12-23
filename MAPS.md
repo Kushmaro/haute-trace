@@ -17,6 +17,14 @@ Village labels are anchored to nearby lift terminals. Arc 1950 is labelled at it
 
 The source's `operating` flag describes a facility's general status. The game has no live opening, snow or hazard feed. Coverage, grooming and difficulty tags can be incomplete. Use the resort maps for real-world trip planning.
 
+## Signs and junctions
+
+The [signs](dist/signposts.js) follow the marking conventions described by the [French Ministry of Sports](https://www.sports.gouv.fr/pratiquer-l-hiver-balisage-et-signalisation-697), [Tignes](https://en.tignes.net/skiing/safety/preventive-action) and [Les Arcs – Peisey-Vallandry](https://www.lesarcs-peiseyvallandry.com/fr/securite-des-pistes). The game infers locations from the piste network. It has no inventory of individual signs, nets or emergency markers.
+
+Direction boards use shared vertices with at least two named downhill exits. The arrows compare the approach with the next 32 m of each branch. Where an unambiguous series of segments with the same name ends within 145 m of a village anchor or 65 m of a lift base, the board also names that destination. A sharp convergence can add a crossing warning and a short net if the shoulder is clear. Lift entrance boards use the station name and French lift code.
+
+Round **SIM** discs count down towards the end of the mapped run, with gaps at obstacles and crowded junctions. Their numbers, the signs, and the simulated snow settings are for practising in the game only. Consult current resort information and actual piste markers on the mountain.
+
 ## Snow parks and boardercross
 
 The mapped park boundaries, approach paths and boardercross routes come from the extracts above. The game places [freestyle features](dist/park-lines.js) inside those boundaries, with [course layouts](dist/boardercross.js) along the mapped bends. These game lines appear separately in the Pistes list. They do not change the source counts or downloaded data.

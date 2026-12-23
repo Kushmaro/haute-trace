@@ -54,7 +54,8 @@ function wake(run,y){
   const {x,speed,turn,slip=0,course}=run, z=run.free?run.z:-run.s;
   const u=Math.sin(run.yaw),v=Math.cos(run.yaw);
   const load=Math.abs(run.edge??turn)*.54+Math.abs(slip)*2.1+(run.brakeAmount??+run.brake)*.84;
-  const edge=Math.min(1,load)*Math.min(1,speed/10);
+  const spray=run.snowSession?1+.35*run.snow.loose-.64*run.snow.firm:1;
+  const edge=Math.min(1,load*spray)*Math.min(1,speed/10);
   const side=Math.abs(slip)>.045?-Math.sign(slip):Math.abs(turn)>.1?-Math.sign(turn):0;
   // Fit a tangent plane once at the boots, so spray follows the slope even
   // on a steep traverse. Spray breaks out at the top of the loose snow.
@@ -541,19 +542,31 @@ export class View {
       this.camJump=init?followAir:ease(this.camJump,followAir,helmet?20:13,dt);
       this.lean=ease(this.lean,turn*(this.reduced?0:helmet?.13:.043+.046*strength),6,dt)+thud*.03*sin(run.time*41);
       const dip=run.charge*.16+run.tuck*.09+thud*.7;
-      const bumps=run.piste?.surface==='mogul'?.052:.009;
+      const bumps=this.reduced?0:.009+.055*(run.snow?.rough||0)*min(1,speed/9);
       const hum=strength*(air?0:bumps)*(sin(run.time*37)+.5*sin(run.time*62));
       const ground=run.free?c.surface(px,pz)+this.mountain.driftAt(px,pz):c.ground(px,-pz);
       if(helmet){
         camera.position.set(px,y+rise+this.camJump-dip+hum,pz);
         camera.rotation.set(this.camPitch-.245-hum*.18,-this.camYaw,-this.lean,'YXZ');
       }else{
-        const py=max(ground+.94,y+rise-Math.tan(this.camPitch)*back+this.camJump+hum-dip);
-        camera.position.set(px,py,pz);
+        let py=max(ground+.94,y+rise-Math.tan(this.camPitch)*back+this.camJump+hum-dip);
         // Keep the skyline in frame on steep descents without raising the camera.
         const skyline=run.free?T.MathUtils.smoothstep(-this.camPitch,.12,.58):0;
         const aim=y+rise*.66+this.camJump+min(.42,this.camJump*.14)-dip+back*(.13*skyline+(run.free?.062:.026));
-        camera.rotation.set(atan2(aim-py,back),-this.camYaw,-this.lean,'YXZ');
+        let pitch=atan2(aim-py,back);
+        // Frame tall village landmarks on arrival. Blend back to the normal
+        // chase view as soon as the rider turns away or pushes off.
+        const spot=run.start?.view;
+        if(mode===0&&spot?.target){
+          const weight=(1-T.MathUtils.smoothstep(Math.hypot(x-spot.x,z-spot.z),0,11))*
+            T.MathUtils.smoothstep(cos(this.camYaw-spot.yaw),.6,1);
+          const [a,b]=run.start.points[0];
+          py+=(max(ground+.94,y+1.6)-py)*weight;
+          pitch+=(min(.275,atan2(spot.target-py,Math.hypot(a-px,b-pz)))-pitch)*weight;
+          fov+=weight*12;
+        }
+        camera.position.set(px,py,pz);
+        camera.rotation.set(pitch,-this.camYaw,-this.lean,'YXZ');
       }
     }
     camera.fov=init?fov:ease(camera.fov,fov,10,dt);

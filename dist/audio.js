@@ -64,7 +64,7 @@ export class MountainAudio {
   }
 
   update({ speed, turn = 0, air = 0, brake, board, active, ride, powder, party = 0, carve = false,
-    grind = '', slide = 0, balance = 0 }) {
+    grind = '', slide = 0, balance = 0, firm = 0, loose = 0 }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     if (!active || this.muted) {
@@ -124,8 +124,8 @@ export class MountainAudio {
     const cut = Math.min(1, Math.abs(turn) + (brake ? 0.9 : 0));
     // A carve is a clean, steady hiss; a skid chatters and scrapes higher.
     const chatter = carve ? 1 : 1 + cut * (0.1*Math.sin(t*47) + 0.08*Math.sin(t*71));
-    const scrape = ((board ? 1050 : 1700) + 25*v + 950*cut) * (carve ? 0.72 : 1);
-    this.snow.filter.frequency.setTargetAtTime((powder ? 370 : 610) + 14*v, t, 0.06);
+    const scrape = ((board ? 1050 : 1700) + 25*v + 950*cut) * (carve ? 0.72 : 1) * (1+.45*firm-.18*loose);
+    this.snow.filter.frequency.setTargetAtTime((powder ? 370 : 610) + 14*v + 310*firm - 155*loose, t, 0.06);
     this.snow.gain.setTargetAtTime(contact * (0.07 + 0.17*cut) * (powder ? 1.4 : 1), t, 0.025);
     this.edge.filter.frequency.setTargetAtTime(scrape * (powder ? 0.62 : 1), t, 0.05);
     this.edge.gain.setTargetAtTime(contact * (0.045 + 0.21*cut) * chatter * (powder ? 0.38 : 1) * (carve ? 0.75 : 1), t, 0.018);
@@ -133,8 +133,7 @@ export class MountainAudio {
     this.party(party, t);
   }
 
-  // Après-ski music from a terrace nearby: a muffled four-on-the-floor kick,
-  // off-beat hats and a bass line, scheduled a little ahead of the clock.
+  // Distant terraces carry bass, then the melody and claps emerge up close.
   party(level, t) {
     if (!this.music) {
       if (level < 0.01) return;
@@ -149,7 +148,7 @@ export class MountainAudio {
     m.gain.setTargetAtTime(level * 0.42, t, 0.25);
     m.muffle.frequency.setTargetAtTime(500 + 2200 * level, t, 0.25);
     if (level < 0.01) { m.next = t + beat; return; }
-    const notes = [55, 55, 65.4, 49];
+    const notes = [55, 43.65, 65.4, 49];
     // Resume on the current beat without replaying missed beats after a pause.
     const at = Math.max(m.next, t);
     if (at < t + 0.2) {
@@ -157,6 +156,29 @@ export class MountainAudio {
       this.tone(m.input, 150, 42, 0.9, 0.24, at);
       this.tone(m.input, notes[bar], notes[bar], 0.22, beat * 0.45, at + beat / 2, 'sawtooth');
       this.hat(m.input, at + beat / 2);
+      if(level>.18){
+        const key=notes[bar], octave=key*(bar===1||bar===3?8:4);
+        const tune=[1,1.5,2,1.5,1.25,1.5,2,1.25][m.step%8];
+        const ring=(frequency,start)=>{
+          const osc=this.ctx.createOscillator(),gain=this.ctx.createGain();
+          osc.type='triangle';osc.frequency.value=frequency;
+          gain.gain.setValueAtTime(.0001,start);
+          gain.gain.linearRampToValueAtTime(.105,start+.018);
+          gain.gain.exponentialRampToValueAtTime(.0001,start+.31);
+          osc.connect(gain).connect(m.input);osc.start(start);osc.stop(start+.32);
+        };
+        ring(octave*tune,at+beat*.25);
+        ring(octave*tune*1.5,at+beat*.75);
+        if(m.step%2){
+          const clap=this.ctx.createBufferSource(),band=this.ctx.createBiquadFilter(),amp=this.ctx.createGain();
+          clap.buffer=this.noise;
+          band.type='bandpass';band.frequency.value=1450;
+          amp.gain.setValueAtTime(.4,at);
+          amp.gain.exponentialRampToValueAtTime(.0001,at+.18);
+          clap.connect(band).connect(amp).connect(m.input);
+          clap.start(at,Math.random()*5);clap.stop(at+.2);
+        }
+      }
       m.next = at + beat;
       m.step++;
     }

@@ -9,6 +9,45 @@ const {hypot,cos,sin,atan2,abs,max,PI}=Math;
 export const REACH=12;            // metres from a building's walls to count as its venue
 export const TERRACE={w:10,d:6};  // terrace size in metres, along and out from the wall
 
+// Each dance floor sits on the clear side of its mapped building. Positions
+// and outward bearings are fitted to the game terrain, see VENUES.md.
+const stages={
+  tignes:{'La Folie Douce':[3413,368,-1.28],Cocorico:[-150.3,856,-2.3]},
+  'les-arcs':{'La Folie Douce':[-1909.5,-744,1.759],"L'Arpette":[-961.5,-1436,1]}
+};
+
+// The resort directory places Cocorico at the foot of the funicular.
+// It is absent from the current OpenStreetMap extract.
+export function venueRows(id,rows=[]){
+  return id==='tignes'&&rows.length&&!rows.some(r=>r[3]==='Cocorico')?
+    [...rows,[-157.6,864.3,'party','Cocorico']]:rows;
+}
+
+function danceFloor(world,[x,z,yaw]){
+  const c=cos(yaw),s=sin(yaw),w=TERRACE.w/2,d=TERRACE.d/2;
+  const ring=[[-w,-d],[w,-d],[w,d],[-w,d]].map(([u,v])=>[x+c*u+s*v,z-s*u+c*v]);
+  // Sample the whole platform, including where the elevation grid bends.
+  let y=-Infinity;
+  for(let u=-w;u<=w;u++)for(let v=-d;v<=d;v++){
+    const a=x+c*u+s*v,b=z-s*u+c*v;
+    if(world.cleared(a,b))return null;
+    y=max(y,world.ground(a,b));
+  }
+  return {x,z,y,yaw,width:2*w,depth:2*d,out:[s,c],rings:[ring],detailed:true,radius:hypot(w,d)};
+}
+
+// Arrive on snow facing the stage, leaving room behind for the chase camera.
+export function partyView(world,venue){
+  const {x,z,out:[s,c]}=venue.terrace;
+  // Clear the chalet that flanks the La Daille approach on the left.
+  const side=world.id==='tignes'&&venue.name==='La Folie Douce'?2.4:0;
+  for(const d of [9,7,11,6]){
+    const a=x+s*d+c*side,b=z+c*d-s*side,yaw=atan2(x-a,b-z);
+    if(!world.houseAt(a,b,1)&&!world.water(a,b)&&!world.obstacle?.(a,b))
+      return {x:a,z:b,yaw};
+  }
+}
+
 // A venue whose building is missing, or was cleared off a piste or lift
 // station, gets a 12 × 9 m chalet on the nearest clear spot within 120 m.
 // `blocked` covers pistes, lifts and water; houses are checked through world.
@@ -33,7 +72,7 @@ export function chalets(world,venues,blocked){
 
 export function placeVenues(world,rows=[]){
   const out=[], taken=new Set();   // one sign and terrace per building
-  for(const [x,z,kind,name] of rows){
+  for(const [x,z,category,name] of rows){
     // Its own building, else the chalet made for it (or for a neighbour).
     let house=null,best=Infinity;
     for(const h of world.houses){
@@ -43,8 +82,18 @@ export function placeVenues(world,rows=[]){
     }
     if(!house)continue;      // no clear spot near it: keep the runs open
     taken.add(house);
+    const kind=category==='party'?'bar':category;
     const venue={x:house.x,z:house.z,kind,name,house,terrace:null,mapped:[x,z]};
     venue.y=world.ground(house.x,house.z);
+    const stage=stages[world.id]?.[name];
+    if(stage&&hypot(stage[0]-x,stage[1]-z)<45){
+      venue.terrace=danceFloor(world,stage);
+      if(venue.terrace){
+        venue.kind='party';
+        out.push(venue);
+        continue;
+      }
+    }
     // The four walls, downhill first. Local u runs along (c,-s), v along (s,c).
     const g=[world.ground(house.x-6,house.z)-world.ground(house.x+6,house.z),
       world.ground(house.x,house.z-6)-world.ground(house.x,house.z+6)];
@@ -74,7 +123,8 @@ export function partyLevel(world,x,z){
   let level=0;
   for(const v of world.venues||[]){
     if(v.kind!=='party')continue;
-    const d=Math.hypot(v.x-x,v.z-z);
+    const at=v.terrace||v;
+    const d=Math.hypot(at.x-x,at.z-z);
     if(d<240)level=Math.max(level,(1-d/240)**2);
   }
   return level;
