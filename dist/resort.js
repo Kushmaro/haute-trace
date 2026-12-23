@@ -1,8 +1,9 @@
 import { RiderMotion } from './freestyle.js';
+import { snowAt } from './snow-conditions.js';
 import { railAt, lockRail, rideRail } from './grind.js';
 import { clamp } from './course.js';
 import { prepareLifts } from './lifts.js';
-import { chalets, placeVenues } from './venues.js';
+import { chalets, placeVenues, venueRows } from './venues.js';
 import { contains, wallDistance, firstWall, blocksLine } from './footprints.js';
 import { slopeTraffic } from './traffic.js';
 import { parkPoint, prepareParks, snowLayer } from './parks.js';
@@ -171,7 +172,7 @@ export function makeResort(id,data,heights) {
   };
   world.buildings.forEach(addHouse);
   // Restaurants and bars whose building is gone get a chalet beside the run.
-  const venues=data.venues||[];
+  const venues=venueRows(id,data.venues);
   chalets(world,venues,(x,z)=>world.water(x,z)||corridor(x,z)).forEach(addHouse);
   // The building index includes a 32 m halo, longer than the widest piste
   // half-width or camera arm. Stop at the first wall, even across a courtyard.
@@ -239,6 +240,11 @@ export function makeResort(id,data,heights) {
   snowLayer(world);
   // Use existing buildings beside the park for the viewing terraces.
   world.venues=placeVenues(world,world.parkLodge?[...venues,world.parkLodge]:venues);
+  // Keep the stage and dancers clear of trees, passing riders and the camera.
+  for(const v of world.venues)if(v.kind==='party'){
+    const {x,z,radius}=v.terrace,r=radius+32;
+    insert(blocks,v.terrace,x-r,z-r,x+r,z+r);
+  }
   return world;
 }
 
@@ -249,7 +255,10 @@ export class FreeRide extends RiderMotion {
     super();
     Object.assign(this,{course,board,signal,free:true,time:0,falls:0,score:0,topSpeed:0,start});
     this.riders=[];
-    if(start.type){
+    if(start.view){
+      const {x,z,yaw}=start.view;
+      this.place(x,z,yaw);
+    }else if(start.type){
       this.place(...queue(start));
       this.station=start;
     }else{
@@ -264,6 +273,7 @@ export class FreeRide extends RiderMotion {
       turn:0,edge:0,slip:0,brake:false,brakeAmount:0,tuck:0,gait:'',stride:0,cadence:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null,
       natural:false,lift:0,liftV:0,wasGround:undefined,gv:undefined});
     this.locate();
+    this.snow=snowAt(this);
   }
   locate(){
     const {course:c,x,z}=this;
@@ -348,6 +358,7 @@ export class FreeRide extends RiderMotion {
       this.edge*=exp(-dt*3);
     }
     else{
+      const snow=this.snow=snowAt(this);
       // Edges bite in over a fraction of a second and let go a little faster.
       const lock=keys.carve&&!keys.brake?2.6:1;
       const engage=steer && steer*this.turn>=0;
@@ -369,7 +380,7 @@ export class FreeRide extends RiderMotion {
         // Holding the carve key locks the edges: the skis follow their own line,
       // so the turn costs almost no speed, but you can't pivot hard.
       // Without it a hard turn at speed lets the tails wash out into a skid.
-      const grip=(board?5.6:6.6)*(1+this.speed/15)*(lock>1?1.2-.45*abs(this.turn):1.2-.78*abs(this.turn))*lock;
+        const grip=(board?5.6:6.6)*(1+this.speed/15)*(lock>1?1.2-.45*abs(this.turn):1.2-.78*abs(this.turn))*lock*snow.grip;
         this.heading+=wrap(this.yaw-this.heading)*(1-exp(-dt*grip));
       }
       this.slip=wrap(this.yaw-this.heading);
@@ -405,14 +416,14 @@ export class FreeRide extends RiderMotion {
       const glide=(keys.tuck||keys.boost&&!climb)&&!walk;
       const folding=glide&&!keys.brake&&this.gait!=='scoot';
       this.tuck+=((folding?1:0)-this.tuck)*(1-exp(-dt*5));
-      const resistance=this.powder?.8:this.piste.surface==='mogul'?1.1:0;
+      const resistance=(this.powder?.8:this.piste.surface==='mogul'?1.1:0)+snow.drag;
       const scrub=abs(sin(this.slip))*(3+this.speed*.5);
       const drag=.32+resistance+abs(this.turn)*(lock>1?.12:.5)+scrub+this.speed**2*(.009-.004*this.tuck);
       // A push sustains a slow traverse over flats and small uphill DEM steps.
       const accel=10*grade/hypot(1,grade)-drag+(glide?1.6:0)+(push?Math.max(0,12-2*this.speed):0)+skate;
       // Braking builds over about a quarter second and fades as you let go,
       // up to 20 m/s². Gravity and tuck don't push while the key is held.
-      const braking=20*this.brakeAmount;
+      const braking=20*this.brakeAmount*(1-.2*snow.firm);
       if(walk)this.speed+=(walk-this.speed)*(1-exp(-dt*4));
       else if(this.speed||push||skate)this.speed=clamp(this.speed+dt*((this.brake?0:accel)-braking),0,39);
       this.jumpInput(dt,keys,grade);

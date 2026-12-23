@@ -11,7 +11,7 @@
 #atlas .map-tools svg{width:19px;height:19px}
 #atlas .map-options{display:flex;flex-direction:column;justify-content:center;gap:12px;min-width:0}
 #atlas .switcher{grid-column:1/-1;width:100%;max-width:none;padding:3px}
-#atlas .switcher button{padding:7px}
+#atlas .switcher button{padding:7px 4px;font-size:1rem}
 #atlas .map-key{display:grid;grid-template-columns:1fr 1fr;gap:8px 15px;border-bottom:1px solid #c9cfcf;padding-bottom:18px;margin-bottom:5px;font-size:.95rem}
 #atlas .map-key span,#atlas .map-info{display:flex;align-items:center;gap:7px;text-transform:capitalize}
 #atlas .map-key span:before,#atlas .map-info:before{content:'';flex:none;width:11px;height:11px;border-radius:50%;background:var(--key)}

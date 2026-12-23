@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Mesh, MeshBasicMaterial, MeshLambertMaterial, Raycaster, Scene, Vector3 } from '../dist/vendor/three.module.js';
 import { kit, readGLB } from '../dist/kit.js';
-import { createRider, outfit, seatedRider } from '../dist/rider.js';
+import { createRider, outfit, seatedRider, jacketSleeves } from '../dist/rider.js';
+import { forearms } from '../dist/body.js';
+import { poseArms } from '../dist/helmet.js';
 import { buildLifts, prepareLifts } from '../dist/lifts.js';
 import { createTraffic } from '../dist/traffic.js';
 import { facadeGeometry } from '../dist/facade.js';
@@ -81,6 +83,40 @@ for (const board of [false,true]) test((board?'Snowboarder':'Skier')+' · the sc
   }
   // The rig's own shapes never show through.
   group.traverseVisible(o=>assert.ok(!o.isMesh||o.isSkinnedMesh));
+});
+
+for(const board of [false,true])test((board?'Board':'Skis')+' · helmet grips stay attached through motion and camera switches',()=>{
+  const look=outfit(board),rider=createRider(board,look.jacket,look);
+  const arms=forearms(board);
+  jacketSleeves(arms,look.jacket);
+  const run={board,edge:.82,speed:14,air:0,time:.2,stance:0,tuck:.6,grind:0,chargePose:0,landing:.4,brake:false};
+  for(const aspect of [.46,1.65]){
+    poseArms(arms,run,{x:2,y:2001,z:5,pitch:-.5,yaw:1.6},.12,aspect,false);
+    arms.updateMatrixWorld();
+    arms.traverse(o=>assert.ok(o.matrixWorld.elements.every(Number.isFinite)));
+    for(let i=0;i<2;i++){
+      const grip=arms.children[i],fore=arms.children[2+i*2],upper=arms.children[3+i*2];
+      assert.ok(grip.children[0].geometry.index.count>300);
+      assert.ok(Math.abs(grip.position.distanceTo(fore.position)-.135)<1e-6);
+      assert.ok(fore.localToWorld(new Vector3(0,1,0)).distanceTo(upper.getWorldPosition(new Vector3()))<1e-6);
+    }
+  }
+  poseArms(arms,run,{x:2,y:2001,z:5,pitch:-.19,yaw:1.6,seated:true},0,1.65,false);
+  for(const grip of arms.children.slice(0,2)){
+    assert.ok(Math.abs(grip.position.z+.46)<.10);
+    assert.ok(Math.abs(grip.position.y+.41)<.05);
+  }
+  const visible=()=>{
+    const meshes=[];
+    rider.group.traverseVisible(o=>{if(o.isSkinnedMesh&&o.material.colorWrite!==false)meshes.push(o.geometry.index.count);});
+    assert.equal(meshes.length,1);
+    return meshes[0];
+  };
+  const full=visible();
+  rider.show(false,true);
+  assert.ok(visible()>0&&visible()<full);
+  rider.show(true,true);
+  assert.equal(visible(),full);
 });
 
 test('the back boot steps off the board while the deck and front boot stay together', () => {

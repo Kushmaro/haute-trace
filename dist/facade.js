@@ -4,10 +4,13 @@
 // panel picks a 3 m cell from the 4 x 4 building sheet.
 import * as T from './vendor/three.module.js';
 import { randomSeed } from './course.js';
+import { oursons } from './landmarks.js';
 
 const PLANK=0, BEAM=1, STONE=2, PLASTER=3, SNOW=4, WINDOW=6, DARK_WINDOW=7, DOOR=8, DARK_DOOR=9, RAIL=10, SHOP=13, SHUTTER=14;
 const {min,max,abs,ceil,round,floor,hypot}=Math;
 const white=[1,1,1], shadow=[.55,.5,.48], tones=[[.95,.95,.95],[1,.93,.84],[.87,.82,.76]];
+// Arc 1950's coloured lime-rendered blocks, ochre, brick red and sage.
+const village=[[1,.61,.22],[.74,.34,.19],[.59,.66,.47],[.98,.83,.62]];
 const shutters=[[.62,.10,.07],[.13,.30,.20],[.20,.33,.50]];
 
 function builder(){
@@ -159,7 +162,10 @@ export function facadeGeometry(world,houses,far=false){
 export function facadeSite(world,far=false){
   const kit=builder();
   function add(h){
-    const seed=abs(floor(h.x*7+h.z*13)), random=randomSeed(seed), tone=tones[seed%3], shutter=shutters[seed%3];
+    const seed=abs(floor(h.x*7+h.z*13)), random=randomSeed(seed), shutter=shutters[seed%3];
+    const arc=world.id==='les-arcs'&&h.x>1250&&h.x<1430&&h.z>-1030&&h.z<-700;
+    const hotel=world.id==='les-arcs'&&oursons(h);
+    const tone=arc?village[h.x===1397.6?0:seed%village.length]:tones[seed%3];
     const rings=h.rings.map((ring,k)=>{
       const open=ring.filter(([x,z],i)=>i<ring.length-1||x!==ring[0][0]||z!==ring[0][1]);
       return (area(open)>0)===(k===0)?open.slice().reverse():open;
@@ -173,14 +179,21 @@ export function facadeSite(world,far=false){
       const w=wall(kit,a,b,far), L=w.length, high=max(world.ground(...a),world.ground(...b));
       const above=floors.filter(y=>y>=high-.9);
       const stone=min(top-3,(above.length?min(...above):floors[0])+3);
-      const plaster=top-stone>5.5?stone+3*max(1,round((top-stone)/3*.45)):stone;
+      const plaster=hotel?stone:top-stone>5.5?stone+3*max(1,round((top-stone)/3*.45)):stone;
       w.cover(base,stone,STONE,white);
       w.cover(stone,plaster,PLASTER,tone);
       w.cover(plaster,top,PLANK,white,.55);
       if(L<2.2)continue;
       w.bar(0,L,stone-.1,stone+.12,0,.14,BEAM,white);
       if(plaster>stone && !far)w.bar(0,L,plaster-.1,plaster+.1,0,.12,BEAM,white);
-      const bays=max(1,floor(L/2.9)), terrace=L>6;
+      const bays=max(1,floor(L/(hotel?3.6:2.9))), terrace=L>6;
+      if(hotel&&terrace&&!far){
+        // Deep timber loggias open onto the snow between the two wings.
+        for(let j=0;j<=bays;j+=2){
+          const x=L*j/bays;
+          w.bar(x-.12,x+.12,stone,top,0,1.42,BEAM,white);
+        }
+      }
       for(const y of floors){
         let doors=0;
         for(let j=0;j<bays;j++){
@@ -190,13 +203,24 @@ export function facadeSite(world,far=false){
           if(y<stone-1){
             if(y<snow+2.2 && j%2)open(max(y,snow)+.15,max(y,snow)+2.35,2,SHOP);
             else open(y+.95,y+2.3,1.2,lit?WINDOW:DARK_WINDOW);
-          }else if(terrace){open(y+.1,y+2.25,1.4,lit?DOOR:DARK_DOOR);doors++;}
+          }else if(terrace){open(y+.1,y+2.25,hotel?2.54:1.4,lit?DOOR:DARK_DOOR);doors++;}
           else{
             open(y+.9,y+2.25,1.15,lit?WINDOW:DARK_WINDOW);
             if(!far)for(const s of [-1,1])w.panel(x+s*.88-.27,x+s*.88+.27,y+.9,y+2.25,.06,SHUTTER,shutter);
           }
         }
-        if(terrace && doors===bays && y>high+1.5)w.balcony(.3,L-.3,y,1.1);
+        if(terrace && doors===bays && y>high+1.5){
+          if(hotel&&!far){
+            w.bar(.25,L-.25,y-.21,y,0,1.52,PLANK,shadow);
+            w.bar(.25,L-.25,y+.95,y+1.02,1.40,1.50,BEAM,white);
+            w.bar(.25,L-.25,y+1.02,y+1.1,1.4,1.5,SNOW,white);
+            for(let i=0;i<2*bays;i++){
+              const x=.25+(L-.5)*i/(2*bays), end=.25+(L-.5)*(i+1)/(2*bays);
+              w.panel(x,end,y,y+.95,1.43,PLASTER,[.14,.24,.31],.68);
+              w.panel(x,x+.05,y,y+.95,1.44,BEAM,shadow);
+            }
+          }else w.balcony(.3,L-.3,y,1.1);
+        }
       }
     }
     if(rings.length===1)roof(kit,rings[0],top,seed,far);

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeResort } from '../dist/resort.js';
-import { partyLevel, wallDistance, REACH } from '../dist/venues.js';
+import { partyLevel, partyView, wallDistance, REACH } from '../dist/venues.js';
+import { danceCrew } from '../dist/apres.js';
+import { Group, Matrix4, Vector3 } from '../dist/vendor/three.module.js';
 
 const load = id => {
   const read = suffix => readFileSync(new URL('../dist/data/'+id+suffix,import.meta.url));
@@ -49,8 +51,9 @@ for (const [id, landmarks] of [['tignes',['La Folie Douce','Le Panoramic','Bolli
   test(id+' · terraces face out onto open, gentle snow and stay off the runs', () => {
     const decks = world.venues.filter(v=>v.terrace);
     assert.ok(decks.length>=world.venues.length*.7);
-    for (const {terrace:t,house:h,name} of decks) {
-      assert.ok(!world.cleared(t.x,t.z), name);
+    for (const {terrace:t,house:h,name,kind} of decks) {
+      // The DJ decks themselves now block the skier when the venues load.
+      assert.ok(!(kind==='party'?bare:world).cleared(t.x,t.z),name);
       assert.ok(wallDistance(h,t.x,t.z)>2, name);
       assert.ok(t.width>=4 && t.width<=10);
       // The front of the deck points away from its building.
@@ -59,13 +62,50 @@ for (const [id, landmarks] of [['tignes',['La Folie Douce','Le Panoramic','Bolli
     for (const a of decks) for (const b of decks)
       if (a!==b) assert.ok(Math.hypot(a.terrace.x-b.terrace.x,a.terrace.z-b.terrace.z)>4, a.name+' / '+b.name);
   });
+
+  test(id+' · only the real DJ venues have music, a solid stage and a clear vantage point',()=>{
+    const parties=world.venues.filter(v=>v.kind==='party');
+    assert.deepEqual(parties.map(v=>v.name).sort(),[id==='tignes'?'Cocorico':"L'Arpette",'La Folie Douce']);
+    assert.ok(world.venues.some(v=>v.kind==='bar'));
+    for(const v of parties){
+      const t=v.terrace, point=partyView(world,v);
+      assert.ok(Math.hypot(t.x-v.mapped[0],t.z-v.mapped[1])<40);
+      assert.equal(partyLevel(world,t.x,t.z),1);
+      assert.ok(world.houseAt(t.x,t.z));
+      for(const [a,b] of t.rings[0])assert.ok(!bare.cleared(a,b),v.name);
+      assert.ok(!world.houseAt(point.x,point.z,1)&&!world.water(point.x,point.z));
+      assert.ok(world.clearDistance(point.x,point.z,-Math.sin(point.yaw),Math.cos(point.yaw),5.55,1)===5.55);
+      assert.ok((t.x-point.x)*Math.sin(point.yaw)-(t.z-point.z)*Math.cos(point.yaw)>6);
+    }
+  });
 }
 
-test('après-ski music rises near a bar and fades out by 240 m', () => {
+test('après-ski music rises near a live stage and fades out by 240 m', () => {
   const world = {venues:[{kind:'party',x:0,z:0},{kind:'food',x:50,z:0}]};
   assert.equal(partyLevel(world,0,0),1);
   assert.ok(partyLevel(world,60,0)>partyLevel(world,120,0));
   assert.equal(partyLevel(world,240,0),0);
   assert.equal(partyLevel({venues:[{kind:'food',x:0,z:0}]},0,0),0);
+  assert.equal(partyLevel({venues:[{kind:'bar',x:0,z:0}]},0,0),0);
   assert.equal(partyLevel({},0,0),0);
+});
+
+test('the DJ and crowd dance in shared batches with planted boots',()=>{
+  const stage=new Group(),dance=danceCrew(stage);
+  const matrix=new Matrix4(),scale=new Vector3();
+  dance(0);
+  const first=stage.children.map(mesh=>mesh.instanceMatrix.array.slice());
+  dance(.75);
+  assert.ok(stage.children.length<=12);
+  for(const [j,mesh] of stage.children.entries()){
+    assert.ok(mesh.isInstancedMesh&&mesh.count===25);
+    for(let i=0;i<mesh.count;i++){
+      mesh.getMatrixAt(i,matrix);
+      assert.ok(matrix.elements.every(Number.isFinite));
+      scale.setFromMatrixScale(matrix);
+      assert.ok(scale.y>0&&scale.y<1.2);
+    }
+    if(j===4||j===9)assert.deepEqual(mesh.instanceMatrix.array,first[j]);
+    else assert.notDeepEqual(mesh.instanceMatrix.array,first[j]);
+  }
 });

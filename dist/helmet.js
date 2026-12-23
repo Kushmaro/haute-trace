@@ -1,0 +1,77 @@
+import { clamp } from './course.js';
+
+// Keep the eye on the rider's side of the slope normal. Never rotate it
+// with the skis through a flip or a switch landing. The gaze stays on the exit.
+export function helmetEye(run,y,yaw,grade,rise,reduced,lookPitch=0){
+  const {speed,time,air,board}=run;
+  const {sin,cos,min,abs,atan2}=Math;
+  const moving=min(1,speed/8),edge=(run.edge??run.turn)*moving;
+  const stride=run.stride||0,step=sin(run.cadence||0)*stride;
+  const onSnow=1-min(1,air*2),load=run.chargePose??run.charge;
+  const rough=.005+.024*(run.snow?.rough||0);
+  const vibration=reduced?0:moving*onSnow*rough*(sin(time*37)+.46*sin(time*63));
+  const compression=reduced?0:.22*run.landing-.043*run.rebound+.035*abs(step);
+  const height=rise-.16*load-.125*run.tuck-.06*abs(edge)-compression+vibration;
+  const lateral=reduced?0:edge*(board?.17:.21)-.065*step+.10*run.balance;
+  // Lean over the bindings when glancing down at the tips.
+  const back=(board?.20:.13)+.34*min(0,lookPitch);
+  const pitch=clamp(grade,-.85,.56)*(.36+.64*onSnow);
+  const rear=back*cos(pitch)+height*sin(pitch);
+  const x=run.x+cos(yaw)*lateral-sin(yaw)*rear;
+  const z=(run.free?run.z:-run.s)+sin(yaw)*lateral+cos(yaw)*rear;
+  const eyeY=y+air+height*cos(pitch)-back*sin(pitch);
+  // Look farther down the fall line as speed picks up. Keep the horizon
+  // above the landing in view even on a steep black run.
+  const landing=atan2(air,Math.max(9,speed*.62));
+  let aim=clamp(grade*.82-.325+.05*moving-.42*landing,-.69,.13);
+  const spot=run.start?.view;
+  if(spot&&speed<2&&Math.hypot(run.x-spot.x,run.z-spot.z)<4){
+    const [a,b]=run.start.points[0];
+    const angle=atan2((spot.target??y+2)-eyeY,Math.hypot(a-x,b-z));
+    aim+=(clamp(angle,-.3,.29)-aim)*(1-speed/2)*Math.max(0,cos(yaw-spot.yaw));
+  }
+  const lead=reduced?0:.105*edge+.055*run.balance-.08*run.wind;
+  return {x,y:eyeY,z,yaw:yaw+lead,pitch:aim};
+}
+
+export function setEye(camera,eye,look,lean){
+  camera.position.set(eye.x,eye.y,eye.z);
+  const yaw=look?.yaw||0,pitch=look?.pitch||0;
+  camera.rotation.set(clamp(eye.pitch+pitch,-1.42,1.3),-eye.yaw-yaw,-lean*Math.cos(yaw),'YXZ');
+}
+
+// The hands balance against the loaded edge. A glance turns only the head,
+// leaving the gloves, pole grips and deck in the direction of travel.
+export function poseArms(group,run,eye,lean,aspect,reduced){
+  const {board,air,speed,tuck}=run;
+  const {min,sin}=Math;
+  const turn=(run.edge??run.turn)*min(1,speed/7);
+  const jump=min(1,air*2),stride=(run.stride||0)*sin(run.cadence||0);
+  const load=run.chargePose+run.landing;
+  const narrow=clamp((1.1-aspect)/.65,0,1);
+  group.position.set(eye.x,eye.y,eye.z);
+  group.rotation.set(eye.seated?0:eye.pitch,-eye.yaw,-lean,'YXZ');
+  group.chest.visible=!eye.seated;
+  const offset=(board?.281:.265)+.035*tuck;
+  group.chest.rotation.x=-eye.pitch;
+  group.chest.position.set(0,offset*sin(eye.pitch),offset*Math.cos(eye.pitch));
+  for(let i=0;i<2;i++){
+    const arm=group.children[i],s=i?1:-1;
+    if(eye.seated){
+      arm.position.set(s*.192,-.414,-.374);
+      arm.rotation.set(.76,s*.27,s*.13,'YXZ');
+      arm.fit();
+      continue;
+    }
+    const trailing=board?(i?1-run.stance:run.stance):0;
+    const plant=board?0:s*stride;
+    // Keep the grips in the narrower field of a portrait phone.
+    const spread=(board?.60:.53)*(1-.55*narrow)+.09*trailing-(.26-.16*narrow)*tuck
+      +.22*jump+.1*run.grind+.06*(run.brakeAmount??+run.brake);
+    const swing=reduced?0:.012*sin(3*run.time+s)+.022*min(1,speed/9)*sin(5*run.time+s);
+    arm.position.set(s*spread-.085*turn,-.36+.056*narrow-.064*s*turn-.067*load+.056*plant+.052*tuck-.135*trailing+swing,
+      -.55-.065*narrow+.13*trailing+.061*s*turn-.08*plant-.038*tuck);
+    arm.rotation.set(1+.12*s*turn-.1*plant-.19*tuck,s*(.63+.42*tuck),s*(.24+.17*jump),'YXZ');
+    arm.fit();
+  }
+}

@@ -2,7 +2,7 @@
 
 The venue data comes from [OpenStreetMap](https://www.openstreetmap.org/copyright), © OpenStreetMap contributors, under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). It was retrieved through the [Overpass API](https://overpass-api.de/) on 14 December 2026. Keep the credit and share modified extracts under the same license.
 
-| Extract | Venues | Après-ski | Placed in game |
+| Extract | Venues | Bar or party tags | Placed from extract |
 | --- | ---: | ---: | ---: |
 | [Tignes](dist/data/tignes-venues.json) | 71 | 15 | 57 |
 | [Les Arcs](dist/data/les-arcs-venues.json) | 100 | 11 | 82 |
@@ -13,7 +13,20 @@ Each row contains `[x, z, kind, name]`, in metres in the [terrain grid](ELEVATIO
 
 Most venues sit inside a building from the [IGN extract](BUILDINGS.md). That building gets the sign and the terrace. Buildings that touch a piste, a lift line or a lift station are cleared to keep the routes open (see [BUILDINGS.md](BUILDINGS.md)). A venue in a cleared building, such as Le Panoramic at the top of the Grande Motte, gets a 12 × 9 m chalet on the nearest clear spot within 120 m. Neighbours share that chalet. Each building shows one venue, so some village restaurants that share a building with another venue are not drawn. Opening hours, menus and prices aren't modelled.
 
-Terraces go on the wall facing down the slope when there is room. A terrace needs open snow, no more than 2.5 m of fall across the deck, and no piste, lift, lake or building in the way. Restaurants get parasols, tables, deckchairs and a ski rack. Bars get a DJ booth, speakers, string lights and a dancing crowd, and their music grows louder as you ski closer.
+Ordinary terraces go on the wall facing down the slope when there is room. They need open snow, no more than 2.5 m of fall across the deck, and no piste, lift, lake or building in the way. Restaurants and bars get parasols, tables, deckchairs and a ski rack. The game treats the extract’s `party` category as a bar unless the venue is one of the outdoor DJ sites below.
+
+## Outdoor après-ski
+
+The four dance floors were checked against the operators’ and resorts’ descriptions. Map positions for both Folie Douce sites and L’Arpette come from the extracts above. The Tignes directory supplies one extra venue, bringing the totals to 58 venues on the Tignes map and 82 in Les Arcs, excluding park lodges.
+
+| Map | Venue and reference | Location in the game |
+| --- | --- | --- |
+| Tignes | [Cocorico](https://en.tignes.net/resort-guide/directory/going-out-in-tignes/bars-tignes/cocorico-apres-ski) | The Val Claret snow front at the foot of the Grande Motte funicular. The directory map gives 45.452236° N, 6.897982° E. |
+| Tignes | [La Folie Douce Val d’Isère](https://www.lafoliedouce.com/fr/val-isere-spectacle-apres-ski-clubbing.html) | The La Daille side of Val d’Isère on the eastern edge of this map. The Tignes piste extract omits its Val d’Isère approach. |
+| Les Arcs | [La Folie Douce Les Arcs](https://www.lafoliedouce.com/en/apres-ski-clubbing-les-arcs.html) | Arc 1800 near the Villards gondola. |
+| Les Arcs | [L’Arpette](https://www.lesarcs.com/nl/verblijven/alle-winkels-en-restaurants/larpette) | Beside the Arpette run near the snow park. |
+
+These are simulated performances with original music. A party is always in progress in the game. There is no live schedule or opening information. The 10 × 6 m stages, signage and crowds are artistic approximations. The decks sit within 40 m of the venue coordinates on the side of each building that leaves the runs, lifts and water clear. The decks block passing skiers. Choose an après-ski pin to start on snow facing the DJ. Music fades with distance from the deck and is silent beyond 240 m.
 
 ## Rebuild
 

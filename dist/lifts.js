@@ -142,6 +142,46 @@ function terminal(box) {
 const pitch = () => kit.ready ? .6 : .84;
 const seatWidth = seats => seats*pitch()+.19;
 const seatOffsets = seats => Array.from({length:seats},(_,i)=>(i-(seats-1)/2)*pitch());
+const riderSeat = seats => seats%2?0:-pitch()/2;
+
+// Keep the eye on the occupied seat as the cable bends. The ride's altitude
+// is the vehicle datum, not the height of the terrain beneath the passenger.
+export function liftEye({lift,t},altitude,snow=0){
+  const {x,z,yaw}=lift.at(t), type=lift.type;
+  if(chair(type)){
+    const side=riderSeat(liftKind(lift).seats);
+    return {x:x+side*cos(yaw),y:altitude+.56,z:z+side*sin(yaw),yaw,pitch:-.19,seated:true};
+  }
+  if(aerial(type)||type==='funicular')return {x,y:altitude+.26,z,yaw,pitch:-.055,cabin:true};
+  // A standing rider looks up the slope, ahead of the vertical tow stem.
+  return {x:x+.14*sin(yaw),y:altitude+snow+.57,z:z-.14*cos(yaw),yaw,pitch:.6*grade(lift,t)-.17};
+}
+
+// The distant cabin has opaque windows. From inside, frame the view with
+// a recessed sill, a rail and narrow pillars between the panes.
+function cabinInterior(box){
+  box(navy,0,-.7,-.82,2.4,.74,.1);
+  box(steel,0,-.33,-.80,2.4,.035,.15);
+  box(orange,0,-.40,-.76,2.4,.043,.018);
+  box(steel,0,-.22,-.69,2.25,.035,.035);
+  box(white,0,-.206,-.672,2.25,.007,.006);
+  box(navy,0,.91,-.82,2.4,.27,.11);
+  box(steel,0,.78,-.76,2.4,.016,.018);
+  box(navy,0,1.04,0,2.4,.06,1.8);
+  box(navy,0,-1.06,0,2.4,.06,1.8);
+  box(navy,0,-.7,.87,2.4,.74,.1);
+  for(const s of [-1,1]){
+    box(navy,s*.89,.21,-.82,.058,1.25,.075);
+    box(steel,s*.91,.21,-.78,.008,1.23,.008);
+    box(steel,s*.89,-.22,-.755,.035,.035,.15);
+    box(navy,s*.89,-.22,-.69,.062,.047,.048);
+    box(navy,s*1.14,-.7,0,.1,.74,1.64);
+    box(steel,s*1.14,-.33,0,.15,.035,1.64);
+    box(orange,s*1.086,-.40,0,.018,.043,1.64);
+    for(const z of [-.82,.82])box(navy,s*1.14,.21,z,.09,1.25,.09);
+    box(navy,s*1.14,.91,0,.11,.27,1.64);
+  }
+}
 
 function seat(seats) {
   const w=seatWidth(seats), half=w/2;
@@ -295,6 +335,9 @@ export function buildLifts(world, scene, models) {
     box(orange,0,0,.18,.84,.11,.13);
     box(steel,0,.03,.095,.055,.05,.22);
   }));
+  const interior=batch(model(cabinInterior),1);
+  interior.name='cabin-interior';
+  interior.castShadow=false;
   const standing=new Map();   // one standing rider per sport and jacket, made on first use
   const routes=world.lifts.map(lift=>{
     const {type,length}=lift, rail=type==='funicular', carpet=type==='magic_carpet';
@@ -345,7 +388,7 @@ export function buildLifts(world, scene, models) {
   cables.frustumCulled=false;
   scene.add(cables);
 
-  return run=>{
+  return (run,helmet=false,driftAt)=>{
     const {x,z,time,ride}=run, sport=run.board?1:0, dressed=outfit(run.board,run.look), look=sport+':'+Object.values(dressed).join();
     const near=(p,r)=>(p.x-x)**2+(p.z-z)**2<r*r;
     const detail=(levels,p)=>levels[near(p,75)?0:levels.length-1];
@@ -360,6 +403,7 @@ export function buildLifts(world, scene, models) {
       }
       const rider=standing.get(look);
       rider.group.visible=true;
+      rider.show(!helmet,true);
       return rider;
     }
     // Your own rider in one of the seats.
@@ -377,7 +421,8 @@ export function buildLifts(world, scene, models) {
       for(const p of ends) {
         if(p.sign) p.sign.visible=false;
         if(!visible || !near(p,1600)) continue;
-        place(detail(stations,p),p,scale*lane/2,world.ground(p.x,p.z)-p.y,false,scale,scale,scale);
+        // The small fixed-grip shed still needs full headroom over the seat.
+        place(detail(stations,p),p,scale*lane/2,world.ground(p.x,p.z)-p.y,false,scale,set?1:scale,scale);
         if(near(p,130*scale)) {
           if(!p.sign) {
             p.sign=signage(lift);
@@ -400,13 +445,14 @@ export function buildLifts(world, scene, models) {
         const t=on && !i ? ride.t : tram ? shuttle(phase) : (phase+i/count)%1;
         const p=lift.at(t);
         if(near(p,900) || (on && !i)){
-          if(rail) place(train,p,0,0,false,1,1,1,grade(lift,t));
+          if(helmet && on && !i && (rail||vehicle===gondolas)) place(interior,p);
+          else if(rail) place(train,p,0,0,false,1,1,1,grade(lift,t));
           else place(detail(vehicle,p),p,0,hang,false,cabin,1+(cabin-1)*.45,cabin);
           if(set){
             if(kind.bubble) place(set.closed,p,0);
             if(on && !i){
-              const side=seatOffsets(kind.seats)[Math.floor((kind.seats-1)/2)];
-              if(kit.ready) sit(p,side,time);
+              const side=riderSeat(kind.seats);
+              if(kit.ready||helmet) sit(p,side,time);
               else place(passengers[sport],p,side);
             }
             else if(near(p,420)) seated(lift,kind.seats,i,p,0,false,detail);
@@ -424,9 +470,10 @@ export function buildLifts(world, scene, models) {
       if(on && !sky && !rail){
         const p=lift.at(ride.t);
         const rider=guest();
-        rider.group.position.set(p.x,p.y-.96,p.z);
+        const snow=(world.snow?.(p.x,p.z)||0)+(driftAt?.(p.x,p.z)||0);
+        rider.group.position.set(p.x,p.y-.96+snow,p.z);
         rider.group.rotation.set(grade(lift,ride.t),-p.yaw,0,'YXZ');
-        rider.pose({time});
+        rider.pose({time,helmet});
       }
     }
     geometry.setDrawRange(0,vertices);

@@ -8,11 +8,17 @@ Push off, steer through intersections and take any line across the snow. The sma
 
 Open the map with M or tap the small map. Zoom, pan or choose a route by name. Tap a village label to select a nearby lift. In Arc 1950, tap the pink Le Hameau des Oursons marker to select the Marmottes chairlift. Look for the hotel name above the building when skiing nearby. During a run, the Lifts tab highlights the nearest base. Choose Go to lift to relocate there, or Resume to keep skiing from your current position.
 
+Choose **Places** on the map, then **Visit** to arrive on snow facing a landmark or an après-ski terrace. The two churches are in Tignes 1800 and Le Lac. In Les Arcs, look for the clock tower in Arc 1950 and the dormer windows of Le Hameau des Oursons. The [Blender models](BUILDINGS.md) use the existing mapped building footprints.
+
 Try a full loop on Bollin in Tignes or Combettes in Les Arcs. Ride down to the chairlift with the same name, then take it back up. You can stop, turn in place and push over a rise. There is no finish line.
 
 Open **Settings** from the sliders button on the main menu or from the Free Ride pause menu. **Nearby riders** sets the maximum number of computer-controlled skiers and snowboarders on nearby pistes, from 0 (Off) to 32. The default is 12. The setting is saved on this device. Riders try to steer around you. A light bump slows or deflects you, while a hard impact can knock both riders down. Friends and timed Arcade races are unaffected.
 
-Press C once for a helmet view. As you accelerate the camera lowers, the field of view widens and the wind builds. The speed display turns yellow at 80 km/h and red at 100 km/h. The system setting for reduced motion disables camera shake, speed-dependent zoom and peripheral blur.
+**Free Ride snow** in Settings lets you ride the same piste under three simulated conditions. **Freshly groomed** gives reliable grip on corduroy. In **Tracked afternoon**, polished patches take longer to brake on and piles of loose snow slow you down. **Fresh snowfall** softens the grooming and deepens drifts off piste. The label beside the resort name changes with the snow beneath your feet. Your choice is saved on this device. Shaped park lines keep their usual handling.
+
+Press **C** once, tap the camera or press **Y** on a controller for helmet view. Drag across the snow to look around without steering. Hold **[** or **]** on the keyboard or left or right on the D-pad to glance sideways. Release to look ahead. Try it on a chairlift to study the pistes below or inside a gondola to see where you’ll unload. Enclosed lifts share a modelled interior. The underground funicular keeps its tunnel view.
+
+The helmet follows your weight through turns, dips as you absorb a landing and keeps the landing in sight during tricks. Listen for pole plants on skis, the pushing boot on a snowboard and the outside edge biting as you turn. As you accelerate the camera lowers, the field of view widens and the wind builds. The speed display turns yellow at 80 km/h and red at 100 km/h. The system setting for reduced motion disables camera shake, speed-dependent zoom and peripheral blur.
 
 ## Play locally
 
@@ -39,6 +45,7 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Grind assist, slides and presses | B + arrows, A or D to balance, Space to pop off |
 | Backflip or frontflip | Q / E while airborne |
 | Cycle chase, helmet, close and wide views | C |
+| Glance left or right in helmet view | [ / ] or drag |
 | Trail map | M |
 | Recover on the piste | R |
 | Pause | Escape or P |
@@ -60,7 +67,7 @@ Browsers find each other through public Nostr relays ([Trystero](https://github.
 
 ## Mountain life
 
-The real mountain restaurants and après-ski bars from OpenStreetMap stand where they are on the slopes, each with its name on a sign. Restaurants have sunny terraces with parasols, deckchairs and skis in the rack. Bars like La Folie Douce have a DJ, string lights and a dancing crowd, and you hear the music before you see them. Names appear over the nearest few as you ride. See [VENUES.md](VENUES.md) for the data.
+Mountain restaurants and bars have signs, parasols, deckchairs and skis in the rack. Music notes on the map mark four [après-ski terraces](VENUES.md#outdoor-après-ski) with DJ sets, lights and dancing crowds. Visit Cocorico at Val Claret or La Folie Douce in Val d’Isère from the Tignes map. Use Places to reach the latter directly, as the Val d’Isère approach is outside the piste extract. The Les Arcs map has La Folie Douce at Arc 1800 and L’Arpette near the park. The music fades as you ride away.
 
 The lifts are the real models. Tommeuses is an eight-seat chair, Lanches a four-seat bubble chair and the Grande Motte a 116-person tram that shuttles up and down. Station signs carry the French codes (TSD, TSF, TC, TPH), and riding a lift shows what it is and how long until the top. Other skiers and snowboarders carve down the pistes around you, and people sit on the chairs going up. Phones keep the shorter view distance, and desktops see about a third further. See [MAPS.md](MAPS.md#lift-details) for the lift data.
 
@@ -81,6 +88,8 @@ Tignes also has its two real fun slopes: Animaux Super-Héros from the top of th
 Groomed pistes sit about 40 cm below the loose snow beside them, with the groomer's low berm along the edge. Off piste you ride down in the powder, rising as you pick up speed. Rocks, crags and trees stop you only if you are lower than their top, and rocks are domes, so a hop clears a low one and riding fast over one pops you into the air.
 
 Piste poles follow French marking: the colour of the run, with an orange top on the right-hand edge going downhill. OpenStreetMap's "expert" and "extreme" runs here (Pâquerettes, Robert Blanc, Génépi and others) are French black runs, so they are black on the poles and the map.
+
+[Direction boards](MAPS.md#signs-and-junctions) point down named branches at forks. Look for yellow crossing warnings, orange nets and blue access gates at lift bases. Round markers count down along the piste. Their **SIM** numbers are for gameplay only and cannot be used to identify a real rescue location.
 
 ## Getting started
 

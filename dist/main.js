@@ -1,5 +1,6 @@
 import { moves, padDirection, readControls } from './freestyle.js';
 import { gamepad } from './gamepad.js';
+import { helmetLook } from './helmet-look.js';
 import { FreeRide, loadResort, resorts, liftName } from './resort.js';
 import { liftKind } from './lifts.js';
 import { mountAtlas, drawRadar, colors } from './atlas.js';
@@ -13,6 +14,7 @@ import { LOOKS, outfit, cleanLook } from './rider.js';
 import { record, playback } from './ghost.js';
 import { Crew, roomCode, cleanCode, cleanName, inviteLink, placeOf, SHOUTS } from './net.js';
 import { partyLevel } from './venues.js';
+import { snowAt } from './snow-conditions.js';
 import { Race, raceId, finishOptions, slot, raceTime, ordinal, resumable, COUNTDOWN, ME } from './race.js';
 
 const $ = id => document.getElementById(id);
@@ -47,11 +49,18 @@ let run, view, mode=0, state='home', previous=0, countdown=0, noticeUntil=0, bac
 let samples, best;
 let resortId=prefs.resort||'tignes';
 let riderCount=Number.isInteger(prefs.riders)?Math.max(0,Math.min(maxRiders,prefs.riders)):12;
+const conditions=['Freshly groomed','Tracked afternoon','Fresh snowfall'];
+let snowSession=Number.isInteger(prefs.snow)&&conditions[prefs.snow]?prefs.snow:0;
+function applySnow(r){
+  r.snowSession=snowSession;
+  r.snow=snowAt(r);
+}
 // Fetch the models and the chosen resort while the main menu is up.
 Promise.allSettled([loadKit(part=>loading(part<1?'Loading riders and scenery…':'Loading '+resorts[resortId].name+'…',part*.7)),loadResort(resortId)])
   .then(()=>{if(state==='home'&&!$('start').disabled)loading('',1);});
 const paused=()=>state==='paused';
 const active=()=>state==='countdown'||state==='riding';
+const lookAround=helmetLook($('race'),()=>active()&&mode===1&&!run.ride?.lift.underground);
 function choose(i,b) {
   index=prefs.index=i;
   board=prefs.board=b;
@@ -128,7 +137,7 @@ function mapCredits(id){
     Terrain © <a href="https://www.data.gouv.fr/datasets/rge-alti-r" target="_blank" rel="noopener">IGN RGE ALTI®</a> ·
     Buildings and lakes © <a href="https://www.data.gouv.fr/datasets/bd-topo-r" target="_blank" rel="noopener">IGN BD TOPO®</a> ·
     Download <a href="./data/tignes.json" download>Tignes</a> / <a href="./data/les-arcs.json" download>Les Arcs</a> data.
-    For gameplay only. Routes and elevation are approximate.</div>`;
+    For gameplay only. Routes, signs and elevation are approximate. SIM numbers are game markers only.</div>`;
 }
 
 async function mountainMap(id=resortId){
@@ -239,7 +248,7 @@ const tips=[
   {id:'park',when:()=>!!run.piste?.park&&run.piste.park!=='fun',text:()=>run.piste.park==='park'?
     'Pick a line by its colour and size. Ride straight over the blue lip to take off, then try a trick or grab.':
     'Follow the gates on '+run.piste.name+'. Ride the banked turns and carry speed over the rollers.'},
-  {id:'venue',when:()=>venueNear(),text:()=>{const v=venueNear();return v.name+' is a real '+(v.kind==='party'?'après-ski bar':'mountain restaurant')+' in '+course.name+'.';}},
+  {id:'venue',when:()=>venueNear(),text:()=>{const v=venueNear();return v.kind==='party'?v.name+' · Après-ski terrace. Open Places on the map to visit the other stages.':v.name+' · '+(v.kind==='bar'?'Bar':'Mountain restaurant')+' in '+course.name+'.';}},
 ];
 let tipUntil=0,tipNext=0,venueCheck=0,venueSeen=null;
 function venueNear(){
@@ -281,7 +290,9 @@ function freeHud(){
   const lift=ride?.lift||station;
   const standing=!run.speed&&!ride&&!run.crash&&!run.air&&!run.charge;
   const available=!!lift&&!run.air&&!run.crash;
-  const name=ride?liftName(course,ride.lift):piste?piste.name||'On piste':'Off piste';
+  const spot=run.start.view;
+  const visiting=spot&&Math.hypot(run.x-spot.x,run.z-spot.z)<16;
+  const name=ride?liftName(course,ride.lift):visiting?run.start.name.split(' · ')[0]:piste?piste.name||'On piste':'Off piste';
   $('location').textContent=name;
   $('where').style.borderColor=ride?'#ffbf30':colors[piste?.level]||'#f5f5f5';
   $('elevation').textContent=Math.round(altitude)+' m';
@@ -293,7 +304,8 @@ function freeHud(){
     if(passed>towersPassed&&!ride.lift.underground)audio.play('tower');
     towersPassed=passed;
   }else{
-    $('area').textContent=course.name;
+    const area=visiting&&run.start.area||course.name;
+    $('area').textContent=area+' · '+(visiting?run.start.kind:run.snow.label);
     towersPassed=0;
   }
   topSpeed();
@@ -304,7 +316,8 @@ function freeHud(){
   $('push').hidden=!standing;
   $('combo').textContent=[run.switchStance?'Switch':'',run.score?fmt(run.score)+' PTS':''].filter(Boolean).join(' · ');
   hints(standing,available);
-  coach();
+  if(mode===1||visiting&&standing)$('coach').hidden=true;
+  else coach();
   touch[3].textContent=standing?'Push':'Tuck';
   const shiftKey=$('touch').querySelector('[data-key="Boost"]'), gait=shiftName();
   if(shiftKey.textContent!==gait){shiftKey.textContent=gait;shiftKey.setAttribute('aria-label','Hold to '+gait.toLowerCase());}
@@ -697,7 +710,7 @@ function help(){
   const leave=paused()?pauseMenu:dismiss;
   modal('How to play',`<div class="play-guide">
     <div><p>Push off and steer across the slopes. Hold W over flat ground. Yellow dots on your map mark lift bases. Get within 45 m to board.</p>
-    ${guide}<p>Press C for a helmet view. Keep pressing to cycle through close, wide and chase views.</p></div>
+    ${guide}<p>Press C or tap the camera for helmet view. Drag across the snow or hold [ or ] to look around without steering. Release to look ahead again. Press C again for close, wide and chase views.</p></div>
     <div><h3>In the air</h3>
     <p>Hold Space to crouch, release to jump. Tap A or D in the air for a 180 and ride out switch. Tap Z with arrows for one rotation, or hold to keep spinning while you have height.</p>
     <table><thead><tr><th>Arrows</th><th>Z · Trick</th><th>X · Grab</th></tr></thead><tbody>${table}</tbody></table>
@@ -705,13 +718,14 @@ function help(){
     <h3>Rails and boxes</h3>
     <p>Ride straight down the middle or hold B to help lock on. Add ← or → for a slide, ↑ or ↓ for a press, or combine them. You can also jump on sideways with a 90 or 270. Tap A or D to keep the marker centred. Space pops you off. Land the whole combo to score.</p>
     <p><b>Touch</b> · Drag Trick, Grab or Grind in any direction. Hold and release Jump for air, or tap Jump on a rail.</p>
-    <p><b>Controller</b> · Left stick to ride, A to jump, right stick to spin or flip. Triggers grab, bumpers tweak. Hold X to grind. Aim grabs and slides with the right stick. B brakes, Y changes camera and Start pauses.</p>
+    <p><b>Controller</b> · Left stick to ride, A to jump, right stick to spin or flip. Triggers grab, bumpers tweak. Hold X to grind. Aim grabs and slides with the right stick. B brakes, Y changes camera and Start pauses. In helmet view, hold the D-pad left or right to look around.</p>
     <h3>With friends</h3>
     <p>Press F, or With friends on the main menu, and send the invite link. Everyone with the same room code rides the same mountain. Press J to race: pick a lift below you as the finish, and everyone gets 15 seconds to join. Keys 1 to 4 shout Hey, Follow me, Wait up or Race you. Friends show on the map (M) and the minimap, and an arrow at the edge of the screen points to anyone out of sight. Tap a friend on the map to go to them.</p>
     <h3>On the mountain</h3>
     <p>Open the mountain map and choose Pistes to start on an Alpha Park line in Tignes or a SPARK line in Les Arcs. Follow the colour and size signs for jumps, rails and boxes. Boardercross gates mark the banked turns. The layouts approximate the resorts’ seasonal builds.</p>
     <p>In Tignes the two fun slopes are there as well: Animaux Super-Héros off the Bollin chair at Val Claret, and the Kästle race track at the foot of Palafour, with a timed parallel slalom. Groomed pistes sit lower than the deep snow beside them; in powder you ride lower and slower. Ride over a low rock fast and it pops you up; jump high enough and you clear it. Piste poles are the run's colour, and the ones on your right going down have an orange top.</p>
-    <p>Restaurants and après-ski bars are the real ones, where they really are. In menus, the letter on a button is its shortcut, and the arrow keys move between buttons.</p></div>
+    <p>Follow the coloured arrows at forks. Round SIM markers count down the run. Sign positions and numbers are reconstructed for practice. Always use the resort’s own signs on the mountain.</p>
+    <p>Choose Places on the map to visit village landmarks and après-ski terraces. In Settings, change the simulated snow to practise on firm patches or deeper powder.</p></div>
     </div>`+action('okay','Got it')+'<div class="actions"><button id="tips-again" class="secondary">Show the tips again</button></div>',leave,true);
   $('okay').onclick=leave;
   $('tips-again').onclick=()=>{prefs.tips=[];save();$('tips-again').textContent='Tips will show on your next ride';};
@@ -721,13 +735,30 @@ $('help').onclick=help;
 $('settings').onclick=settings;
 function settings(){
   const leave=paused()?pauseMenu:dismiss;
-  modal('Settings',`<div class="density">
+  modal('Settings',`<div class="snow-choice">
+    <label for="conditions">Free Ride snow</label>
+    <select id="conditions" aria-describedby="snow-note">${conditions.map((name,i)=>'<option value="'+i+'">'+name+'</option>').join('')}</select>
+    <p id="snow-note"></p>
+    </div><div class="density">
     <label for="riders">Nearby riders</label><output for="riders" id="rider-count"></output>
     <input id="riders" type="range" min="0" max="${maxRiders}" value="${riderCount}" aria-describedby="rider-hint">
     <div class="density-scale"><span>Off</span><span>Busy · ${maxRiders}</span></div>
     <p id="rider-hint">Up to this many skiers and snowboarders share nearby pistes in Free Ride. Friends are counted separately.</p>
     </div>`+action('done','Done'),leave);
   const slider=$('riders'), output=$('rider-count');
+  const snow=$('conditions');
+  const describe=()=>$('snow-note').textContent=[
+    'Crisp corduroy, reliable edges and powder beyond the piste.',
+    'Scraped patches reduce grip. Chopped snow slows you down and shakes the skis.',
+    'A soft cover hides some grooming and deepens the drifts away from the piste.'
+  ][snowSession]+' Simulated conditions.';
+  snow.value=snowSession;
+  describe();
+  snow.onchange=()=>{
+    snowSession=prefs.snow=+snow.value;
+    if(paused()&&run.free)applySnow(run);
+    describe();save();
+  };
   output.value=riderCount||'Off';
   slider.oninput=()=>{
     riderCount=prefs.riders=slider.valueAsNumber;
@@ -749,6 +780,7 @@ function records(selected){
 }
 
 function clearKeys(){
+  lookAround.reset();
   keys.clear();
   pads.Trick=pads.Grab=pads.Grind='';
   touch.forEach(button=>button.classList.remove('pressed'));
@@ -768,7 +800,7 @@ function openView(){
 }
 function newRun(course,feature){
   const run=course.free?new FreeRide(course,board,signal,feature):new Run(course,board,signal);
-  if(run.free)run.setRiders(riderCount);
+  if(run.free){applySnow(run);run.setRiders(riderCount);}
   run.look=myLook();
   return run;
 }
@@ -815,7 +847,7 @@ function pauseMenu(){
       (race&&!race.joined&&race.open(clock())?'<button id="race-join" class="secondary" data-hotkey="J">Join race</button>':
        race&&!race.dismissed&&(race.joined||race.withdrawn)?'<button id="race-view" class="secondary" data-hotkey="J">'+(race.finished===null&&!race.withdrawn?'Race standings':'Race results')+'</button>':
        '<button id="race-call" class="secondary" data-hotkey="J">Race friends</button>'):'')+'<button id="restart" class="secondary" data-hotkey="R">Restart</button><button id="run-map" class="secondary" data-hotkey="M">Open map</button><button id="controls" class="secondary" data-hotkey="H">How to play</button><button id="rider-open" class="secondary" data-hotkey="K">Your rider</button><button id="quit" class="secondary" data-hotkey="Q">Main menu</button></div>'+
-    (run.free?'<button id="run-settings" class="record"><span>Settings</span><b>Nearby riders · '+(riderCount||'Off')+'</b></button>':'')+
+    (run.free?'<button id="run-settings" class="record"><span>Settings</span><b>'+conditions[snowSession]+'</b></button>':'')+
     (best?'<button id="toggle-ghost" class="record" data-hotkey="G">Personal best ghost <b>'+(prefs.hideGhost?'Off':'On')+'</b></button>':''),resume);
   if(best) $('toggle-ghost').onclick=()=>{
     prefs.hideGhost=!prefs.hideGhost;
@@ -873,11 +905,14 @@ function signal(name,text='',sub=''){
 }
 function changeCamera(){
   if(run?.ride?.lift.underground)return;
+  lookAround.reset();
   mode=(mode+1)%4;
-  if(state==='riding')signal('click',['Chase','Helmet','Close','Wide'][mode]);
+  if(state==='riding')signal('click',['Chase','Helmet','Close','Wide'][mode],mode===1?
+    usingController?'D-pad left or right to look around':touchUI()?'Drag to look around':'Drag or hold [ ] to look around':'');
 }
 $('view').onclick=changeCamera;
 function hud(){
+  $('race').classList.toggle('helmet',mode===1);
   $('view').hidden=!!run.ride?.lift.underground;
   if(run.time>noticeUntil) { $('callout').textContent=''; $('sub').textContent=''; }
   $('charge').style.width=run.charge*100+'%';
@@ -1057,7 +1092,7 @@ function frame(now) {
       input[key]=value;
       usingController=true;
     }
-    if(controller.camera)changeCamera();
+    if(controller.camera){usingController=true;changeCamera();}
     if(controller.recover&&state==='riding'){run.recover();view.reset();}
   }
   if(countdown>0){
@@ -1070,7 +1105,9 @@ function frame(now) {
     const steps=holding?0:Math.ceil(dt*90);
     for(let i=0;i<steps;i++)run.step(dt/steps,input);
     audio.update({active:active(),speed:run.speed,board,brake:run.brake,air:run.air,turn:run.turn,carve:!!run.carving,ride:!!run.ride,powder:run.powder,
+      helmet:mode===1,edge:run.edge,gait:run.gait,stride:run.stride,cadence:run.cadence,
       grind:run.rail?.f.kind||'',slide:run.slide,balance:run.balance,
+      firm:run.snow?.firm,loose:run.snow?.loose,
       party:run.free?partyLevel(course,run.x,run.z):0});
     if(!run.free)record(samples,run);
     hud();
@@ -1079,6 +1116,7 @@ function frame(now) {
   view.race=run.free&&!race?.dismissed?race:null;
   raceHud();
   const ghost=best && !prefs.hideGhost && playback(best,run.time,course);
+  view.look=lookAround.update(dt,controller?.glance);
   view.draw(run,dt,mode,ghost);
   funSlope(view.fun?.(run,dt));
   edges();

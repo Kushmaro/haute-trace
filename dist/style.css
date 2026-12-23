@@ -122,6 +122,10 @@ dialog .action{margin:24px auto 4px;height:57px;font-size:1.55rem;width:96%}
 .secondary{border:2px solid var(--ink);font-weight:800;min-height:46px;border-radius:4px;background:transparent}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:19px}
 .density{display:grid;grid-template-columns:1fr auto;align-items:center}
+.snow-choice{padding-bottom:18px;margin-bottom:18px;border-bottom:1px solid #bbc9d3}
+.snow-choice label{font-size:1.25rem;font-weight:800}
+.snow-choice select{display:block;width:100%;margin:12px 0;padding:10px 12px;color:var(--ink);border:2px solid currentColor;border-radius:4px;background:transparent;font:800 1.1rem Barlow,sans-serif}
+.snow-choice p{color:#425870;margin:0}
 .density label{font-size:1.25rem;font-weight:800}
 .density output{font:400 1.8rem var(--d);color:#bf3117}
 .density input,.density-scale,.density p{grid-column:1/-1}

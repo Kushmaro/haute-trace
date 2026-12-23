@@ -3,6 +3,7 @@ import { landscapeModels, footprintGeometry } from './scenery.js';
 import { randomSeed } from './course.js';
 import { kit, model } from './kit.js';
 import { facadeGeometry, facadeSite } from './facade.js';
+import { addLandmarks, forecourt } from './landmarks.js';
 
 // Phones and tablets keep the shorter view; desktops see about a third further.
 export const phone=!!globalThis.matchMedia?.('(pointer:coarse)').matches;
@@ -41,6 +42,7 @@ function populate(world,i,j,distant) {
       return !world.cleared(x+w*u,z-w*v) && !world.cleared(x-w*u,z+w*v)
         && !world.cleared(x+d*v,z+d*u) && !world.cleared(x-d*v,z-d*u);
     }
+    if(forecourt(world,x,z))continue;
     if(forest && slope<1.04 && !world.cleared(x,z)) {
       const scale=(distant?1.28:.72)+random()*.94;
       add(random()<.54?'pine':'fir',x,y,z,scale,random()*6.28,range);
@@ -160,7 +162,9 @@ export function createLandscape(world,scene,models,shade,shadeAt) {
   }
   const meshes=Object.values(batches).flat(2);
   const neighbourhoods=new Map(), simple=[];
+  const custom=addLandmarks(world,scene);
   for(const house of world.houses){
+    if(custom.has(house))continue;
     if(!house.detailed){simple.push(house);continue;}
     const block=kit.ready?200:400;
     const key=Math.floor(house.x/block)+512*Math.floor(house.z/block);
