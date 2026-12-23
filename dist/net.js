@@ -29,7 +29,8 @@ const round=(v,d=100)=>Math.round(v*d)/d;
 const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 const lerp=(a,b,t)=>a+(b-a)*t;
 const angle=(a,b,t)=>a+wrap(b-a)*t;
-const poseMin={grind:0,slide:-1,press:-1,balance:-1,tweak:-1,stance:0,landing:0,rebound:0,charge:0,spot:0,pop:0,wind:-1};
+const poseMin={grind:0,slide:-1,press:-1,balance:-1,tweak:-1,stance:0,landing:0,rebound:0,charge:0,spot:0,pop:0,wind:-1,
+  flex:0,release:0,butter:0,butterSpin:-1,popFoot:-1,crashSide:-1,slam:0,catchTurn:-1};
 const numeric=['x','z','alt','speed','edge','tuck','brake','air','spin','flip','cork','grip','crash','lt','stride'];
 const continuous=[...numeric,...Object.keys(poseMin)];
 // How a rider is moving themselves along: skating, a board's scoot, or walking uphill.
@@ -38,7 +39,8 @@ const angular=['yaw','heading'];
 
 // Older clients omit these poses. A missing or malformed value is neutral.
 function poseState(data){
-  const pose={switchStance:+(data.switchStance===true||data.switchStance===1)};
+  const pose={switchStance:+(data.switchStance===true||data.switchStance===1),goofy:data.goofy===true,
+    boardType:['powder','freestyle'].includes(data.boardType)?data.boardType:'all-mountain'};
   for(const k in poseMin){
     const v=k==='charge'?data.chargePose??data.charge:data[k];
     pose[k]=Number.isFinite(v)?round(Math.max(poseMin[k],Math.min(1,v))):0;
@@ -88,6 +90,10 @@ export function blend(samples,at){
   if(a.l!==b.l || Math.hypot(b.x-a.x,b.z-a.z)>60)return out;
   for(const k of continuous)out[k]=lerp(a[k]??0,b[k]??0,t);
   for(const k of angular)out[k]=angle(a[k],b[k],t);
+  if(a.butterSpin&&a.switchStance!==b.switchStance){
+    out.butterSpin-=Math.sign(a.butterSpin)*.5*(1-t);
+    out.press=lerp(-a.press,b.press,t);
+  }
   // Landing clears the turn counters. Express the last airborne pose in
   // the new stance and finish the small remaining angle without rewinding.
   if(a.spin&&!b.spin){

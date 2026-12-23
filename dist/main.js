@@ -1,5 +1,7 @@
 import { moves, padDirection, readControls } from './freestyle.js';
 import { gamepad } from './gamepad.js';
+import { boards } from './snowboard.js';
+import { Practice } from './rewind.js';
 import { helmetLook } from './helmet-look.js';
 import { FreeRide, loadResort, resorts, liftName } from './resort.js';
 import { liftKind } from './lifts.js';
@@ -47,6 +49,12 @@ function save() {
 let index=prefs.index??0, board=!!prefs.board, course;
 let run, view, mode=0, state='home', previous=0, countdown=0, noticeUntil=0, back;
 let samples, best;
+let practice=new Practice();
+if(!Object.hasOwn(boards,prefs.boardType))prefs.boardType='all-mountain';
+function boardSetup(r){
+  r.boardType=prefs.boardType;
+  r.goofy=r.board&&!!prefs.goofy;
+}
 let resortId=prefs.resort||'tignes';
 let riderCount=Number.isInteger(prefs.riders)?Math.max(0,Math.min(maxRiders,prefs.riders)):12;
 const conditions=['Freshly groomed','Tracked afternoon','Fresh snowfall'];
@@ -200,7 +208,8 @@ async function launch(selected,feature){
 }
 
 function rideLift(){
-  if(!run?.free||state!=='riding'||(!run.station&&!run.ride)||run.air||run.crash)return;
+  if(!run?.free||state!=='riding'||(!run.station&&!run.ride)||run.air||run.crash||practice.active)return;
+  practice.frames.length=0;
   clearKeys();run.boardLift();view.reset();hud();
 }
 
@@ -212,14 +221,15 @@ let hintHtml='',usingController=false;
 const shiftName=()=>run.uphill?'Walk':run.board?'Scoot':'Skate';
 function hints(standing,available){
   const html=usingController&&run.crash?k('D-pad ↓')+' Recover':
-    usingController&&!$('grind').hidden?k('X')+' + right stick Grind'+k('Left stick')+' Balance'+k('A')+' Pop off':
+    usingController&&run.piste?.features&&!$('grind').hidden?k('X')+' + right stick Grind'+k('Left stick')+' Balance'+k('A')+' Pop off':
     usingController&&!available?k('A')+' Jump'+k('Right stick')+' Trick'+k('LT','RT')+' Grab'+k('B')+' Brake':
     run.crash?k('R')+' Back to the piste':
     available?k('E')+' Ride the lift'+k('←','→')+' Carve':
-    !$('grind').hidden?k('↑')+' Push'+k('B')+' + arrows Grind'+k('A','D')+' Balance'+k('Space')+' Pop off':
+    run.piste?.features&&!$('grind').hidden?k('↑')+' Push'+k('B')+' + arrows Grind'+k('A','D')+' Balance'+k('Space')+' Pop off':
     run.piste?.features?k('↑')+' Tuck'+k('Space')+' Jump'+k('Z')+' + arrows Trick'+k('X')+' + arrows Grab':
     standing?k('↑')+' Push off'+k('Shift')+' '+shiftName()+k('←','→')+' Turn'+k('M')+' Map':
     !run.piste?k('←','→')+' Carve'+k('Space')+' Jump'+k('R')+' Back to piste':
+    run.board&&run.time>14?k('B')+' + ↑ ↓ Press'+k('V')+' Carve'+k('Space')+' Pop'+k('⌫')+' Rewind':
     run.time<40?k('←','→')+' Turn'+k('V')+' Hold to carve'+k('Shift')+' '+shiftName()+k('↓')+' Brake':
     k('←','→')+' Carve'+k('↓')+' Brake'+k('Space')+' Jump'+k('Esc')+' Menu';
   if(html!==hintHtml){hintHtml=html;$('hints').innerHTML=html;}
@@ -229,6 +239,16 @@ function hints(standing,available){
 // First rides: short tips, one at a time, each shown once (Show the tips again resets them).
 const touchUI=()=>matchMedia('(max-width:860px),(pointer:coarse)').matches;
 const tips=[
+  {id:'sidehit',when:()=>run.board&&run.speed>5&&run.piste===course.start&&course.landforms?.(run.x,run.z)?.some(p=>{
+    const dx=p.x-run.x,dz=p.z-run.z;
+    const along=dx*p.dx+dz*p.dz,across=dz*p.dx-dx*p.dz;
+    return p.kind==='lip'&&along>38&&along<92&&across>2&&across<19&&
+      Math.sin(run.heading)*p.dx-Math.cos(run.heading)*p.dz>.8;
+  }),text:'Look for a snow lip on the right. Ride over it or release Jump near the crest for more air.'},
+  {id:'butter',when:()=>board&&run.speed>5&&!run.piste?.park&&run.time>12,
+    keys:'Hold B with ↑ or ↓ to press the nose or tail. Add A or D to butter into switch.',
+    touch:'Drag Press up or down to balance on the nose or tail. Add a turn to butter into switch.',
+    controller:'Hold X and move the right stick up or down to press. Steer to butter into switch.'},
   {id:'push',when:()=>!run.speed&&!run.ride&&run.time>1.5,keys:()=>run.board?'Press ↑ or hold Shift to scoot: your back foot comes out and pushes. Facing uphill, Shift walks.':'Press ↑ to push off, or hold Shift to skate and pick up speed fast. Facing uphill, Shift walks.',
     touch:()=>run.board?'Tap Push or hold Scoot to get going: your back foot pushes. Facing uphill it becomes Walk.':'Tap Push to get going. Hold Skate to pick up speed fast. Facing uphill it becomes Walk.'},
   {id:'carve',when:()=>run.speed>8&&run.time>4,keys:'← → to turn. Hard turns skid and slow you down. Hold V to lock your edges and carve clean, keeping your speed.',touch:'Hold ‹ › to turn. Hard turns skid and slow you down. Hold Carve while you turn to lock your edges and keep your speed.'},
@@ -242,7 +262,7 @@ const tips=[
   {id:'fun',when:()=>run.piste?.park==='fun',text:()=>run.piste.fun.slalom?
     'The real Kästle race track: race the parallel slalom against the clock, then the tunnels and bells below.':
     'The real Animaux Super-Héros slope: bends, whoops and tunnels, with the mountain animals watching from the side.'},
-  {id:'grind',when:()=>!$('grind').hidden,keys:'Aim down the middle. Hold B with ← or → to slide, ↑ or ↓ to press. Tap Space to pop off.',
+  {id:'grind',when:()=>!!run.piste?.features&&!$('grind').hidden,keys:'Aim down the middle. Hold B with ← or → to slide, ↑ or ↓ to press. Tap Space to pop off.',
     controller:'Hold X and aim the right stick sideways to slide or up and down to press. Tap A to pop off.',
     touch:'Ride down the middle. Drag Grind sideways to slide or up and down to press. Tap Jump to pop off.'},
   {id:'park',when:()=>!!run.piste?.park&&run.piste.park!=='fun',text:()=>run.piste.park==='park'?
@@ -308,7 +328,7 @@ function freeHud(){
     $('area').textContent=area+' · '+(visiting?run.start.kind:run.snow.label);
     towersPassed=0;
   }
-  topSpeed();
+  if(!practice.active)topSpeed();
   $('progress').hidden=!ride;
   if(ride)$('distance').style.width=ride.t*100+'%';
   $('board-lift').hidden=!available;
@@ -316,7 +336,7 @@ function freeHud(){
   $('push').hidden=!standing;
   $('combo').textContent=[run.switchStance?'Switch':'',run.score?fmt(run.score)+' PTS':''].filter(Boolean).join(' · ');
   hints(standing,available);
-  if(mode===1||visiting&&standing)$('coach').hidden=true;
+  if(mode===1||practice.active||visiting&&standing)$('coach').hidden=true;
   else coach();
   touch[3].textContent=standing?'Push':'Tuck';
   const shiftKey=$('touch').querySelector('[data-key="Boost"]'), gait=shiftName();
@@ -403,6 +423,7 @@ async function joinRace(){
   }
   race.add(ME,myName());
   race.joined=true;lastCount=0;
+  practice=new Practice();
   $('callout').textContent=$('sub').textContent='';noticeUntil=0;
   run.place(p.x,p.z,p.yaw);
   view.reset();
@@ -634,12 +655,17 @@ function riderMenu(){
   const swap=!run||run.free||!paused();
   const hex=c=>'#'+c.toString(16).padStart(6,'0');
   const parts=[['jacket','Jacket'],['pants','Pants'],['helmet','Helmet'],['deck','']];
-  modal('Your rider','<canvas id="rider-preview" aria-hidden="true"></canvas>'+
+  modal('Your rider','<div class="outfit"><canvas id="rider-preview" aria-hidden="true"></canvas><div>'+
     (swap?'<div class="sport"><button id="rider-skis" class="secondary">Skier</button><button id="rider-board" class="secondary">Snowboarder</button></div>':
       '<p class="caption">You can switch between skis and a board in a free ride.</p>')+
+    '<div id="board-setup" hidden><div class="sport feet" role="group" aria-label="Leading foot">'+
+    '<button data-foot="left">Regular<small>Left foot first</small></button><button data-foot="right">Goofy<small>Right foot first</small></button></div>'+
+    '<div class="sport shapes" role="group" aria-label="Snowboard type">'+
+    Object.entries(boards).map(([id,d])=>'<button data-shape="'+id+'">'+d.name+'</button>').join('')+
+    '</div><p id="board-feel"></p></div></div></div>'+
     parts.map(([part,name])=>'<p class="caption" id="label-'+part+'">'+name+'</p><div class="swatches">'+LOOKS[part].map((c,i)=>
       '<button class="swatch" data-part="'+part+'" data-pick="'+i+'" aria-label="'+(name||'Deck')+' colour '+(i+1)+'" style="background:'+hex(c)+'"></button>').join('')+'</div>').join('')+
-    action('rider-done',paused()?'Back to riding':'Done'),()=>{close();(paused()?pauseMenu:dismiss)();});
+    action('rider-done',paused()?'Back to riding':'Done'),()=>{close();(paused()?pauseMenu:dismiss)();},swap);
   const preview=riderPreview($('rider-preview'));
   function close(){preview.stop();}
   const mark=()=>{
@@ -647,15 +673,38 @@ function riderMenu(){
     for(const b of panel.querySelectorAll('[data-part]'))b.setAttribute('aria-pressed',LOOKS[b.dataset.part][+b.dataset.pick]===look[b.dataset.part]);
     $('label-deck').textContent=board?'Board':'Skis';
     if(swap){$('rider-skis').setAttribute('aria-pressed',!board);$('rider-board').setAttribute('aria-pressed',board);}
-    preview.show(board,look);
+    $('board-setup').hidden=!board||!swap;
+    for(const b of panel.querySelectorAll('[data-foot]'))b.setAttribute('aria-pressed',(b.dataset.foot==='right')===!!prefs.goofy);
+    for(const b of panel.querySelectorAll('[data-shape]'))b.setAttribute('aria-pressed',b.dataset.shape===prefs.boardType);
+    $('board-feel').textContent={
+      'all-mountain':'Balanced flex for linked carves and side hits.',
+      freestyle:'Soft twin for presses, quick spins and riding switch.',
+      powder:'Wide nose for float in deep snow and longer turns.'
+    }[prefs.boardType];
+    preview.show(board,look,board&&swap&&!!prefs.goofy,prefs.boardType);
   };
   const apply=()=>{
     // Mid-ride the rider changes now; from the menu the next ride starts dressed.
-    if(run&&paused()){ if(run.free)run.board=board; run.look=myLook(); if(view?.scene)view.dress(run.board,outfit(run.board,myLook())); }
+    if(run&&paused()){
+      if(run.free){
+        if(run.board!==board)practice=new Practice();
+        if(run.board!==board||run.goofy!==(board&&!!prefs.goofy)||run.boardType!==prefs.boardType){
+          practice.frames.length=0;
+          run.butter=run.butterSpin=run.pressInput=run.pressFoot=run.flex=run.release=0;
+          if(!run.rail)run.press=0;
+        }
+        run.board=board;
+        boardSetup(run);
+      }
+      run.look=myLook();
+      if(view?.scene)view.dress(run.board,outfit(run.board,myLook()));
+    }
     save();mark();
   };
   // An unpicked jacket follows the sport; picked colours stay.
   if(swap)for(const [id,b] of [['rider-skis',false],['rider-board',true]])$(id).onclick=()=>{choose(index,b);apply();};
+  for(const b of panel.querySelectorAll('[data-foot]'))b.onclick=()=>{prefs.goofy=b.dataset.foot==='right';apply();};
+  for(const b of panel.querySelectorAll('[data-shape]'))b.onclick=()=>{prefs.boardType=b.dataset.shape;apply();};
   for(const b of panel.querySelectorAll('[data-part]'))b.onclick=()=>{
     prefs.look={...myLook(),[b.dataset.part]:+b.dataset.pick};apply();
   };
@@ -677,6 +726,7 @@ async function goTo(id){
     if(course!==world||!active())return;
   }
   run.place(spot.x,spot.z,heading);
+  practice=new Practice();
   view.reset();
   if(panel.open)resume();
 }
@@ -704,6 +754,7 @@ $('push').onclick=()=>{if(state==='riding')run.speed=6;};
 
 function help(){
   const controls=[['Turn','← →','A D'],['Hold for a clean carve','V'],['Push or tuck','↑','W'],[board?'Scoot with the back foot, or walk uphill':'Skate to speed up, or walk uphill','Shift'],['Brake','↓','S'],['Charge, release to jump','Space'],['Trick + arrows','Z'],['Grab + arrows','X'],['Board lift or skip ride','E'],['Camera or map','C','M'],['Back to the piste or pause','R','Esc'],['Ride with friends or race them','F','J'],['Shout to friends','1–4'],['This guide','H']];
+  controls.push(['Rewind in Free Ride','Backspace'],['Set marker / retry','N','Enter']);
   const guide=controls.map(([name,...buttons])=>'<div class="control">'+name+'<span>'+buttons.map(s=>'<kbd>'+s+'</kbd>').join('')+'</span></div>').join('');
   const table=Object.values(moves).map(([arrow,trick,deck,skis])=>
     '<tr><td>'+arrow+'</td><td>'+trick+'</td><td>'+(board?deck:skis)+'</td></tr>').join('');
@@ -711,7 +762,10 @@ function help(){
   modal('How to play',`<div class="play-guide">
     <div><p>Push off and steer across the slopes. Hold W over flat ground. Yellow dots on your map mark lift bases. Get within 45 m to board.</p>
     ${guide}<p>Press C or tap the camera for helmet view. Drag across the snow or hold [ or ] to look around without steering. Release to look ahead again. Press C again for close, wide and chase views.</p></div>
-    <div><h3>In the air</h3>
+    <div><h3>Practise a line</h3>
+    <p>Hold Backspace, the rewind button or D-pad up to go back up to 15 seconds. Release to ride. Set a marker with N and press Enter to retry at the same speed. Both options are in Pause. On a controller, use Select and click the right stick. Practice is off on lifts and during races.</p>
+    ${board?'<h3>On snow</h3><p>Choose your front foot and board in Your rider. Hold Carve and Brake together to sideslip. Hold B + ↑ or ↓ for nose or tail pressure, then steer with A or D to butter into switch. On a phone, drag Press. On a controller, hold X and use the right stick. For a nollie, jump off the loaded nose.</p><p>Tuck into the front of a roller and release Tuck on the back to pump it. For air, release Jump as you reach the lip. Steer to finish a rotation. Hold Brake just before a hard landing to absorb it.</p>':''}
+    <h3>In the air</h3>
     <p>Hold Space to crouch, release to jump. Tap A or D in the air for a 180 and ride out switch. Tap Z with arrows for one rotation, or hold to keep spinning while you have height.</p>
     <table><thead><tr><th>Arrows</th><th>Z · Trick</th><th>X · Grab</th></tr></thead><tbody>${table}</tbody></table>
     <p>Tap Z + ←, then hold X + ↑ for a left 360 with a nose grab. Use A or D to tweak the grab. Release early to open up for landing.</p>
@@ -800,7 +854,7 @@ function openView(){
 }
 function newRun(course,feature){
   const run=course.free?new FreeRide(course,board,signal,feature):new Run(course,board,signal);
-  if(run.free){applySnow(run);run.setRiders(riderCount);}
+  if(run.free){boardSetup(run);applySnow(run);run.setRiders(riderCount);}
   run.look=myLook();
   return run;
 }
@@ -814,6 +868,7 @@ function start(selected,feature) {
   else view.reset();
   view.dress(board,outfit(board,myLook()));
   run=newRun(course,feature);
+  practice=new Practice();
   samples=[];
   best=!run.free && prefs[recordKey(index,board)]?.samples;
   if(run.free){
@@ -841,14 +896,22 @@ function resume(){
 }
 function pauseMenu(){
   if(!active()&&!paused())return;
+  if(practice.active)finishPractice(false);
   clearKeys(); state='paused'; audio.update({active:false});
   modal('Paused','<p>'+(run.free?course.name+' · Free ride':course.resort+' · '+course.name)+' · '+(board?'Snowboarder':'Skier')+'</p>'+
     action('resume','Resume','Esc')+'<div class="actions">'+(run.free?'<button id="crew-open" class="secondary" data-hotkey="F">'+(crew.status==='offline'?'Ride with friends':'Friends ('+crew.size+')')+'</button>'+
       (race&&!race.joined&&race.open(clock())?'<button id="race-join" class="secondary" data-hotkey="J">Join race</button>':
        race&&!race.dismissed&&(race.joined||race.withdrawn)?'<button id="race-view" class="secondary" data-hotkey="J">'+(race.finished===null&&!race.withdrawn?'Race standings':'Race results')+'</button>':
        '<button id="race-call" class="secondary" data-hotkey="J">Race friends</button>'):'')+'<button id="restart" class="secondary" data-hotkey="R">Restart</button><button id="run-map" class="secondary" data-hotkey="M">Open map</button><button id="controls" class="secondary" data-hotkey="H">How to play</button><button id="rider-open" class="secondary" data-hotkey="K">Your rider</button><button id="quit" class="secondary" data-hotkey="Q">Main menu</button></div>'+
+    (canPractice()?'<div class="actions"><button id="set-marker" class="secondary" data-hotkey="N">Set marker</button><button id="retry" class="secondary" data-hotkey="Enter">Retry from marker</button></div>':'')+
     (run.free?'<button id="run-settings" class="record"><span>Settings</span><b>'+conditions[snowSession]+'</b></button>':'')+
     (best?'<button id="toggle-ghost" class="record" data-hotkey="G">Personal best ghost <b>'+(prefs.hideGhost?'Off':'On')+'</b></button>':''),resume);
+  if($('set-marker')){
+    $('set-marker').disabled=!!(run.air||run.rail||run.crash);
+    $('retry').disabled=!practice.marker;
+    $('set-marker').onclick=()=>{resume();marker(false);};
+    $('retry').onclick=()=>{resume();marker(true);};
+  }
   if(best) $('toggle-ghost').onclick=()=>{
     prefs.hideGhost=!prefs.hideGhost;
     $('toggle-ghost').lastChild.textContent=prefs.hideGhost?'Off':'On';
@@ -888,6 +951,7 @@ function finish() {
 // Phones buzz on impacts. Android only; other browsers have no vibrate().
 const buzz={land:18,trick:[20,40,30],crash:[70,40,90]};
 function signal(name,text='',sub=''){
+  if(name==='crash'&&canPractice())sub=usingController?'Hold D-pad up to rewind':touchUI()?'Hold the rewind arrow to retry':'Hold Backspace to rewind';
   if((name==='land'||name==='trick')&&!sub&&run.touchdown===run.time){
     audio.play('land',run.impact);
     sub=run.landingGrade+(run.switchStance?' · Switch':'');
@@ -911,24 +975,77 @@ function changeCamera(){
     usingController?'D-pad left or right to look around':touchUI()?'Drag to look around':'Drag or hold [ ] to look around':'');
 }
 $('view').onclick=changeCamera;
+function canPractice(){
+  return run.free&&!run.ride&&!(race?.joined&&race.finished===null);
+}
+function finishPractice(jump){
+  practice.resume(run,jump);
+  run.snow=snowAt(run);
+  fastest=noticeUntil=tipUntil=tipNext=venueCheck=0;
+  radarTime=-1;
+  $('sub').textContent=$('callout').textContent='';
+  $('scrub').hidden=true;
+  $('race').classList.remove('rewinding');
+}
+function marker(retry){
+  if(!canPractice()||practice.active)return;
+  if(retry){
+    if(!practice.retry(run))return signal('click','No marker','Press N on snow to mark your line');
+    run.rewinding=true;
+    view.fun?.(run,0);
+    finishPractice(false);
+    view.reset();
+  }else if(practice.mark(run)){
+    signal('click','Marker set',usingController?'Click right stick to retry':touchUI()?'Retry from the pause menu':'Enter to retry');
+  }else signal('click','Land first','Set a marker while on snow');
+}
+const rewindButton=$('rewind');
+rewindButton.onpointerdown=e=>{
+  e.preventDefault();
+  rewindButton.setPointerCapture(e.pointerId);
+  keys.add('Rewind');
+};
+rewindButton.onlostpointercapture=()=>keys.delete('Rewind');
+
 function hud(){
   $('race').classList.toggle('helmet',mode===1);
+  $('race').classList.toggle('rewinding',practice.active);
+  rewindButton.hidden=!canPractice();
+  $('scrub').hidden=!practice.active;
+  if(practice.active){
+    $('rewound').textContent='−'+practice.elapsed.toFixed(1)+' s';
+    $('scrub').style.setProperty('--back',Math.min(100,practice.elapsed/15*100)+'%');
+  }
   $('view').hidden=!!run.ride?.lift.underground;
   if(run.time>noticeUntil) { $('callout').textContent=''; $('sub').textContent=''; }
   $('charge').style.width=run.charge*100+'%';
   // Little hops off rollers don't need the air panel; real airs and charges do.
   const rail=run.rail;
   const grindButton=$('grind');
-  grindButton.hidden=!(grindButton.classList.contains('pressed')||rail||run.piste?.features?.some(f=>f.kind==='box'||f.kind==='rail'));
-  const preparing=!!rail||run.charge>0||run.air>0&&(!run.natural||run.airTime>.3||run.trickDir||run.grabDir);
+  const pressable=run.free&&run.board&&!run.piste?.features;
+  if(!grindButton.classList.contains('pressed')){
+    grindButton.hidden=!(pressable||rail||run.piste?.features?.some(f=>f.kind==='box'||f.kind==='rail'));
+    const label=pressable?'Press':'Grind';
+    if(grindButton.textContent!==label){
+      grindButton.textContent=label;
+      grindButton.setAttribute('aria-label',pressable?'Drag up for nose press or down for tail press':'Drag to slide or press on a rail');
+    }
+  }
+  const butter=pressable&&run.butter>.24&&!run.air&&!run.charge;
+  const preparing=!!rail||butter||run.charge>0||run.air>0&&(!run.natural||run.airTime>.3||run.trickDir||run.grabDir);
   $('aerial').hidden=!preparing;
   $('balance').hidden=!rail;
   if(rail){
     $('move').textContent=rail.style.name+' · '+rail.f.kind;
     $('hang').textContent=rail.distance.toFixed(1)+' m';
     $('balance').style.setProperty('--lean',50+run.balance*50+'%');
+  }else if(butter){
+    $('move').textContent=run.press>0?'Nose press':'Tail press';
+    $('hang').textContent=Math.abs(run.butterSpin)>.02?'Butter':Math.round(run.butter*100)+'%';
   }else if(preparing){
-    $('move').textContent=[run.chain?.name,run.moveName].filter(Boolean).join(' + ')||(run.air?'Airborne':'Release to jump');
+    const pop=run.popFoot||Math.sign(run.press);
+    const jump=run.free&&run.board&&(!run.air||run.popFoot)?pop>0?'Nollie':'Ollie':run.air?'Airborne':'Release to jump';
+    $('move').textContent=[run.chain?.name,run.moveName].filter(Boolean).join(' + ')||jump;
     $('hang').textContent=run.air?run.airTime.toFixed(1)+' s':Math.round(run.charge*100)+'%';
   }
   $('hints').hidden=preparing;
@@ -936,6 +1053,10 @@ function hud(){
   $('speedometer').dataset.pace=run.speed>=100/3.6?'fast':run.speed>=80/3.6?'quick':'';
   $('clock').textContent=timeText(run.time);
   $('speed').textContent=Math.round(run.speed*3.6);
+  const engage=run.free&&board&&!run.air&&!run.rail&&!run.crash&&!run.ride&&!butter&&run.speed>3;
+  const edge=(run.edge>0)!==(run.goofy!==run.switchStance)?'Toe':'Heel';
+  $('edge-label').textContent=!engage?'':run.sideslip?'Sideslip':run.brake?run.powder?'Slash':'Speed check':Math.abs(run.slip)>.15?run.powder?'Slash':'Skid':
+    Math.abs(run.edge)>.26?edge+(run.carving?' carve':' edge'):'';
   if(run.free)return freeHud();
   $('gates').textContent=run.hits+'/'+course.gates.length;
   $('score').textContent=fmt(run.score);
@@ -946,7 +1067,7 @@ function hud(){
 
 const keyNames={ArrowLeft:'Left',ArrowRight:'Right',ArrowUp:'Up',ArrowDown:'Down',
   KeyA:'A',KeyD:'D',KeyW:'W',KeyS:'S',Space:'Space',KeyX:'Grab',KeyG:'Grab',
-  KeyB:'Grind',KeyZ:'Trick',KeyT:'Trick',KeyQ:'Back',KeyE:'Front',ShiftLeft:'Boost',ShiftRight:'Boost',KeyV:'Carve'};
+  KeyB:'Grind',KeyZ:'Trick',KeyT:'Trick',KeyQ:'Back',KeyE:'Front',ShiftLeft:'Boost',ShiftRight:'Boost',KeyV:'Carve',Backspace:'Rewind'};
 function press(key){
   usingController=false;
   if(race?.joined && race.open(clock()))return;
@@ -983,12 +1104,14 @@ window.addEventListener('keydown',e=>{
     if(e.code==='Enter'&&!focused) startFree();
     else if(e.code==='ArrowLeft'||e.code==='ArrowRight') choose(index,e.code==='ArrowRight');
     else if(e.code==='KeyM')mountainMap();
+    else if(e.code==='KeyK')riderMenu();
     else if(e.code==='KeyH')help();
     else if(e.code==='KeyF')friends();
     else if(e.code==='KeyA')$('arcade').click();
     return;
   }
   if(!active())return;
+  if(e.code==='Enter'&&canPractice())e.preventDefault();
   if(keyNames[e.code]){
     e.preventDefault();
     if(!e.repeat)press(keyNames[e.code]);
@@ -1007,12 +1130,14 @@ window.addEventListener('keydown',e=>{
     else if(!race?.joined||race.finished!==null){pauseMenu();raceMenu();}
   }
   if(e.code==='KeyM')map();
-  if(e.code==='KeyR'&&state==='riding'){run.recover();view.reset();}
+  if(e.code==='KeyR'&&state==='riding'&&!practice.active){run.recover();view.reset();}
+  if(state==='riding'&&(e.code==='KeyN'||e.code==='Enter'))marker(e.code==='Enter');
   if(/^Digit[1-4]$/.test(e.code)&&run.free)shout(+e.code[5]-1);
 });
 window.addEventListener('keyup',e=>keys.delete(keyNames[e.code]));
 for(const button of touch){
-  const key=button.dataset.key, pad=key in pads;
+  // The left thumb steers independently while the other one aims a press.
+  const key=({Left:'A',Right:'D'})[button.dataset.key]||button.dataset.key, pad=key in pads;
   let origin;
   button.onpointerdown=e=>{
     e.preventDefault();button.setPointerCapture(e.pointerId);
@@ -1093,7 +1218,8 @@ function frame(now) {
       usingController=true;
     }
     if(controller.camera){usingController=true;changeCamera();}
-    if(controller.recover&&state==='riding'){run.recover();view.reset();}
+    if(controller.recover&&state==='riding'&&!practice.active){run.recover();view.reset();}
+    if(controller.mark||controller.retry){usingController=true;marker(controller.retry);}
   }
   if(countdown>0){
     const n=Math.ceil(countdown);
@@ -1102,10 +1228,18 @@ function frame(now) {
     else if(n!==Math.ceil(countdown))signal('count',Math.ceil(countdown),course.resort+'  /  '+course.name);
   } else {
     const holding=run.free&&raceFrame();
-    const steps=holding?0:Math.ceil(dt*90);
+    const allowed=canPractice();
+    const reversing=allowed&&(keys.has('Rewind')||controller?.rewind)&&practice.rewind(run,dt);
+    if(!reversing&&practice.active)finishPractice(input.jump);
+    if(allowed&&!reversing)practice.record(run);
+    if(reversing){
+      radarTime=-1;
+      run.snow=snowAt(run);
+    }
+    const steps=holding||reversing?0:Math.ceil(dt*90);
     for(let i=0;i<steps;i++)run.step(dt/steps,input);
-    audio.update({active:active(),speed:run.speed,board,brake:run.brake,air:run.air,turn:run.turn,carve:!!run.carving,ride:!!run.ride,powder:run.powder,
-      helmet:mode===1,edge:run.edge,gait:run.gait,stride:run.stride,cadence:run.cadence,
+    audio.update({active:active()&&!reversing,speed:run.speed,board,brake:run.brake,air:run.air,turn:run.turn,carve:!!run.carving,ride:!!run.ride,powder:run.powder,
+      helmet:mode===1,edge:run.edge,gait:run.gait,stride:run.stride,cadence:run.cadence,slip:run.slip,butter:run.butter,
       grind:run.rail?.f.kind||'',slide:run.slide,balance:run.balance,
       firm:run.snow?.firm,loose:run.snow?.loose,
       party:run.free?partyLevel(course,run.x,run.z):0});

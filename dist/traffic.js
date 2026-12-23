@@ -274,7 +274,7 @@ export function createTraffic(world,scene){
       const {x,z,yaw,speed,turn}=r;
       const model=models[+r.board], {group,pose,parts}=model;
       const u=sin(yaw)*2,v=cos(yaw)*2;
-      const h=r.path?.piste?.park||world.parkAt?.(x,z)?world.surface:world.ground;
+      const h=world.surface||world.ground;
       const pitch=atan((h(x+u,z-v)-h(x-u,z+v))/4);
       const roll=atan((h(x+v,z+u)-h(x-v,z-u))/4*cos(pitch));
       group.position.set(x,h(x,z)+.05,z);

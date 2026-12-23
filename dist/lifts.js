@@ -411,7 +411,7 @@ export function buildLifts(world, scene, models) {
       const {group,pose}=guest();
       group.position.set(p.x+side*cos(p.yaw),p.y-.22,p.z+side*sin(p.yaw));
       group.rotation.set(0,-p.yaw,0,'YXZ');
-      pose({time,sit:1});
+      pose({time,sit:1,goofy:run.goofy,boardType:run.boardType});
     }
     let vertices=0;
     for(const {lift,cable,bounds,ends,poles,vehicle,scale,count,sky,rail,carpet,set,kind,tram,hang} of routes){
@@ -473,7 +473,7 @@ export function buildLifts(world, scene, models) {
         const snow=(world.snow?.(p.x,p.z)||0)+(driftAt?.(p.x,p.z)||0);
         rider.group.position.set(p.x,p.y-.96+snow,p.z);
         rider.group.rotation.set(grade(lift,ride.t),-p.yaw,0,'YXZ');
-        rider.pose({time,helmet});
+        rider.pose({time,helmet,goofy:run.goofy,boardType:run.boardType});
       }
     }
     geometry.setDrawRange(0,vertices);

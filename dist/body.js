@@ -69,6 +69,49 @@ export const hasRest=()=>!!rest;
 // The back boot in its binding, as rider.js mounts it.
 const strapped=new T.Matrix4().makeRotationY(-Math.PI/2-.24).setPosition(0,0,.29);
 const now=blank(), k0=V(), k1=V(), axis=V();
+
+// Both Blender rigs have the same skeleton. The board leaves the two pole
+// bones unused, so drive its nose and tail with them. Weight the shared deck
+// once, starting beyond the bindings so neither boot slides when it bends.
+const mount=.40, tipWeight=z=>Math.min(1,(Math.abs(z)-mount)/.42);
+function weightDeck(geometry,joints){
+  if(geometry.userData.flex)return;
+  const {position,skinIndex,skinWeight}=geometry.attributes;
+  const deck=joints.indexOf('gearL'), nose=joints.indexOf('poleL'), tail=joints.indexOf('poleR');
+  for(let i=0;i<position.count;i++){
+    const z=position.getZ(i);
+    if(skinIndex.getX(i)!==deck || Math.abs(z)<=mount)continue;
+    const w=tipWeight(z);
+    skinIndex.setY(i,z<0?nose:tail);
+    skinWeight.setXY(i,1-w,w);
+  }
+  geometry.userData.flex=true;
+}
+
+// The original 169 cm all-mountain shape has 9 cm more nose than tail.
+// Shorten it to equal ends for the twin, or widen and rock up the powder nose.
+const twinNose=new T.Vector3(1,1,.786),twinTail=new T.Vector3(1,1,.96);
+const powderNose=new T.Vector3(1.16,1,1.17);
+function bendTip(matrix,z,angle,size){
+  if(!angle&&size===one)return matrix.identity();
+  matrix.makeRotationX(angle).scale(size);
+  a.set(0,0,z);
+  matrix.setPosition(b.copy(a).sub(c.copy(a).applyMatrix4(matrix)));
+}
+
+export function shapeDeck(deck,type,nose,tail){
+  const twin=type==='freestyle',powder=type==='powder';
+  bendTip(deck.nose??=new T.Matrix4(),-mount,nose+(powder?.15:0),twin?twinNose:powder?powderNose:one);
+  bendTip(deck.tail??=new T.Matrix4(),mount,-tail,twin?twinTail:one);
+}
+
+// A grabbing hand follows the same weighted vertex as the edge beneath it.
+export function deckPoint(deck,point){
+  if(Math.abs(point.z)>mount){
+    point.lerp(a.copy(point).applyMatrix4(point.z<0?deck.nose:deck.tail),tipWeight(point.z));
+  }
+}
+
 function skin(rig,bones,board){
   const B=frame(rig,now), A=rest;
   bones.torso.multiplyMatrices(B.torso,A.torsoInverse);
@@ -108,6 +151,11 @@ function skin(rig,bones,board){
       about(bones['pole'+s],q.setFromUnitVectors(o.pole,n.pole),o.hand,n.hand);
     }
   }
+  if(board){
+    const deck=rig.limbs[0].gear;
+    bones.poleL.multiplyMatrices(bones.gearL,deck.nose);
+    bones.poleR.multiplyMatrices(bones.gearL,deck.tail);
+  }
 }
 
 // Extract just the legs and equipment, or one glove and pole, using their
@@ -117,13 +165,13 @@ function limbs(kind,geometry,joints,partName){
   const key=kind+partName;
   if(firstPerson[key])return firstPerson[key];
   const {skinIndex,skinWeight,position}=geometry.attributes;
-  const keep=new Uint8Array(position.count);
+  const keep=new Uint8Array(position.count),board=kind==='rider_board';
   for(let v=0;v<keep.length;v++){
     let weight=0;
     for(let i=4*v;i<4*v+4;i++){
       const joint=joints[skinIndex.array[i]];
-      const visible=partName==='legs'?/^(gear|shin|thigh)/.test(joint):
-        joint==='hand'+partName||joint==='pole'+partName;
+      const visible=partName==='legs'?/^(gear|shin|thigh)/.test(joint)||board&&joint.startsWith('pole'):
+        joint==='hand'+partName||!board&&joint==='pole'+partName;
       if(visible)weight+=skinWeight.array[i];
     }
     keep[v]=weight>.015;
@@ -216,7 +264,11 @@ export function createBody(board,look){
     group.add(mesh);
     return mesh;
   };
-  const levels=['','_lod1','_lod2'].map(l=>add(kit.meshes[kind+l].geometry,materials));
+  const levels=['','_lod1','_lod2'].map(l=>{
+    const {geometry}=kit.meshes[kind+l];
+    if(board)weightDeck(geometry,joints);
+    return add(geometry,materials);
+  });
   const gear=add(limbs(kind,levels[0].geometry,joints,'legs'),rest);
   let level=0;
   levels[0].visible=true;

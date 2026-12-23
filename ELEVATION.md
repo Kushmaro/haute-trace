@@ -9,6 +9,8 @@ The source combines surveys with varying accuracy and 1 m or 5 m grid spacing. O
 | `tignes-elevation.bin` | 6.900° E | 45.460° N | 1,370–3,850 m |
 | `les-arcs-elevation.bin` | 6.810° E | 45.565° N | 697–3,774 m |
 
+The [natural terrain layer](dist/terrain-features.js) adds simulated rollers, side hits, banks and mogul fields. They share a height function between rendering and board contact. Near the rider, those patches use 1 m mesh spacing. The underlying survey remains at 20 m spacing. The locations and snow profiles are gameplay choices, including the opening sequences on Double M and Aiguille Rouge.
+
 Each file contains 901 × 901 signed little-endian 16-bit integers in metres, with no header. The first sample is the northwest corner. Columns increase eastward and rows southward. Both axes run from −9,000 to +9,000 m, inclusive. For longitude and latitude in degrees, the local coordinates are
 
 ```text

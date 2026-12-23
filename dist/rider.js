@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three.module.js';
 import { kit } from './kit.js';
-import { createBody, setRest, hasRest } from './body.js';
+import { createBody, setRest, hasRest, shapeDeck, deckPoint } from './body.js';
 
 const navy = 0x12223c, ink = 0x071323, slate = 0x253c5b, white = 0xfffcf1;
 const ice = 0xa2c8e3, cyan = 0x29cbd5, orange = 0xff5b22;
@@ -230,6 +230,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
   if(!simple)head.material=new THREE.MeshPhongMaterial({vertexColors:true,specular:0x627287,shininess:48});
 
   const snowboard = board && make((_, face) => deck(true, face, tip));
+  const plainDeck=board&&!simple&&snowboard.geometry.attributes.position.clone();
   const limbs = [-1, 1].map(side => {
     const gear = board ? snowboard : make((_, face) => deck(false, face, tip));
     const boot = make(loft => {
@@ -283,7 +284,39 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
   function pose({time=0, turn=0, tuck=0, brake=0, air=0, grab=0, crash=0, speed=0,
     charge=0, wind=0, pop=0, spot=0, landing=0, rebound=0, tweak=0,
     grind=0, slide=0, press=0, balance=0, switchStance=0,
+    goofy=false, reversed=switchStance>=.5, boardType, flex=0, release=0, slip, butter=0, popFoot=0,
+    landingGrade, catchTurn=0, crashProgress, crashSide=1, slam=0,
     grabDir, trickDir, bank=0, fallSide=1, gait='', stride=0, cadence=0, sit=0, helmet=false}) {
+    // Reach before impact, bounce once on the hip, then push up off the snow.
+    // Use the simulation clock so the whole fall also plays backwards.
+    let brace=0,kick=0;
+    if(board&&crash&&crashProgress!==undefined){
+      const ease=(a,b)=>THREE.MathUtils.smoothstep(crashProgress,a,b);
+      brace=ease(0,.15)*(1-ease(.75,.99));
+      crash=ease(0,.30)*(1-ease(.64,1));
+      kick=slam*Math.sin(Math.PI*ease(.30,.54));
+      fallSide=-crashSide;
+      const carry=1-ease(0,.25);
+      turn*=carry;bank*=carry;tuck*=carry;brake*=carry;stride*=carry;flex*=carry;
+      slip=(slip||0)*carry;
+    }
+    // The Blender rig leads with the left foot. Reflect the entire rider for
+    // goofy, including boots and grabs, but keep the lean in the turn.
+    const mirror=board&&goofy?-1:1, lead=board&&reversed?-1:1;
+    if(board){
+      group.scale.x=mirror*Math.abs(group.scale.x);
+      bank*=mirror*lead;
+      turn*=mirror*lead;
+      press*=lead;
+      popFoot*=lead;
+      wind*=mirror;
+      fallSide*=mirror*lead;
+    }
+    // Over-rotation drops one shoulder. The counter-swing follows the knees
+    // back up instead of snapping to neutral on contact.
+    const heavy=board&&landingGrade==='Heavy landing'?landing:0;
+    const stumble=board&&(landingGrade==='Saved'||landingGrade==='Skidded')?
+      Math.sign(catchTurn||slip||1)*mirror*lead*(landing-.43*rebound):0;
     // Getting yourself moving: a V-skate or a herringbone climb on skis; on a
     // board the back foot leaves its binding to scoot, or to step uphill.
     const g = Math.min(1, stride)*(1-Math.min(1, air*2.7))*(1-grind), w = Math.sin(cadence);
@@ -295,10 +328,18 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     const extend = pop*(1-charge);
     const fold = jump*(1-pop)*(1-spot);
     const load = Math.max(charge,landing,.65*grind);
-    const open = Math.max(extend,Math.min(1,spot+landing),rebound,grind);
     const flat = Math.max(jump,extend,spot,grind);
     brake *= 1-flat;
-    const edge = turn*(1-flat)*(1-.65*landing), carve = Math.abs(edge);
+    // A speed check swings the board across the track. Set its uphill edge
+    // and keep the shoulders facing down the line as the tail slides out.
+    const check=board?Math.sin(slip||0)*mirror*(1-flat):0;
+    const skid=Math.abs(check), loadEdge=board?mix(turn,.59*lead*check,brake):turn;
+    // Re-centre over the bindings through preload so the knees clear the snow.
+    const edge=loadEdge*(1-flat)*(1-.65*landing)*(1-butter)*(board?1-.32*charge:1), carve=Math.abs(edge);
+    const toe=board?Math.max(0,edge):0, heel=board?Math.max(0,-edge):0;
+    const weight=board?flex*(1-flat)*(1-crash):0, unload=board?release*(1-flat):0;
+    const open = Math.max(extend,Math.min(1,spot+landing),rebound,grind,.8*skid,butter,brace);
+    const reach=weight*THREE.MathUtils.smoothstep(carve,.24,1)*(1-open)*(1-tuck);
     const tuckIn = tuck*(1-jump)*(1-.56*carve)*(1-Math.max(load,open));
     const trick = trickDir ? fold*(1-grab) : 0;
     const spin = trickDir?.includes('left') ? -trick : trickDir?.includes('right') ? trick : 0;
@@ -314,41 +355,67 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     const sway = grind*(balance+.045*Math.sin(time*9));
     const across = sway*Math.cos(slide*Math.PI/2);
     const along = sway*Math.sin(slide*Math.PI/2);
-    const pressAngle = -.15*press;
+    const pressAngle = -(.15+.07*butter)*press;
+    // At full press the loaded end contacts the snow 57 cm from centre.
+    // Move the entire deck under the rider so the free end swings around it.
+    const pivotOffset=.57*press*butter;
     const motion=(1-jump)*(1-grab)*(1-crash);
     const bounce = (.006*Math.sin(3*time) + (.012*Math.sin(11*time)+.008*Math.sin(17*time))*glide)*motion;
     const plant=board?0:motion*(1-tuckIn)*(1-open)*Math.min(1,speed/3)*(1-glide);
     const crouch = (board ? .17 : .215)*tuckIn + .095*brake + ((board ? .035 : .105)+.08*glide)*carve
       + .14*fold + .055*glide + .09*trick + skate*(.07+.04*Math.abs(w)) + .04*climb + .05*scoot
-      + .225*load + .064*landing - .045*extend - .033*rebound;
-    const yaw = mix((board ? mix(-1.02+.18*tuckIn,-.38,scoot) : 0) + edge*.38 - spin*.44
-      + .52*wind + .68*slide - .89*switchStance,
+      + .225*load + .064*landing - .045*extend - .033*rebound
+      + .055*heel + .075*weight + .08*butter - .061*unload + .095*heavy + .057*Math.abs(stumble);
+    // Open the shoulders downhill, particularly on the heel edge where
+    // the rider would otherwise look back up the slope.
+    const yaw = mix((board ? mix(-1.02+.18*tuckIn,-.38,scoot)+lead*(.11*toe+.29*heel) : edge*.38) - spin*.44
+      + .52*wind + .68*slide*mirror - .89*switchStance + .43*check,
       board ? -1.26+twist*.42 : side*(mute ? .32 : -.22),grab) + .47*tweakYaw;
     const lean = mix(-(.27+.24*glide)*edge + fallSide*crash*1.52 + .13*skate*w + .05*climb*w
-      + .33*across, -side*(board ? .41 : .26),grab);
+      + .33*across + .11*heel - .09*toe - .32*stumble - .34*kick*fallSide, -side*(board ? .41 : .26),grab);
     const pitch = mix(-.14 - (board ? .5 : .72)*tuckIn - .16*glide - .17*fold + flip*.20 - .16*climb - .12*trudge - .1*skate
-      - .33*load - .15*landing + .15*extend + .10*rebound - .20*press + .29*along,
+      - .33*load - .15*landing + .15*extend + .10*rebound - .20*press + .29*along - .08*weight,
       board ? .52*end : end<0 ? -.51 : end>0 ? .15 : -.46,grab);
     // Skating, the body rides over the gliding ski while the other pushes out.
-    const shift = board ? edge*(.17+.16*glide)-.084*tuckIn : edge*(.26+.19*glide) - .11*skate*w - .04*climb*w;
+    const shift = board ? edge*(.17+.16*glide+.078*weight)-.084*tuckIn-.04*heel+.16*stumble-.11*fallSide*brace :
+      edge*(.26+.19*glide) - .11*skate*w - .04*climb*w;
     // Let the legs absorb the cross-slope angle while the shoulders stay level.
-    const slope=THREE.MathUtils.clamp(bank,-.45,.45)*motion*(1-.5*carve)*(1-grind);
+    const slope=THREE.MathUtils.clamp(bank,-.45,.45)*motion*(1-.5*carve)*(1-grind)*(1-butter);
+    // The pack holds the upper body a little higher in a heel-side fall.
+    const drop=crash*(.55+(fallSide>0?.04:.13)*brace);
     torso.position.set(mix(shift - fallSide*crash*.51,side*.08,grab)+.36*slope+.12*across+(board?.25*end*tweakYaw:0),
-      mix((board ? .938 : .985)-crouch*(1-crash)+bounce-crash*.55, end ? .74 : .67,grab),
+      mix((board ? .938 : .985)-crouch*(1-crash)+bounce-drop+.12*kick, end ? .74 : .67,grab),
       mix(board ? .04+.07*tuckIn : .10+.19*tuckIn+.06*brake, .03+end*.06,grab)
-        + .10*load - .23*press - .12*along);
+        + .10*load - (.23+.17*butter)*press - .12*along - .055*weight*lead*(1-butter) + pivotOffset);
     torso.rotation.set(pitch,yaw,lean-.77*slope,'ZXY');
-    const look = THREE.MathUtils.clamp(-yaw*.86 - edge*.62 + .06*Math.sin(time*1.7)*motion
-      + 1.48*slide - Math.PI*switchStance,-1.34,1.34);
+    const look = THREE.MathUtils.clamp(-yaw*(board?.97:.86) - edge*(board?.29*lead:.62) + .06*Math.sin(time*1.7)*motion
+      + 1.48*slide*mirror - Math.PI*switchStance + .86*check,-1.34,1.34);
     head.rotation.set(-pitch*.8*Math.cos(yaw+look)-.17*spot, look, -lean*.47, 'YXZ');
 
     // Set both skis before a hand reaches for the opposite one on a mute.
     if (board) {
-      const bank = mix(-(.28+.26*glide)*edge,roll,grab);
-      snowboard.rotation.set(mix(.12*fold+.16*extend-.13*flip,tip,grab)+pressAngle,
-        mix(-.45*brake+.34*spin,twist,grab)+tweakYaw,bank,'YXZ');
+      const bank = mix(-(.72+.13*glide)*edge+.48*kick*fallSide,roll,grab);
+      // Pop from the loaded foot, then level out as the knees draw up.
+      const pitch=pressAngle+(popFoot?-.28*popFoot:.16)*extend;
+      const pivot=slip===undefined?-.45*brake:0;
+      snowboard.rotation.set(mix(.12*fold+pitch-.13*flip,tip,grab),
+        mix(pivot+.34*spin*mirror,twist,grab)+tweakYaw,bank,'YXZ');
       const raise = !end || key==='down-left' ? .32 : side ? .22 : .17;
-      snowboard.position.set(0,mix(.16*Math.abs(Math.sin(bank))+.13*fold,raise,grab)+.64*Math.abs(pressAngle),0);
+      const floor=Math.max(0,(.64-.15*butter)*Math.abs(Math.sin(pitch))-air);
+      snowboard.position.set(0,mix(.14*Math.abs(Math.sin(bank))+.13*fold+floor,raise,grab),pivotOffset);
+      const bend=(.076*weight-.035*unload+.05*landing)*(1-grab);
+      const noseLoad=boardType==='powder'?.05:.20;
+      shapeDeck(snowboard,boardType,bend+noseLoad*Math.max(0,press)*butter,bend+.20*Math.max(0,-press)*butter);
+      if(plainDeck){
+        const vertices=snowboard.geometry.attributes.position;
+        for(let i=0;i<plainDeck.count;i++){
+          target.fromBufferAttribute(plainDeck,i);
+          deckPoint(snowboard,target);
+          vertices.setXYZ(i,target.x,target.y,target.z);
+        }
+        vertices.needsUpdate=true;
+        snowboard.geometry.computeVertexNormals();
+      }
       // The back boot: in its binding, or out on the snow beside the toe edge.
       // Scooting it plants by the binding and drives back; uphill it steps ahead.
       const {boot} = limbs[1], u = (1-Math.cos(cadence))/2;
@@ -387,7 +454,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
       axis.subVectors(hip,ankle);
       const flex = Math.sqrt(Math.max(.004,.448**2-axis.lengthSq()*.25));
       axis.normalize();
-      bend.set(board ? 1 : .15*s+.26*edge,0,board ? s*.48 : -1).applyQuaternion(gear.quaternion);
+      bend.set(board ? 1 : .15*s+.26*edge,crash*brace,board ? s*.48 : -1).applyQuaternion(gear.quaternion);
       bend.addScaledVector(axis,-bend.dot(axis)).normalize();
       knee.lerpVectors(hip,ankle,.5).addScaledVector(bend,flex);
       span(thigh,knee,hip);
@@ -410,13 +477,27 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
         // counter a weight shift, both catch up on the landing rebound.
         target.set(s*(.49+.12*grind), .19*extend-.26*landing+.11*rebound+s*(.22*sway+.17*press),
           -.17-.18*landing+s*.10*wind).applyAxisAngle(up,yaw).add(shoulder);
+        target.y+=-.22*heavy-.36*s*stumble;
         hand.lerp(target,open);
+      }
+      if(brace){
+        const low=s===-fallSide;
+        target.set(shoulder.x-fallSide*(low?.34:-.14),low?.095:.18+.38*kick,s*.57);
+        target.y+=(1-crash)*(low?.15:.98);
+        hand.lerp(target,brace);
+      }
+      if(reach){
+        // Lead into a toe carve with the front glove. On the heel edge the
+        // hips sit lower and the trailing hand reaches back for the snow.
+        const low=s*lead*edge<0;
+        target.set(low?.38*Math.sign(edge):-.13*edge,low?-.53:.08,s*.46).add(shoulder);
+        hand.lerp(target,reach);
       }
       if (grab) {
         const grabbing = board ? s===(end||side) : !side || s===side;
         if (grabbing) {
           const picked = mute && !board ? limbs[s<0?1:0].gear : gear;
-          if (board) target.set(hx,hy,hz);
+          if (board) {target.set(hx,hy,hz);deckPoint(gear,target);}
           else target.set(s*.056, end && !mute ? .11 : .055, mute ? -.54 : end<0 ? -.95 : end>0 ? .85 : .06);
           target.applyQuaternion(picked.quaternion).add(picked.position);
         } else {
@@ -434,14 +515,14 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
           -forward+.075*s*edge).applyAxisAngle(up,-Math.PI*switchStance+slide*Math.PI/2);
         hand.lerp(target,(1-grab)*(1-jump)*(1-crash));
       }
-      const reachWeight = helmet?1:Math.max(grab,open,trick,charge);
+      const reachWeight = helmet?1:Math.max(grab,open,trick,charge,board?carve:0);
       if (reachWeight) {
         axis.subVectors(hand,shoulder).clampLength(0,.694);
         hand.copy(shoulder).add(axis);
         const reach = Math.sqrt(Math.max(.002,.35**2-axis.lengthSq()*.25));
         axis.normalize();
         offset.lerpVectors(hand,shoulder,.5);
-        bend.set(s,.1,.76).applyAxisAngle(up,yaw).multiplyScalar(.2).add(offset);
+        bend.set(s,.1+brace,.76).applyAxisAngle(up,yaw).multiplyScalar(.2).add(offset);
         bend.lerp(elbow,1-Math.max(grab,open)).sub(offset);
         bend.addScaledVector(axis,-axis.dot(bend)).normalize();
         // Blend into the reach constraint so the elbow doesn't jump to

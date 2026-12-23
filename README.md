@@ -20,6 +20,19 @@ Press **C** once, tap the camera or press **Y** on a controller for helmet view.
 
 The helmet follows your weight through turns, dips as you absorb a landing and keeps the landing in sight during tricks. Listen for pole plants on skis, the pushing boot on a snowboard and the outside edge biting as you turn. As you accelerate the camera lowers, the field of view widens and the wind builds. The speed display turns yellow at 80 km/h and red at 100 km/h. The system setting for reduced motion disables camera shake, speed-dependent zoom and peripheral blur.
 
+## Snowboard practice
+
+In **Your rider**, choose Regular (left foot first) or Goofy (right foot first). The default all-mountain board balances edge hold and flex. The shorter freestyle twin responds quickly to presses and rides switch easily. The powder board has a wider, raised nose and floats higher at speed in loose snow.
+
+Try the opening stretch of **Double M**. Ride the right shoulder about 150 m from the start to find a side hit. First let the lip do the work, then rewind, hold Space on the approach and release near the crest. On the next pair of rollers, tuck into each face and release at the crest to carry speed over the back. Try the same moves on Aiguille Rouge. The rollers, banks, bumps and side hits are simulated over the mapped mountain.
+
+* **Edge control** — Hold V through a turn to cut an arc. Turn sharply without V to skid. Tap Brake for a speed check or hold Carve and Brake together to sideslip. On a controller, pull the left stick partway back to feather the brake.
+* **Press and butter** — Outside park lines, hold B with ↑ for the nose or ↓ for the tail. Add A or D to pivot over the loaded foot and release to ride out switch. On touch, drag Press vertically and steer with the other thumb. On a controller, hold X and move the right stick. Jump off the nose for a nollie.
+* **Landings** — Wind up before takeoff with Z and an arrow. Let go early to slow a spin. As the board comes around, use A or D to correct the last few degrees. Hold Brake just before impact to absorb a heavy landing.
+* **Repeat a line** — Hold Backspace, the rewind arrow or D-pad up for up to 15 seconds of rider history. Release to continue. Press N to set a marker on snow and Enter to retry from the same position, direction and speed. On a controller use Select and the right stick button. The pause menu also has both actions. A marker lasts for the current Free Ride and can be reused after changing boards.
+
+Rewind rolls back your rider, tricks and score. Other riders keep their own positions. Boarding a lift clears the rewind history. Practice controls are unavailable on lifts and in races. Rewinding cancels the current parallel slalom time.
+
 ## Play locally
 
 Serve the static files from this directory.
@@ -37,6 +50,10 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Push, tuck or brake | W / S or up / down |
 | Skate (skis), scoot (board) or walk uphill | Shift (Skate, Scoot or Walk on a phone) |
 | Lock the edges for a clean carve | Hold V (Carve on a phone) |
+| Sideslip on a board | V + S |
+| Nose or tail press on snow | B + ↑ or ↓, A or D to butter |
+| Rewind in Free Ride | Hold Backspace |
+| Set a session marker / retry | N / Enter |
 | Board or skip a lift | E on the ground |
 | Jump higher | Hold Space, then release |
 | Spin or flip | Z + one or two arrows, hold to extend |

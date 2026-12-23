@@ -94,7 +94,8 @@
         </div>
         <div id="progress"><div id="distance"></div></div>
         <div id="messages"><strong id="callout"></strong><small id="sub"></small></div>
-        <div id="speedometer"><strong id="speed">0</strong><small>km/h</small><div id="charge"></div></div>
+        <div id="speedometer"><strong id="speed">0</strong><small>km/h</small><div id="charge"></div><span id="edge-label"></span></div>
+        <div id="scrub" hidden><span>Rewind</span><b id="rewound"></b><i></i></div>
         <div id="aerial" hidden><span id="move"></span><b id="hang"></b><i id="balance" hidden></i></div>
         <div id="combo"></div>
         <div id="hints"><kbd>←</kbd><kbd>→</kbd> Carve <kbd>Space</kbd> Jump <kbd>Z</kbd> + arrows Trick <kbd>X</kbd> + arrows Grab</div>
@@ -115,6 +116,7 @@
     <div id="tools">
       <button class="round" id="settings" aria-label="Settings" title="Settings"><svg><use href="#sliders"/></svg></button>
       <button class="round onrun" id="view" aria-label="Change camera" title="Camera (C)"><svg><use href="#camera"/></svg></button>
+      <button class="round onrun" id="rewind" aria-label="Hold to rewind" aria-keyshortcuts="Backspace" title="Hold to rewind (Backspace)" hidden><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.4 7M3 4v7h7"/><path d="M12 8v5l3 2"/></svg></button>
       <button class="round" id="volume" aria-label="Mute sound" title="Sound"><svg><use href="#sound"/></svg></button>
       <button class="round" id="full" aria-label="Full screen" title="Full screen"><svg><use href="#expand"/></svg></button>
       <button class="round onrun" id="stop" aria-label="Pause" title="Pause (Esc)"><svg><use href="#pause"/></svg></button>
