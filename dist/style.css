@@ -43,7 +43,7 @@ h1{font:400 calc(var(--w)*.466)/.912 var(--d);text-transform:uppercase;letter-sp
 #start{height:calc(var(--w)*.222);font-size:calc(var(--w)*.101);gap:.43em;margin-top:1%}
 .action:after{content:'';position:absolute;inset:0 0 0 auto;width:10%;background:linear-gradient(90deg,transparent 5%,#ffefe637 5% 21%,transparent 21% 37%,#ffefe65f 37% 61%,transparent 61% 76%,#ffefe692 76%)}
 .action svg{width:.81em;height:.81em}
-.links{display:flex;justify-content:center;gap:10%;margin-top:1.6%;font-size:clamp(15px,calc(var(--w)*.046),20px);text-shadow:0 1px 5px white}
+.links{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 6%;margin-top:1.6%;font-size:clamp(15px,calc(var(--w)*.046),20px);text-shadow:0 1px 5px white}
 .links button{min-height:36px}
 .links svg{stroke-width:2.2}
 @media (hover:hover){

@@ -26,6 +26,13 @@ body:not(.free) :is(#where,#mini,#prompts),.free #stats,.on-lift :is(#speedomete
 .standing small{color:#425870}
 #crew-chip svg{width:20px;height:20px;stroke-width:2.2}
 #crew-chip.alone{opacity:.8}
+#crew-chip.trouble{background:#8a2a12e6;opacity:1}
+/* Shouts: a small button under the friends chip that opens the four calls in place. */
+#shout-bar{pointer-events:auto;position:absolute;left:var(--pad);top:calc(max(var(--pad),env(safe-area-inset-top)) + 128px);display:flex;flex-wrap:wrap;gap:6px;max-width:min(520px,70vw)}
+#shout-bar[hidden],#shout-bar:not(.open) .say,.on-lift #shout-bar{display:none}
+#shout-bar button{min-height:36px;padding:5px 12px;color:var(--paper);background:#082649d9;border-radius:5px;transform:skewX(-7deg);font:800 14px Barlow,sans-serif;letter-spacing:.05em;text-transform:uppercase}
+#shout-bar.open #shout-open,#shout-bar button:active{background:var(--red)}
+#shout-bar kbd{margin-right:6px;font-size:11px;opacity:.75}
 .field{display:block;margin:14px 0 4px;font-weight:800;font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:#425870}
 .field input{display:block;width:100%;margin-top:6px;padding:11px 12px;font:600 19px Barlow,sans-serif;letter-spacing:.04em;color:var(--ink);background:#fffcf2;border:2px solid #cdd1ce;border-radius:5px;text-transform:none}
 .field input:focus{outline:none;border-color:#0566bd}
@@ -46,6 +53,12 @@ body:not(.free) :is(#where,#mini,#prompts),.free #stats,.on-lift :is(#speedomete
 @media (max-width:860px),(pointer:coarse){
   #push{display:none}
   .free #touch [data-key=Up]{background:#065da9}
+  /* Skate and Carve sit over the turn buttons, the way Trick and Grab sit over Jump. */
+  .free #touch :is([data-key=Boost],[data-key=Carve]){display:block;position:absolute;bottom:calc(100% + 13px);width:clamp(48px,14vw,65px);background:#123d61ed;border:2px solid #fffc;font-size:clamp(12px,2.6vw,15px)}
+  .free #touch [data-key=Carve]{left:calc(clamp(48px,14vw,65px) + 10px)}
+  .free #touch [data-key=Boost]{left:0}
+  .free #speedometer{bottom:calc(180px + env(safe-area-inset-bottom))}
+  #shout-bar kbd{display:none}
   #prompts{bottom:calc(120px + env(safe-area-inset-bottom))}
   #prompts button{font-size:16px;min-height:40px;padding:6px 12px}
   #prompts kbd{display:none}
@@ -56,6 +69,8 @@ body:not(.free) :is(#where,#mini,#prompts),.free #stats,.on-lift :is(#speedomete
 @media(max-width:600px){
   #race-chip{font-size:15px;top:calc(max(15px,env(safe-area-inset-top)) + 64px);left:auto;right:130px;translate:none;max-width:40vw}
   #crew-chip{top:calc(max(15px,env(safe-area-inset-top)) + 64px);left:15px;font-size:12px;padding:5px 10px}
+  #shout-bar{top:calc(max(15px,env(safe-area-inset-top)) + 100px);left:15px}
+  #shout-bar button{min-height:32px;font-size:12px;padding:4px 10px}
   #where{top:max(15px,env(safe-area-inset-top));padding:8px 10px;gap:10px}
   #where b{max-width:34vw;font-size:18px}
   #where small{font-size:10px}
@@ -68,3 +83,35 @@ body:not(.free) :is(#where,#mini,#prompts),.free #stats,.on-lift :is(#speedomete
   #prompts{bottom:94px}
   #where b{font-size:17px}
 }
+
+/* Keyboard shortcuts on buttons, only where there is a keyboard. */
+.keys-line{display:none}
+@media (hover:hover) and (pointer:fine) and (min-width:861px){
+  [data-hotkey]::after{content:attr(data-hotkey);display:inline-block;font:800 12px/1 Barlow,sans-serif;letter-spacing:0;text-transform:none;color:var(--ink);background:#dcebf0;border-radius:4px;padding:3px 6px;margin-left:10px;box-shadow:0 2px #b1cdda;vertical-align:middle;transform:skewX(0)}
+  .trail-row[data-hotkey]::after{order:-1;margin:0 12px 0 0}
+  .keys-line{display:block;margin:10px 0 0;text-align:center;font:600 13px Barlow,sans-serif;color:#425870;text-shadow:0 1px 4px white}
+  .keys-line kbd{font-size:11px;padding:2px 5px;min-width:0;margin-left:3px}
+}
+#coach{pointer-events:auto;position:absolute;left:50%;top:calc(max(var(--pad),env(safe-area-inset-top)) + 64px);translate:-50% 0;display:flex;gap:10px;align-items:baseline;max-width:min(560px,80vw);padding:9px 16px 10px;color:var(--paper);background:#082649e8;border-left:4px solid #ffc542;border-radius:5px;font:600 15px/1.35 Barlow,sans-serif;text-align:left;animation:coach .35s ease-out}
+#coach b{font:400 15px var(--d);color:#ffc542;letter-spacing:.06em;text-transform:uppercase}
+@keyframes coach{from{opacity:0;translate:-50% -8px}}
+@media(max-width:600px){#coach{top:calc(max(15px,env(safe-area-inset-top)) + 232px);font-size:13px;max-width:88vw}}
+/* Friends out of sight: an arrow at the screen edge with name and distance. */
+#mates{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:3}
+.mate-pin{position:absolute;left:0;top:0;display:flex;align-items:center;gap:5px;padding:4px 9px 4px 5px;border-radius:14px;background:#071323cc;color:#fffcf1;font:800 13px Barlow,sans-serif;white-space:nowrap}
+.mate-pin i{width:18px;height:18px;border-radius:50%;background:var(--mate);clip-path:polygon(100% 50%,15% 10%,35% 50%,15% 90%)}
+.on-lift #mates{display:none}
+.shouts{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:12px}
+.shouts button{padding:8px 4px;font-size:.95rem}
+@media (max-height:500px) and ((max-width:860px) or (pointer:coarse)){
+  .free #touch :is([data-key=Boost],[data-key=Carve]){width:49px;bottom:calc(100% + 6px)}
+  .free #touch [data-key=Carve]{left:56px}
+  .free #speedometer{bottom:156px}
+}
+/* Your rider: sport and jacket swatches. */
+#rider-preview{display:block;position:relative;inset:auto;touch-action:auto;width:100%;height:190px;margin:4px 0 -6px;background:radial-gradient(ellipse at 50% 85%,#e8f1f8,transparent 70%)}
+.sport{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.sport [aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 14px}
+.swatch{width:36px;height:36px;border-radius:50%;border:3px solid #fffc;box-shadow:0 0 0 2px #cdd1ce}
+.swatch[aria-pressed=true]{box-shadow:0 0 0 3px var(--ink)}

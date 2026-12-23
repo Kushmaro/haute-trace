@@ -29,6 +29,8 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Start from the menu | Enter |
 | Carve left or right | A / D or left / right |
 | Push, tuck or brake | W / S or up / down |
+| Skate (skis), scoot (board) or walk uphill | Shift (Skate, Scoot or Walk on a phone) |
+| Lock the edges for a clean carve | Hold V (Carve on a phone) |
 | Board or skip a lift | E on the ground |
 | Jump higher | Hold Space, then release |
 | Trick | Z + one or two arrows |
@@ -38,14 +40,15 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Trail map | M |
 | Recover on the piste | R |
 | Pause | Escape or P |
+| Shout to friends | 1 to 4, or the Shout button |
 
 ## Carving
 
-Your skis point one way and you travel another. Ease into a turn and the edges hold, so you carve and keep your speed. Snap a hard turn and the skis skid, throwing snow and scrubbing speed. Let go of the keys on a traverse and you slowly drift toward the fall line. The rider leans into the turn in proportion to speed.
+Your skis point one way and you travel another. Ease into a turn and the edges hold, so you carve and keep your speed. Snap a hard turn and the skis skid, throwing snow and scrubbing speed. Hold V to lock the edges: the turn can't get tighter than the sidecut allows at your speed, but it costs almost no speed. You see and hear the difference: a carve lays the rider over on high edges, cuts thin sharp lines and hisses cleanly, while a skid stays upright, smears a wide groove, sprays snow and chatters. Shift moves you the way your sport does. On skis it skates: strong V-strides that get you off the flat faster than a push and stop helping by about 30 km/h, as real skating does. A board can't skate, so your back foot comes out of its binding and scoots beside the toe edge, the same push as ↑ but upright. Faster than that, Shift is a tuck. Stopped and facing uphill, Shift walks you up at walking pace: a herringbone on skis, a step-and-drag with the board on your front foot. Friends see your strides too. Let go of the keys on a traverse and you slowly drift toward the fall line. The rider leans into the turn in proportion to speed.
 
 ## Ride with friends
 
-Choose **With friends** on the main menu, or **Ride with friends** in the pause menu during a free ride. Enter your name and a room code, then share the invite link. Everyone in the same room sees each other live on the same mountain, with name tags and distances on the slope and coloured dots on the small map. Friends off the edge of the map sit on its rim and point the way. **Go to** in the friends list puts you a few metres behind someone, even on the other resort.
+Choose **With friends** on the main menu, or **Ride with friends** in the pause menu during a free ride. Enter your name and a room code and press **Join and ride**: you go straight onto the slope, next to a friend who is already riding. Share the invite link; anyone who opens it with their name saved lands beside you without a click. Everyone in the same room sees each other live on the same mountain, with name tags and distances on the slope and coloured dots on the small map. Friends off the edge of the small map sit on its rim and point the way, and anyone out of sight gets an arrow at the edge of the screen with their name and distance. The mountain map (M) shows everyone live with their name: tap one to **Go to** them. Keys 1 to 4, or the Shout button under the friends chip, shout Hey, Follow me, Wait up or Race you, shown over your head and as a callout on their screens. Rooms look for each other on 8 public relays, so a room keeps working while a few are down. The chip says when you are waiting, reconnecting or offline, and a friend whose messages stop shows as reconnecting until they come back or drop off after six seconds. **Go to** in the friends list puts you a few metres behind someone, even on the other resort.
 
 ### Race friends
 
@@ -57,7 +60,27 @@ Browsers find each other through public Nostr relays ([Trystero](https://github.
 
 The real mountain restaurants and après-ski bars from OpenStreetMap stand where they are on the slopes, each with its name on a sign. Restaurants have sunny terraces with parasols, deckchairs and skis in the rack. Bars like La Folie Douce have a DJ, string lights and a dancing crowd, and you hear the music before you see them. Names appear over the nearest few as you ride. See [VENUES.md](VENUES.md) for the data.
 
+The lifts are the real models. Tommeuses is an eight-seat chair, Lanches a four-seat bubble chair and the Grande Motte a 116-person tram that shuttles up and down. Station signs carry the French codes (TSD, TSF, TC, TPH), and riding a lift shows what it is and how long until the top. Other skiers and snowboarders carve down the pistes around you, and people sit on the chairs going up. Phones keep the shorter view distance, and desktops see about a third further. See [MAPS.md](MAPS.md#lift-details) for the lift data.
+
 Your skis or board leave tracks in the snow, deeper in powder. Powder off the piste throws up a cloud on every turn and landing, and the snow crystals sparkle as you move.
+
+### Your rider
+
+**Your rider** (K, on the main menu and in the pause menu) shows your rider turning on a small stand. Pick skis or a snowboard, even in the middle of a free ride, and colours for the jacket, pants, helmet and the skis or board. It applies at once, is saved for next time, and friends see your rider with your next message.
+
+### Parks, snow and rocks
+
+The terrain parks are the real ones from OpenStreetMap (`piste:type=snow_park`), drawn on their real lines: the Snow Park in Tignes and Apocalypse Park and the Snow Park in Les Arcs get table-top kickers (small, medium and large in turn), and the boardercross runs (Boarder Cross and Easy Border in Tignes, the two Boardercross runs in Les Arcs) get rollers, banked turns on their bends and a step-up. Their shapes throw you without pressing jump. Elsewhere you follow the mountain as before.
+
+Tignes also has its two real fun slopes: Animaux Super-Héros from the top of the Bollin chair at Val Claret (bends, whoops and tunnels, with the super-hero mountain animals beside the track) and the Kästle race track at the foot of Palafour (a timed parallel slalom that keeps your best, then tunnels and bells that ring as you pass). See [MAPS.md](MAPS.md#fun-slopes) for what is real and what is drawn.
+
+Groomed pistes sit about 40 cm below the loose snow beside them, with the groomer's low berm along the edge. Off piste you ride down in the powder, rising as you pick up speed. Rocks, crags and trees stop you only if you are lower than their top, and rocks are domes, so a hop clears a low one and riding fast over one pops you into the air.
+
+Piste poles follow French marking: the colour of the run, with an orange top on the right-hand edge going downhill. OpenStreetMap's "expert" and "extreme" runs here (Pâquerettes, Robert Blanc, Génépi and others) are French black runs, so they are black on the poles and the map.
+
+## Getting started
+
+The bar at the bottom of the screen shows the few keys that matter right now, and short tips appear on your first rides: pushing off, carving, braking, lifts, powder, jumps, the map and friends. **How to play** has a button to show them again. In menus, the letter on each button is its shortcut and the arrow keys move between buttons. H opens the guide and F the friends panel from anywhere.
 
 ## Tricks and grabs
 

@@ -237,7 +237,7 @@ export function slopeTraffic(world){
 // instance. Draw calls depend on the number of moving parts, not the crowd.
 export function createTraffic(world,scene){
   const models=[false,true].map(board=>{
-    const model=createRider(board,0xffffff,true), parts=[];
+    const model=createRider(board,0xffffff,{simple:true}), parts=[];
     const contact=snowContact(board);
     model.group.add(contact);
     model.group.traverse(part=>{

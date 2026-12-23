@@ -23,6 +23,7 @@
 #hints kbd{margin-left:10px;background:var(--paper);text-shadow:none}
 #hints kbd+ kbd{margin:0}
 #touch{display:none}
+#touch :is([data-key=Boost],[data-key=Carve]){display:none}
 @media (max-width:860px),(pointer:coarse){
   #hints{display:none}
   #touch{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;justify-content:center;left:4%;right:4%}

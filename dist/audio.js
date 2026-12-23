@@ -63,7 +63,7 @@ export class MountainAudio {
     return { source, filter, gain: gain.gain };
   }
 
-  update({ speed, turn = 0, air = 0, brake, board, active, ride, powder, party = 0 }) {
+  update({ speed, turn = 0, air = 0, brake, board, active, ride, powder, party = 0, carve = false }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     if (!active || this.muted) {
@@ -99,12 +99,13 @@ export class MountainAudio {
     // Separate the broad wash of displaced snow from the sharper loaded edge.
     const contact = air > 0 || ride ? 0 : Math.min(1, v / 9);
     const cut = Math.min(1, Math.abs(turn) + (brake ? 0.9 : 0));
-    const chatter = 1 + cut * (0.1*Math.sin(t*47) + 0.08*Math.sin(t*71));
-    const scrape = (board ? 1050 : 1700) + 25*v + 950*cut;
+    // A carve is a clean, steady hiss; a skid chatters and scrapes higher.
+    const chatter = carve ? 1 : 1 + cut * (0.1*Math.sin(t*47) + 0.08*Math.sin(t*71));
+    const scrape = ((board ? 1050 : 1700) + 25*v + 950*cut) * (carve ? 0.72 : 1);
     this.snow.filter.frequency.setTargetAtTime((powder ? 370 : 610) + 14*v, t, 0.06);
     this.snow.gain.setTargetAtTime(contact * (0.07 + 0.17*cut) * (powder ? 1.4 : 1), t, 0.025);
     this.edge.filter.frequency.setTargetAtTime(scrape * (powder ? 0.62 : 1), t, 0.05);
-    this.edge.gain.setTargetAtTime(contact * (0.045 + 0.21*cut) * chatter * (powder ? 0.38 : 1), t, 0.018);
+    this.edge.gain.setTargetAtTime(contact * (0.045 + 0.21*cut) * chatter * (powder ? 0.38 : 1) * (carve ? 0.75 : 1), t, 0.018);
     this.pan.pan.setTargetAtTime(-turn * 0.52, t, 0.06);
     this.party(party, t);
   }
@@ -194,6 +195,18 @@ export class MountainAudio {
       voice(1650, 4800, 0.31, 0.42, 0, true);
     }
     if (name === 'miss') voice(330, 165, 0.12, 0.26);
+    // A hand bell on the fun course: a bright strike with inharmonic partials.
+    if (name === 'bell') {
+      voice(1180, 1172, 0.16, 1.2);
+      voice(2950, 2935, 0.07, 0.8);
+      voice(1785, 1780, 0.05, 1);
+    }
+    // The grip rolling over a tower's sheaves: a quick double clunk.
+    if (name === 'tower') {
+      voice(190, 85, 0.17, 0.08);
+      voice(170, 80, 0.15, 0.08, 0.12);
+      voice(900, 400, 0.05, 0.06, 0, true);
+    }
     if ((name === 'land' && !this.ride) || name === 'crash' || name === 'trick') {
       const crash = name === 'crash';
       const impact = crash ? 1.45 : 0.62 + 0.16*Math.min(3, this.peak || 0);
