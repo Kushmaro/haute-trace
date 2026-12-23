@@ -20,6 +20,19 @@ function distanceToDeck(gear, point) {
 for (const board of [false,true]) {
   const sport = board ? 'Snowboard' : 'Skis';
 
+  test(sport+' · seated knees clear the cushion and boots stay on their own side', () => {
+    const {rig,pose,equipment} = createRider(board);
+    const rest = equipment.map(gear=>gear.position.clone());
+    pose({sit:1});
+    for (const {side,thigh,shin} of rig.limbs) {
+      assert.ok(side*shin.position.x>0);
+      assert.ok(side*thigh.position.x>0);
+      assert.ok(thigh.position.y>.055 && thigh.position.z<-.36);
+    }
+    pose({});
+    equipment.forEach((gear,i)=>assert.ok(gear.position.equals(rest[i])));
+  });
+
   test(sport+' · each grab reaches the correct edge, tip or tail', () => {
     const {group,pose,equipment} = createRider(board);
     assert.equal(equipment.length,board?1:2);

@@ -324,7 +324,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
       snowboard.rotation.set(mix(.13*jump-.13*flip,tip,grab),
         mix(-.45*brake+.34*spin,twist,grab),bank,'YXZ');
       const raise = !end || key==='down-left' ? .32 : side ? .22 : .17;
-      snowboard.position.y = mix(.16*Math.abs(Math.sin(bank))+.10*jump,raise,grab);
+      snowboard.position.set(0,mix(.16*Math.abs(Math.sin(bank))+.10*jump,raise,grab),0);
       // The back boot: in its binding, or out on the snow beside the toe edge.
       // Scooting it plants by the binding and drives back; uphill it steps ahead.
       const {boot} = limbs[1], u = (1-Math.cos(cadence))/2;
@@ -344,12 +344,13 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
         mix(-.46*edge-s*(.32*push+.24*climb),s*(end ? .19 : .68),grab),'YXZ');
     }
     if (sit) {
-      // On a chairlift: hips on the seat, equipment hanging below the footrest.
+      // Chair in models/src/lifts.py. The board turns toe-side forward, keeping
+      // the front binding on the rider's left. Feet rest below the seat.
       torso.position.set(0,.13,.02);
       torso.rotation.set(.06,0,0);
       head.rotation.set(-.05+.03*Math.sin(time*.9),.25*Math.sin(time*.37),0,'YXZ');
-      if (board) { snowboard.position.set(0,-.70,-.50); snowboard.rotation.set(0,-Math.PI/2,.12,'YXZ'); }
-      else for (const {side:s,gear} of limbs) { gear.position.set(s*.13,-.70,-.54); gear.rotation.set(.13,s*.02,0,'YXZ'); }
+      if (board) { snowboard.position.set(0,-.52,-.49); snowboard.rotation.set(0,Math.PI/2,.12,'YXZ'); }
+      else for (const {side:s,gear} of limbs) { gear.position.set(s*.13,-.52,-.50); gear.rotation.set(.13,s*.02,0,'YXZ'); }
     }
     for (const {side:s,gear,boot,thigh,shin,sleeve,glove,pole} of limbs) {
       if (board) ankle.set(0,.175,0).add(boot.position);

@@ -17,18 +17,14 @@ const ease=(a,b,speed,dt)=>a+(b-a)*(1-Math.exp(-speed*dt));
 
 // A small sky for goggles, helmets and steel edges to reflect.
 function reflections(renderer){
-  const room=new T.Scene(), dome=new T.SphereGeometry(10,24,16), {position}=dome.attributes;
-  const tint=new T.Color(), colors=[];
-  for(let i=0;i<position.count;i++){
-    const h=position.getY(i)/10;
-    tint.set(h<0?0xdfeaf7:0xc6defa).lerp(new T.Color(0x2f6fc2),Math.max(0,h)**.6).toArray(colors,i*3);
-  }
-  dome.setAttribute('color',new T.Float32BufferAttribute(colors,3));
-  room.add(new T.Mesh(dome,new T.MeshBasicMaterial({vertexColors:true,side:T.BackSide})));
-  const maker=new T.PMREMGenerator(renderer), {texture}=maker.fromScene(room,.02);
+  const room=new T.Scene();
+  room.fog=new T.FogExp2(0xdce9fc);
+  const noise=atmosphere(room,new T.Vector3(-64,49,-32),false);
+  const maker=new T.PMREMGenerator(renderer), target=maker.fromScene(room,.02,.1,12000);
   maker.dispose();
+  noise.dispose();
   release(room);
-  return texture;
+  return target;
 }
 
 function powder(scene) {
@@ -73,10 +69,6 @@ function powder(scene) {
   };
 }
 
-// Tracks pressed into the snow behind free riders: two grooves for skis, one
-// wide one for a board, deeper and darker in powder. They darken the snow
-// beneath, so they read the same in sun and shade. A ring of quads, so the
-// oldest track gives way to the newest.
 // A small turntable of your rider for the Your rider screen. It has its own
 // renderer, so it works from the main menu before any mountain is loaded;
 // stop() frees it when the screen closes.
@@ -87,7 +79,8 @@ export function riderPreview(canvas){
   const sun=new T.DirectionalLight(0xfff1de,2.4);sun.position.set(-2,4,3);
   scene.add(sun,new T.HemisphereLight(0xc6deff,0xd3deff,1.7));
   camera.position.set(0,1.25,4.3);camera.lookAt(0,.78,0);
-  let rider=null, frame=0, alive=true, shown=null;
+  let rider=null, frame=0, alive=true, shown=null, shine;
+  scene.environmentIntensity=.62;
   const draw=t=>{
     if(!alive)return;
     const w=canvas.clientWidth||240, h=canvas.clientHeight||200;
@@ -102,14 +95,19 @@ export function riderPreview(canvas){
       shown=[board,look];
       if(!kit.ready)loadKit().then(ok=>{if(ok&&alive&&shown[0]===board&&shown[1]===look)this.show(board,look);});
       if(rider){scene.remove(rider.group);release(rider.group);}
+      if(kit.ready)scene.environment=(shine ||= reflections(renderer)).texture;
       rider=createRider(board,look.jacket,look);
       rider.pose({speed:8,time:.6,turn:.35});
       scene.add(rider.group);
     },
-    stop(){if(!alive)return;alive=false;cancelAnimationFrame(frame);renderer.dispose();renderer.forceContextLoss?.();}
+    stop(){if(!alive)return;alive=false;cancelAnimationFrame(frame);shine?.dispose();renderer.dispose();renderer.forceContextLoss?.();}
   };
 }
 
+// Tracks pressed into the snow behind free riders: two grooves for skis, one
+// wide one for a board, deeper and darker in powder. They darken the snow
+// beneath, so they read the same in sun and shade. A ring of quads, so the
+// oldest track gives way to the newest.
 export const TRACK={segments:1600,step:.7,gap:3};
 export function tracks(scene){
   const {segments}=TRACK, quads=segments*2;
@@ -122,6 +120,16 @@ export function tracks(scene){
   const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({vertexColors:true,transparent:true,blending:T.MultiplyBlending,fog:false,depthWrite:false,
     polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4}));
   mesh.frustumCulled=false;
+  // Vertex pairs span each groove from lip to lip. The packed centre is
+  // shallower than the cuts at the edges, which fade into untouched snow.
+  mesh.material.onBeforeCompile=shader=>{
+    shader.vertexShader='varying float across;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\n across=float(gl_VertexID % 2)*2.-1.;');
+    shader.fragmentShader='varying float across;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+      float edge=abs(across);
+      float groove=(.44+.56*smoothstep(.35,.68,edge))*(1.-smoothstep(.68,1.,edge));
+      diffuseColor.rgb=mix(vec3(1.),diffuseColor.rgb,groove);`);
+  };
   mesh.renderOrder=1;
   scene.add(mesh);
   let last=null, next=0;
@@ -142,7 +150,16 @@ export function tracks(scene){
       if(!line){positions.fill(0,q*12,q*12+12);continue;}
       const [off,half]=line;
       let k=q*12;
-      for(const [px,pz] of [[last.x,last.z],[x,z]])for(const side of [-1,1]){
+      // Reuse both endpoints of the previous cut so turns cannot open
+      // triangular gaps or double the darkening at segment joins.
+      const join=last.board===run.board && last.slot!==undefined;
+      if(join){
+        const prev=last.slot*24+l*12+6;
+        positions.copyWithin(k,prev,prev+6);
+        colors.copyWithin(k,prev,prev+6);
+        k+=6;
+      }
+      for(const {x:px,z:pz} of join?[run]:[last,run])for(const side of [-1,1]){
         const u=px+nx*(off+side*half), v=pz+nz*(off+side*half);
         positions[k]=u;positions[k+1]=(c.surface||c.ground)(u,v)+.03;positions[k+2]=v;
         colors.set(shade,k);
@@ -155,8 +172,8 @@ export function tracks(scene){
       attr.addUpdateRange(next*24,24);
       attr.needsUpdate=true;
     }
+    last={x,z,board:run.board,slot:next};
     next=(next+1)%segments;
-    last={x,z};
   };
 }
 
@@ -305,23 +322,24 @@ export class View {
     this.dispose();
     const scene=this.scene=new T.Scene();
     if(kit.ready){
-      scene.environment=this.shine ||= reflections(this.renderer);
-      scene.environmentIntensity=.5;
+      scene.environment=(this.shine ||= reflections(this.renderer)).texture;
+      scene.environmentIntensity=.64;
     }
-    scene.fog=new T.FogExp2(c.forest?0xe0c3cd:0xbad7f6,c.free?(phone?.000185:.000138):.0068);
+    scene.fog=new T.FogExp2(c.forest?0xb7bdd6:0xa8c6e7,c.free?(phone?.00016:.000123):.0068);
     this.camera.far=c.free?(phone?12500:14000):360;
     this.pass=speedPass(this.renderer);
-    this.lightOffset=c.forest?new T.Vector3(72,38,-36):new T.Vector3(-64,57,32);
+    this.lightOffset=c.forest?new T.Vector3(72,38,-36):new T.Vector3(-64,49,-32);
     this.noise=c.free?atmosphere(scene,this.lightOffset,c.forest):null;
     this.mountain=c.free?buildTerrain(c,scene,this.noise,this.lightOffset):buildMountain(c,scene);
-    const sun=this.sun=new T.DirectionalLight(c.forest?0xffcca2:0xfff1de,c.forest?3.5:2.55);
+    const sun=this.sun=new T.DirectionalLight(c.forest?0xffc88c:0xffedce,c.forest?4.12:3.34);
     sun.castShadow=true;
-    sun.shadow.mapSize.set(1536,1536);
+    const resolution=phone?1536:2048;
+    sun.shadow.mapSize.set(resolution,resolution);
     Object.assign(sun.shadow.camera,{left:-43,right:43,top:43,bottom:-43,near:.1,far:190});
     sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.normalBias=.035;
-    sun.shadow.bias=-.00015;
-    scene.add(sun,sun.target,new T.HemisphereLight(c.forest?0xb9c9ff:0xc6deff,0xd3deff,1.66));
+    sun.shadow.normalBias=.021;
+    sun.shadow.bias=-.000075;
+    scene.add(sun,sun.target,new T.HemisphereLight(c.forest?0xabbfff:0xb5d2ff,0xdbebff,1.28));
     this.pivot=new T.Group();
     this.rider=null;   // a new scene gets a new rider
     this.dress(board,look);
@@ -454,7 +472,9 @@ export class View {
       }else{
         const py=max(ground+.94,y+rise-Math.tan(this.camPitch)*back+this.camJump+hum-dip);
         camera.position.set(px,py,pz);
-        const aim=y+rise*.66+this.camJump*1.14-dip;
+        // Keep the skyline in frame on steep descents without raising the camera.
+        const skyline=run.free?T.MathUtils.smoothstep(-this.camPitch,.12,.58):0;
+        const aim=y+rise*.66+this.camJump*1.14-dip+back*.105*skyline;
         camera.rotation.set(atan2(aim-py,back),-this.camYaw,-this.lean,'YXZ');
       }
     }
@@ -476,7 +496,7 @@ export class View {
       release(this.rider.group);
     }
     this.rider=createRider(board,look.jacket,look);
-    this.rider.group.traverse(o=>{ if(o.isMesh) o.castShadow=true; });
+    this.rider.group.traverse(o=>{ if(o.isMesh) o.castShadow=o.receiveShadow=true; });
     this.contact=snowContact(board);
     this.rider.group.add(this.contact);
     this.rider.group.position.y=-.83;

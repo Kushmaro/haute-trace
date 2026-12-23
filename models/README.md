@@ -1,6 +1,6 @@
 # 3D models
 
-The skier, snowboarder, trees, rocks, buildings, lifts, snow and distant mountains are made in Blender 5.3 from the Python scripts in `src/`. `build.sh` runs them and packs the result into `dist/models`, which is all the game loads (about 14 MB).
+The skier, snowboarder, trees, rocks, buildings, lifts, snow and distant mountains are made in Blender 5.3 from the Python scripts in `src/`. `build.sh` runs them and packs the result into `dist/models`, which is all the game loads (about 15 MB).
 
 ```sh
 models/build.sh            # everything
@@ -9,6 +9,12 @@ models/build.sh pack       # only repack
 ```
 
 The groups are `riders`, `rocks`, `trees`, `buildings`, `lifts`, `spray` and `panorama`. The script needs Node.js and Blender. Set `BLENDER` if Blender isn't in `/Applications`.
+
+## Inspect the models
+
+Open `blend/rider_ski.blend`, `blend/rider_board.blend`, `blend/trees.blend` or `blend/lifts.blend` in Blender. Each opens with one full-detail mesh visible. In the Outliner, hide that mesh with the eye icon and show another, such as `station`, `chair_6` or `fir`. Select it and press Numpad . to frame it. Use Material Preview to see the jacket colours, lens coating and cut-out branches. For poses, show the rider’s `rig` and switch to Pose Mode.
+
+The meshes share the same origin. The game packer exports all levels of detail, including hidden meshes. Keep the `tex/` directory beside `blend/` so Blender can find the linked maps.
 
 ## Change something
 
@@ -22,7 +28,7 @@ The groups are `riders`, `rocks`, `trees`, `buildings`, `lifts`, `spray` and `pa
 | Rocks | `rocks.py` | `rocks` | `dist/landscape.js` |
 | Trees | `trees.py` | `trees` | `dist/landscape.js` |
 | Buildings | `tiles.py`, `build.py`, `hotels.py` | `buildings` | `dist/landscape.js`, `dist/facade.js` |
-| Lifts | `lifts.py` | `lifts` | `dist/lifts.js` |
+| Lifts and stations | `lifts.py`, `terminal.py` | `lifts` | `dist/lifts.js` |
 | Snow and cliffs | `tiles.py` | textures only | `dist/alpine.js` |
 | Spray | `spray.py` | textures only | `dist/view.js` |
 | Distant ranges | `panorama.py` | textures only | `dist/alpine.js` |

@@ -137,7 +137,26 @@ def camera(eye,target,lens=50,ortho=None):
     bpy.context.scene.camera=o; return o
 def render(path):
     s=bpy.context.scene; s.render.filepath=path; t=time.time(); bpy.ops.render.render(write_still=True); print('RENDER',path,round(time.time()-t,1),'s',flush=True)
-def save(name): bpy.ops.wm.save_as_mainfile(filepath=out('blend',name+'.blend'),compress=True)
+def save(name):
+    # All variants share the game origin. Open the library with one complete
+    # model in view. The Outliner's eye switches between meshes without
+    # moving their origins or disabling them for rendering and export.
+    primary={'lifts':'gondola','trees':'pine','rider_ski':'rider_ski','rider_board':'rider_board'}.get(name)
+    if primary:
+        focus=bpy.data.objects[primary]
+        active(focus)
+        for ob in bpy.context.scene.objects: ob.hide_set(ob!=focus)
+        for area in bpy.context.screen.areas:
+            if area.type=='VIEW_3D':
+                view=area.spaces.active
+                view.region_3d.view_distance=max(focus.dimensions)*2.
+                view.region_3d.view_location=sum((Vector(c) for c in focus.bound_box),Vector())/8
+                view.overlay.show_floor=False
+                view.overlay.show_axis_x=view.overlay.show_axis_y=False
+                view.shading.color_type='VERTEX' if name=='lifts' else 'TEXTURE'
+    bpy.ops.wm.save_as_mainfile(filepath=out('blend',name+'.blend'),compress=True)
+    if primary:
+        for ob in bpy.context.scene.objects: ob.hide_set(False)
 def export(name,obs):
     active(*obs); bpy.ops.export_scene.gltf(filepath=out('glb',name+'.glb'),export_format='GLB',use_selection=True,export_yup=True,export_apply=True,export_animations=False,
         export_image_format='AUTO',export_vertex_color='ACTIVE')

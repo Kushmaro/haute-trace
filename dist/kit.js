@@ -104,11 +104,11 @@ function makeMaterials(m){
     RockFar:lambert({vertexColors:true}),
     Buildings:lambert({map:m.buildings_color,alphaMap:m.buildings_color_alpha,alphaTest:.5,normalMap:m.buildings_normal,normalScale:relief(.9),vertexColors:true}),
     LiftPaint:lambert({vertexColors:true}),
-    LiftGlass:new T.MeshStandardMaterial({vertexColors:true,roughness:.12,metalness:.35}),
+    LiftGlass:new T.MeshStandardMaterial({vertexColors:true,roughness:.12,metalness:.45,envMapIntensity:1.25}),
   };
   for(const kind of ['ski','board']){
     const p='rider_'+kind, make=()=>new T.MeshStandardMaterial({map:m[p+'_color'],normalMap:m[p+'_normal'],normalScale:relief(1),
-      roughnessMap:m[p+'_orm'],metalnessMap:m[p+'_orm'],roughness:1,metalness:.8,envMapIntensity:.45});
+      roughnessMap:m[p+'_orm'],metalnessMap:m[p+'_orm'],roughness:1,metalness:1,envMapIntensity:1.04});
     all[p]=make();
     all[p+'_jacket']=make();
   }

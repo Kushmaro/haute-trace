@@ -6,7 +6,7 @@ DST=os.path.join(ROOT,'..','dist','models'); os.makedirs(DST,exist_ok=True)
 used={}     # which texels each unwrapped model really covers
 def glb(name):
     bpy.ops.wm.open_mainfile(filepath=out('blend',name+'.blend')); obs=[o for o in bpy.data.objects if o.type in('MESH','ARMATURE')]
-    for o in obs: o.hide_render=False
+    for o in obs: o.hide_render=False; o.hide_set(False)
     active(*obs); p=os.path.join(DST,name+'.glb')
     bpy.ops.export_scene.gltf(filepath=p,export_format='GLB',use_selection=True,export_yup=True,export_apply=True,export_animations=False,export_image_format='NONE',export_vertex_color='ACTIVE')
     print('PACK',name,os.path.getsize(p)//1024,'KB',flush=True)

@@ -1,7 +1,7 @@
 import * as T from './vendor/three.module.js';
 import { makeScenery } from './scenery.js';
 import { alpineSnow, reliefShadows } from './alpine.js';
-import { createLandscape, phone } from './landscape.js';
+import { createLandscape, phone, snowShade } from './landscape.js';
 import { buildLifts } from './lifts.js';
 import { createVenues, labelSprite } from './venue-view.js';
 import { colors, residences } from './atlas.js';
@@ -20,7 +20,7 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
   const tints=new Float32Array(n*rows*3), normals=new Float32Array(n*rows*3);
   const piste=new Float32Array(n*rows*4);
   const faces=new Uint16Array((n-1)*(rows-1)*6);
-  const snow=new T.Color(0xf8fbff), shade=new T.Color(0x92b5d7), blue=new T.Color(0x6a8ebb);
+  const snow=new T.Color(0xf8fbff), shade=new T.Color(0xb6cde3), blue=new T.Color(0x759bc9);
   const tint=new T.Color(), height=world.ground, near=!horizon&&step<20;
   // Loose snow above the elevation model (groomed pistes sit lower). Far tiles
   // sample it at their 20 m vertices; near tiles everywhere, except along their
@@ -68,8 +68,8 @@ function terrainTile(world,shadeAt,left,top,step,edge=-1){
       }
       if(powder>.2 && world.area(x,z))powder=.10;
     }
-    piste[4*k+3]=world.water(x,z)?-1:clamp((.89-inv)*3.1+noise*.34,0,1)*powder*1.4;
-    tint.copy(snow).lerp(shade,powder*.83).lerp(blue,shadeAt(x,z,y)*.72).toArray(tints,k*3);
+    piste[4*k+3]=world.water(x,z)?-1:clamp((.91-inv)*3.3+noise*.27,0,1)*powder*1.46;
+    tint.copy(snow).lerp(shade,powder*.61).lerp(blue,shadeAt(x,z,y)*.83).toArray(tints,k*3);
     if(i<n-1 && j<rows-1){
       faces[f++]=k;faces[f++]=k+n;faces[f++]=k+1;
       faces[f++]=k+1;faces[f++]=k+n;faces[f++]=k+n+1;
@@ -114,10 +114,10 @@ function markers(world,scene){
       s+=len;
     }
   }
-  const poles=new T.InstancedMesh(new T.CylinderGeometry(.065,.065,2.4,6),new T.MeshBasicMaterial(),points.length);
-  const bands=new T.InstancedMesh(new T.CylinderGeometry(.069,.069,.22,6),new T.MeshBasicMaterial({color:0xffffff}),points.length);
+  const poles=new T.InstancedMesh(new T.CylinderGeometry(.045,.054,2.4,8),new T.MeshLambertMaterial(),points.length);
+  const bands=new T.InstancedMesh(new T.CylinderGeometry(.049,.05,.22,8),new T.MeshLambertMaterial({color:0xffffff}),points.length);
   // French marking: the poles on the right-hand edge, looking downhill, have an orange top.
-  const caps=new T.InstancedMesh(new T.CylinderGeometry(.071,.071,.32,6),new T.MeshBasicMaterial({color:0xff6a00}),points.length);
+  const caps=new T.InstancedMesh(new T.CylinderGeometry(.048,.049,.32,8),new T.MeshLambertMaterial({color:0xff6a00}),points.length);
   poles.frustumCulled=bands.frustumCulled=caps.frustumCulled=false;
   poles.castShadow=true;
   scene.add(poles,bands,caps);
@@ -130,10 +130,19 @@ function markers(world,scene){
     ctx.fillStyle='white';ctx.fillRect(0,0,512,96);
     ctx.fillStyle=colors[piste.level];ctx.fillRect(5,5,502,86);
     ctx.textAlign='center';ctx.fillStyle='white';ctx.font='58px Anton, sans-serif';
-    ctx.fillText(piste.name.toUpperCase(),256,71,460);
+    ctx.fillText(piste.name.toUpperCase(),256,71,454);
+    ctx.fillStyle='#ced6da';
+    for(const x of [15,497])for(const y of [16,80]){
+      ctx.beginPath();ctx.arc(x,y,3,0,Math.PI*2);ctx.fill();
+    }
     const map=new T.CanvasTexture(canvas);
     map.colorSpace=T.SRGBColorSpace;
-    const mesh=new T.Mesh(new T.PlaneGeometry(4,.75),new T.MeshBasicMaterial({map}));
+    map.anisotropy=4;
+    const mesh=new T.Mesh(new T.BoxGeometry(3.24,.62,.06),new T.MeshLambertMaterial({color:0x9caab2}));
+    mesh.castShadow=true;
+    const face=new T.Mesh(new T.PlaneGeometry(3.2,.6),new T.MeshLambertMaterial({map,emissiveMap:map,emissive:0x767676}));
+    face.position.z=.031;
+    mesh.add(face);
     scene.add(mesh);labels.set(piste,mesh);
     return mesh;
   }
@@ -153,7 +162,7 @@ function markers(world,scene){
       if(p.right)caps.setMatrixAt(m++,matrix.makeTranslation(p.x,p.y+1.99,p.z));
       if(p.sign && d<135**2){
         const mesh=label(p.piste);
-        mesh.position.set(p.x,p.y+2.35,p.z);
+        mesh.position.set(p.x-.08*sin(p.yaw),p.y+2.28,p.z+.08*cos(p.yaw));
         mesh.rotation.y=-p.yaw;mesh.visible=true;
       }
     }
@@ -165,8 +174,8 @@ function markers(world,scene){
 
 // The real terrain parks, drawn at 1 m along and 1.5 m across so kickers,
 // rollers and banked turns keep their shape. One mesh per park.
-function parks(world,scene,noise){
-  const surface=alpineSnow(noise);
+function parks(world,scene,noise,shade){
+  const surface=alpineSnow(noise,shade);
   surface.polygonOffset=true;surface.polygonOffsetFactor=-1;surface.polygonOffsetUnits=-2;
   for(const piste of world.parks||[]){
     const {points:p,at,length,width}=piste, w=width+2, cols=Math.ceil(2*w/1.5)+1, rows=Math.floor(length)+1;
@@ -201,10 +210,11 @@ function parks(world,scene,noise){
 }
 
 export function buildTerrain(world,scene,noise,light){
-  const models=makeScenery(),land=createLandscape(world,scene,models);
+  const shade=snowShade(light), models=makeScenery(),land=createLandscape(world,scene,models,shade);
   const lifts=buildLifts(world,scene,models), posts=markers(world,scene), venues=createVenues(world,scene);
-  const tiles=new Map(), material=alpineSnow(noise), shadeAt=reliefShadows(world,light);
-  parks(world,scene,noise);
+  const tiles=new Map(), material=alpineSnow(noise,shade), shadeAt=reliefShadows(world,light);
+  material.addEventListener('dispose',()=>shade.map.dispose());
+  parks(world,scene,noise,shade);
   let ix,iz;
   function refresh(){
     const keep=new Set();

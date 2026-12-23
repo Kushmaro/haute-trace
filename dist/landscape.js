@@ -103,7 +103,41 @@ function makeLooks(models,material) {
 // The same spot always shows the same look.
 const vary=(x,z)=>Math.abs(Math.sin(x*12.9898+z*78.233)*43758.5453)%1;
 
-export function createLandscape(world,scene,models) {
+// Soft shelter beneath rocks and trees, and diffuse shadows beyond the
+// camera's sharp shadow map. Rasterize only when we repopulate the landscape.
+// One texel per metre, snapped to the world so shadows stay put as we ski.
+export function snowShade(light){
+  const size=512, pixels=new Uint8Array(size*size), origin=new T.Vector2();
+  const map=new T.DataTexture(pixels,size,size,T.RedFormat);
+  map.magFilter=map.minFilter=T.LinearFilter;
+  const length=Math.hypot(light.x,light.z), u=-light.x/length, v=-light.z/length;
+  return {
+    map,origin,
+    clear(x,z){
+      pixels.fill(0);
+      origin.set(Math.floor(x)-size/2,Math.floor(z)-size/2);
+      map.needsUpdate=true;
+    },
+    stamp(p,d){
+      const tree=p.kind==='pine'||p.kind==='fir';
+      const radius=p.scale*(tree?2.45:p.kind==='rock'?1.5:2.6);
+      const reach=tree?Math.min(23,p.scale*5*length/light.y)*T.MathUtils.smoothstep(d,32**2,65**2):0;
+      const x=p.x-origin.x-.5,z=p.z-origin.y-.5;
+      const left=Math.max(0,Math.floor(x-radius+Math.min(0,reach*u)));
+      const right=Math.min(size-1,x+radius+Math.max(0,reach*u));
+      const top=Math.max(0,Math.floor(z-radius+Math.min(0,reach*v)));
+      const bottom=Math.min(size-1,z+radius+Math.max(0,reach*v));
+      for(let j=top;j<=bottom;j++)for(let i=left;i<=right;i++){
+        const a=i-x,b=j-z, along=a*u+b*v, across=a*v-b*u;
+        const t=Math.max(0,Math.min(along,reach));
+        const r2=((along-t)**2+across**2)/radius**2;
+        if(r2<1)pixels[j*size+i]=Math.max(pixels[j*size+i],(1-r2)*(1-.55*t/(1+reach))*255);
+      }
+    },
+  };
+}
+
+export function createLandscape(world,scene,models,shade) {
   const material=new T.MeshLambertMaterial({vertexColors:true});
   const batches={}, matrix=new T.Matrix4();
   const budgets=phone?{pine:[140,860,3500],fir:[182,1120,4400],rock:[110,390,310],
@@ -207,6 +241,7 @@ export function createLandscape(world,scene,models) {
     lastX=x;
     lastZ=z;
     nearby.length=0;
+    shade.clear(x,z);
     for(const mesh of meshes) mesh.count=0;
     dress(x,z,jumped);
 
@@ -257,6 +292,7 @@ export function createLandscape(world,scene,models) {
         const lean=cliff?.22*Math.cos(p.z):0;
         matrix.set(c,0,s,p.x, lean*c,p.scale*height,-lean*s,p.y-.08, -s,0,c,p.z, 0,0,0,1);
         mesh.setMatrixAt(mesh.count++,matrix);
+        if(d<254**2)shade.stamp(p,d);
         if(d<p.close) nearby.push(p);
       }
     }
