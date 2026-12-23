@@ -33,6 +33,7 @@ export function readControls(keys,pads){
     tuck:!!(down('W')||!usingArrows&&y<0),
     brake:!!(down('S')||!usingArrows&&y>0),
     jump:keys.has('Space'),flip:down('Back')-down('Front'),
+    boost:keys.has('Boost'),carve:keys.has('Carve'),
     trickDir:pads.Trick || (trick?dir:''),
     grabDir:pads.Grab || (grab?dir:''),
     grab
@@ -92,6 +93,7 @@ export class RiderMotion {
     this.vy=v-grade*this.flightSpeed;
     this.air=height+.01;
     this.charge=this.airTime=this.grab=this.spin=this.flip=this.rotationTime=this.grip=this.cork=0;
+    this.natural=false;
     this.signal('jump');
   }
 
@@ -138,7 +140,8 @@ export class RiderMotion {
       const points=150*count*count+(this.trickDir.startsWith('up-')?150:0);
       this.score+=points;
       this.signal('trick',this.moveName+'  +'+points);
-    }else this.signal('land');
+    }else if(!this.natural||this.airTime>.3)this.signal('land');
+    this.natural=false;
     this.clearMoves();
   }
 }

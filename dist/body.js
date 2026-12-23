@@ -14,18 +14,19 @@ function frame(rig,out){
   out.turn.copy(qt);
   head.updateMatrix();
   out.head.multiplyMatrices(out.torso,head.matrix);
-  limbs.forEach(({gear,thigh,shin,sleeve,glove,pole},i)=>{
+  limbs.forEach(({gear,boot,thigh,shin,sleeve,glove,pole},i)=>{
     const g=i?1:-1, o=out[sides[i]];
     o.hip.set(.109*g,0,0).applyQuaternion(qt).add(torso.position);
     o.shoulder.set(.218*g,.437,0).applyQuaternion(qt).add(torso.position);
     o.knee.copy(thigh.position);o.ankle.copy(shin.position);
     o.elbow.copy(sleeve.position);o.hand.copy(glove.position);
     o.gear.compose(gear.position,gear.quaternion,gear.scale);
+    if(boot){boot.updateMatrix();o.boot.copy(boot.matrix);}
     if(pole)o.pole.set(0,1,0).applyQuaternion(pole.quaternion);
   });
   return out;
 }
-const limb=()=>({hip:V(),shoulder:V(),knee:V(),ankle:V(),elbow:V(),hand:V(),pole:V(),gear:new T.Matrix4()});
+const limb=()=>({hip:V(),shoulder:V(),knee:V(),ankle:V(),elbow:V(),hand:V(),pole:V(),gear:new T.Matrix4(),boot:new T.Matrix4()});
 const blank=()=>({torso:new T.Matrix4(),head:new T.Matrix4(),turn:Q(),L:limb(),R:limb()});
 
 const a=V(),b=V(),c=V(),d=V(),e=V(),one=new T.Vector3(1,1,1),swing=Q(),rot=Q(),q=Q(),q2=Q(),m=new T.Matrix4();
@@ -65,6 +66,8 @@ export function setRest(rig){
 }
 export const hasRest=()=>!!rest;
 
+// The back boot in its binding, as rider.js mounts it.
+const strapped=new T.Matrix4().makeRotationY(-Math.PI/2-.24).setPosition(0,0,.29);
 const now=blank(), k0=V(), k1=V(), axis=V();
 function skin(rig,bones,board){
   const B=frame(rig,now), A=rest;
@@ -95,7 +98,11 @@ function skin(rig,bones,board){
     aim(q2,q,o.knee,o.ankle,n.knee,n.ankle);
     span(bones['shin'+s],q2,o.knee,n.knee,o.ankle,n.ankle);
 
-    if(board)bones['gear'+s].copy(n.gear);
+    if(board){
+      // The front bone carries the deck. The back one is that boot, which steps out to push.
+      bones['gear'+s].copy(n.gear);
+      if(s==='R')bones.gearR.multiply(n.boot).multiply(m.copy(strapped).invert());
+    }
     else{
       bones['gear'+s].multiplyMatrices(n.gear,o.gearInverse);
       about(bones['pole'+s],q.setFromUnitVectors(o.pole,n.pole),o.hand,n.hand);
@@ -129,15 +136,42 @@ function jacketMaterial(kind,color){
   return jackets.get(key);
 }
 
+// Pants, helmet and deck share one texture. A mask says how much of each texel
+// belongs to which, so a picked colour replaces the sculpted one and keeps its shading.
+const sculpted={pants:0x1c2b46,helmet:0xf3efe4,deck:0xf0561f};
+const outfits=new Map();
+function outfitMaterial(kind,look){
+  const parts=Object.keys(sculpted), key=kind+parts.map(p=>look[p]);
+  if(parts.every(p=>look[p]===undefined))return kit.materials[kind];
+  if(!outfits.has(key)){
+    const material=kit.materials[kind].clone(), tint={value:kit.maps[kind+'_tint']};
+    const change={value:parts.map(p=>{
+      const from=new T.Color(sculpted[p]), to=new T.Color(look[p]??sculpted[p]);
+      return new T.Vector3(to.r-from.r,to.g-from.g,to.b-from.b);
+    })};
+    material.onBeforeCompile=shader=>{
+      Object.assign(shader.uniforms,{tint,change});
+      shader.fragmentShader='uniform sampler2D tint;uniform vec3 change[3];\n'+shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+        { vec3 part=texture2D(tint,vMapUv).rgb;
+          diffuseColor.rgb=max(vec3(0.),diffuseColor.rgb+part.r*change[0]+part.g*change[1]+part.b*change[2]); }`);
+    };
+    material.customProgramCacheKey=()=>'outfit';
+    material.userData.kit=true;
+    outfits.set(key,material);
+  }
+  return outfits.get(key);
+}
+
+const frozen=new Map();
 const identity=new T.Matrix4(), bounds=new T.Sphere(new T.Vector3(0,.8,0),2.3);
-export function createBody(board,jacket){
+export function createBody(board,look){
   const kind=board?'rider_board':'rider_ski', joints=kit.joints[kind], bones={};
   const skeleton=new T.Skeleton(joints.map(name=>{
     const bone=new T.Bone();
     bones[name]=bone.matrixWorld;
     return bone;
   }),joints.map(()=>identity));
-  const group=new T.Group(), materials=[jacketMaterial(kind,jacket),kit.materials[kind]];
+  const group=new T.Group(), rest=outfitMaterial(kind,look), materials=[jacketMaterial(kind,look.jacket),rest];
   const add=(geometry,material)=>{
     const mesh=new T.SkinnedMesh(geometry,material);
     mesh.bindMode=T.DetachedBindMode;
@@ -148,13 +182,13 @@ export function createBody(board,jacket){
     return mesh;
   };
   const levels=['','_lod1','_lod2'].map(l=>add(kit.meshes[kind+l].geometry,materials));
-  const gear=add(equipment(kind,levels[0].geometry,joints),kit.materials[kind]);
+  const gear=add(equipment(kind,levels[0].geometry,joints),rest);
   let level=0;
   levels[0].visible=true;
   return {
     group,
     update:rig=>skin(rig,bones,board),
-    paint(color){const m=jacketMaterial(kind,color);for(const mesh of levels)mesh.material=[m,kit.materials[kind]];},
+    paint(color){const m=jacketMaterial(kind,color);for(const mesh of levels)mesh.material=[m,rest];},
     lod(distance){
       const next=distance<13?0:distance<42?1:2;
       if(next===level)return;
@@ -162,5 +196,30 @@ export function createBody(board,jacket){
       levels[level=next].visible=true;
     },
     show(body,skis){levels[level].visible=body;gear.visible=!body&&skis;},
+    // The current pose as a plain mesh, kept for every later call.
+    freeze(l){
+      const key=kind+l, mesh=levels[l];
+      if(!frozen.has(key)){
+        const {position,normal,skinIndex,skinWeight}=mesh.geometry.attributes, count=position.count;
+        const geometry=new T.BufferGeometry(), p=new Float32Array(count*3), n=new Float32Array(count*3), blend=new T.Matrix4();
+        for(let i=0;i<count;i++){
+          blend.elements.fill(0);
+          for(let k=0;k<4;k++){
+            const w=skinWeight.getComponent(i,k), from=skeleton.bones[skinIndex.getComponent(i,k)].matrixWorld.elements;
+            if(w)for(let j=0;j<16;j++)blend.elements[j]+=w*from[j];
+          }
+          a.fromBufferAttribute(position,i).applyMatrix4(blend).toArray(p,i*3);
+          a.fromBufferAttribute(normal,i).transformDirection(blend).toArray(n,i*3);
+        }
+        geometry.setAttribute('position',new T.BufferAttribute(p,3));
+        geometry.setAttribute('normal',new T.BufferAttribute(n,3));
+        geometry.setAttribute('uv',mesh.geometry.attributes.uv);
+        geometry.setIndex(mesh.geometry.index);
+        for(const {start,count,materialIndex} of mesh.geometry.groups)geometry.addGroup(start,count,materialIndex);
+        geometry.userData.kit=true;
+        frozen.set(key,geometry);
+      }
+      return {geometry:frozen.get(key),material:materials};
+    },
   };
 }

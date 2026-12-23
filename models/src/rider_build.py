@@ -36,7 +36,7 @@ def reg(n,ob,target,wf):
     hi[n]=ob; l=dup(ob,n+'_lo'); decimate(l,target) if target else None; lo[n]=l; W[n]=wf
 for n,t,wf in(('jacket',5200,wj),('pants',4000,wp)):
     z=np.load(out('blend','hi_'+n+'.npz')); reg(n,mesh(n,z['v'],z['f']),t,wf)
-bone=lambda n:'head' if n in('helmet','face','frame','lens','gstrap','buff') else 'torso' if n in('pack','straps') else 'hand'+n[-1] if n.startswith('glove') else 'gear'+n[-1]
+bone=lambda n:'head' if n in('helmet','face','frame','lens','gstrap','buff') else 'torso' if n in('pack','straps') else 'hand'+n[-1] if n.startswith('glove') else 'gearL' if n.startswith('sbind') else 'gear'+n[-1]     # both snowboard bindings stay on the deck when the back boot steps out
 for n,d in P.items():
     if n.startswith(('sboot','sbind'))!=bd and n.startswith(('boot','bind','sboot','sbind')): continue
     reg(n,sdfmesh(n,d['f'],*d['b'],d['vox'],1),d['low'],one(n,bone(n)))
@@ -77,6 +77,7 @@ else:
     np.savez(cache,key=key,nrm=nrm.astype(np.float16),ao=ao.astype(np.float16)); print('ao',round(time.time()-T0,1),flush=True)
 
 # ---- paint every texel from its position on the rider
+tint=np.zeros((R,R,3),np.float32)      # how much of each texel is pants, helmet or deck colour, so the game can swap it
 col=np.zeros((R,R,3),np.float32)+.5; rough=np.full((R,R),.8,np.float32); metal=np.zeros((R,R),np.float32); hgt=np.zeros((R,R),np.float32)
 C=lambda h:srgb(h).astype(np.float32)
 navy,char,black,orange,cyan,cream,steel=map(C,(0x1c2b46,0x272d36,0x101318,0xf0561f,0x2bb3c4,0xf3efe4,0x9aa4ad))
@@ -86,7 +87,7 @@ def seam(c,h,d,w=.0028,dark=.55):
     m=line(d,w); st=line(np.abs(d)-.0055,.0011); return c*(1-dark*m[:,None])*(1-.25*st[:,None]),h-.0016*m+0*st
 def weave(p,s=900): return .0
 for i,n in enumerate(names):
-    m=ids==i; p=posn[m].astype(np.float64); N=len(p); h=np.zeros(N); me=np.zeros(N); f=vnoise(p*30,i)*.5+vnoise(p*90,i+9)*.3
+    m=ids==i; p=posn[m].astype(np.float64); N=len(p); h=np.zeros(N); me=np.zeros(N); own=np.zeros((N,3)); f=vnoise(p*30,i)*.5+vnoise(p*90,i+9)*.3
     b=n.rstrip('LR'); s=n[-1] if n[-1] in 'LR' else 'L'; q=xf(p,T); x=np.abs(q[:,0]); c=np.tile(cream,(N,1)).astype(float); r=np.full(N,.8)
     if n=='jacket':
         c=np.full((N,3),.93); r[:]=.72
@@ -104,18 +105,18 @@ for i,n in enumerate(names):
         pk=fr&(np.abs(x-.115-.35*(q[:,1]-.09))<.004)&(np.abs(q[:,1]-.10)<.055); c[pk]=.04
         r[c[:,0]<.1]=.86
     elif n=='pants':
-        c[:]=navy
+        c[:]=navy; fixed=np.zeros(N,bool)
         for k in S:
             sel=(q[:,0]*sg[k]>0); a=(p-knee[k])@unit(ank[k]-knee[k]); z=p[:,2]-knee[k][2]; sx=(p[:,0]-knee[k][0])*sg[k]
             patch=sel&(np.abs(a-.0)<.115)&(z<.03); c[patch]=char*.8; r[patch]=.9
             e=np.where(sel&(z<.05),np.maximum(np.abs(a)-.115,z-.03),9); c,h=seam(c,h,e)
             zipm=sel&(np.abs(z-.02-.0*a)<.0045)&(sx>.03); c[zipm]=orange; h[zipm]+=.001
             c,h=seam(c,h,np.where(sel&(sx>.03),np.abs(z-.02)-.010,9)); cu=sel&(a>.335); c[cu]=char*.6
-            c,h=seam(c,h,np.where(sel,a-.335,9))
-        c*=(1+.10*f)[:,None]
+            c,h=seam(c,h,np.where(sel,a-.335,9)); fixed|=patch|zipm|cu
+        c*=(1+.10*f)[:,None]; own[:,0]=np.where(fixed,0,c[:,2]/navy[2])
     elif b=='helmet':
         q=xf(p,H); X=np.abs(q[:,0]); r[:]=.32; c[X<.026]=navy; c[(X>.026)&(X<.031)]=orange; pad=(q[:,1]<-.045); c[pad]=char*.7; r[pad]=.8
-        ins=shell(q)<-.008; c[ins]=black; r[ins]=.9; h-=.0012*line(X-.026,.0014)
+        ins=shell(q)<-.008; c[ins]=black; r[ins]=.9; h-=.0012*line(X-.026,.0014); own[:,1]=(c==cream).all(1)
     elif b=='face': c[:]=C(0xc98f70); r[:]=.6
     elif b=='frame': c[:]=C(0x14171c); r[:]=.45; 
     elif b=='lens':
@@ -157,11 +158,11 @@ for i,n in enumerate(names):
             c[:]=navy; d=tt+X*(1.3 if s=='R' else -1.3)
             c[(d>.10)&(d<.125)]=cream; c[(d>.135)&(d<.30)]=orange; c[(d>.31)&(d<.325)]=cyan; c[(d>.70)&(d<.715)]=cream; c[(d>.725)&(d<.80)]=cyan; c[(d>.81)&(d<.90)]=orange
             c[under]=C(0x15181e); ch=under&(np.abs(((tt*1.9+np.abs(X)*1.0)*3)%1-.5)<.14); c[ch]=cream
-        c[edge]=steel; me[edge]=1; r[edge]=.3
+        c[edge]=steel; me[edge]=1; r[edge]=.3; own[:,2]=np.isclose(c,orange).all(1)
     elif b=='pole':
         y=xf(p-0,mat(np.linalg.qr(np.eye(3))[0],np.zeros(3)))[:,1]*0; A=unit(M['pole'+s][:3,1]); y=(p-pos('pole'+s))@A; c[:]=C(0xd7dde2); r[:]=.3; c[(y>.62)&(y<.86)]=orange; c[(y>.88)&(y<.90)]=navy; g=y>1.145; c[g]=C(0x15181d); r[g]=.8; bs=y<.08; c[bs]=black; r[bs]=.6
     if b in('jacket','pants','pack','straps','glove','buff'): h=h+.00018*vnoise(p*420,i)
-    col[m]=c; rough[m]=r; metal[m]=me; hgt[m]=h
+    col[m]=c; tint[m]=own; rough[m]=r; metal[m]=me; hgt[m]=h
 print('paint',round(time.time()-T0,1),flush=True)
 # seams and stitching go into the normal map with the simulated folds
 ua=sum(sum(abs((lambda a:(a[1]-a[0])[0]*(a[2]-a[0])[1]-(a[1]-a[0])[1]*(a[2]-a[0])[0])([np.array(o.data.uv_layers.active.data[k].uv) for k in list(p.loop_indices)[:3]]))/2 for p in o.data.polygons if len(p.vertices)==3) for o in [lo['jacket']])
@@ -170,13 +171,13 @@ same=lambda ax_:(np.roll(ids,1,ax_)==ids)&(np.roll(ids,-1,ax_)==ids)
 gx=np.where(same(1),(np.roll(hgt,-1,1)-np.roll(hgt,1,1))/(2*mpt),0); gy=np.where(same(0),(np.roll(hgt,-1,0)-np.roll(hgt,1,0))/(2*mpt),0)
 nn=nrm*2-1; bad=(np.abs(nn).sum(-1)<.1)|(ids<0)|(nn[...,2]<.05); nn[bad]=(0,0,1); lim=lambda g:np.clip(g,-.9,.9)
 nn[...,0]-=lim(gx); nn[...,1]-=lim(gy); nn/=np.linalg.norm(nn,axis=-1,keepdims=True)
-col*=(.42+.58*np.clip(ao*1.15,0,1))[...,None]
+shade=(.42+.58*np.clip(ao*1.15,0,1))[...,None]; col*=shade; tint*=shade
 def write(name,a,data):
     im=bpy.data.images.new(name,R,R,alpha=False,is_data=data); a=np.clip(a,0,1)
     if not data: a=np.where(a<=.0031308,a*12.92,1.055*np.maximum(a,1e-6)**(1/2.4)-.055)
     b=np.ones((R,R,4),np.float32); b[...,:3]=a; im.pixels.foreach_set(b.ravel()); im.filepath_raw=out('tex',name+'.png'); im.file_format='PNG'; im.save(); return out('tex',name+'.png')
 pre='rider_'+kind
-a=write(pre+'_color',col,False); nm=write(pre+'_normal',nn*.5+.5,True); orm=write(pre+'_orm',np.stack([np.ones_like(rough),rough,metal],-1),True)
+write(pre+'_tint',tint,True); a=write(pre+'_color',col,False); nm=write(pre+'_normal',nn*.5+.5,True); orm=write(pre+'_orm',np.stack([np.ones_like(rough),rough,metal],-1),True)
 # ---- final materials, weights, LODs
 def finalmat(name,tint=None):
     m=texmat(name,a,nm,tint=tint); t=m.node_tree; b=t.nodes['Principled BSDF']; n=t.nodes.new('ShaderNodeTexImage'); n.image=bpy.data.images.load(orm,check_existing=True); n.image.colorspace_settings.name='Non-Color'

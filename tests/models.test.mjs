@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Mesh, MeshBasicMaterial, MeshLambertMaterial, Raycaster, Scene, Vector3 } from '../dist/vendor/three.module.js';
 import { kit, readGLB } from '../dist/kit.js';
-import { createRider } from '../dist/rider.js';
+import { createRider, outfit, seatedRider } from '../dist/rider.js';
+import { buildLifts, prepareLifts } from '../dist/lifts.js';
 import { createTraffic } from '../dist/traffic.js';
 import { facadeGeometry } from '../dist/facade.js';
 import { moves } from '../dist/freestyle.js';
@@ -20,7 +21,7 @@ for (const m of ['rider_ski','rider_ski_jacket','rider_board','rider_board_jacke
 kit.ready = true;
 
 test('every model the game asks for is packed and intact', () => {
-  for (const name of ['pine','fir','sapling','rock_a','rock_b','rock_c','crag_a','crag_b','chalet','residence','hotel','gondola','chair','pylon','rider_ski','rider_board'])
+  for (const name of ['pine','fir','sapling','rock_a','rock_b','rock_c','crag_a','crag_b','chalet','residence','hotel','gondola',...[1,2,3,4,5,6,7,8].map(n=>'chair_'+n),'pylon','rider_ski','rider_board'])
     for (const level of ['','_lod1']) assert.ok(kit.meshes[name+level], name+level);
   for (const [name,{geometry}] of Object.entries(kit.meshes)) {
     const {position,normal} = geometry.attributes;
@@ -36,8 +37,9 @@ for (const board of [false,true]) test((board?'Snowboarder':'Skier')+' · the sc
   const joints = kit.joints[board?'rider_board':'rider_ski'];
   const bone = name => skeleton.bones[joints.indexOf(name)].matrixWorld;
   const read = () => rig.limbs.map(l=>['thigh','shin','sleeve','glove'].map(k=>l[k].position.clone()));
-  const rest = createRider(false,0,true).rig.limbs.map(l=>['thigh','shin','sleeve','glove'].map(k=>l[k].position.clone()));
+  const rest = createRider(false,0,{simple:true}).rig.limbs.map(l=>['thigh','shin','sleeve','glove'].map(k=>l[k].position.clone()));
   const states = [{}, {turn:1,speed:30}, {turn:-1,speed:30,tuck:1}, {brake:1,speed:9}, {crash:1}, {sit:1},
+    ...['skate','scoot','walk'].flatMap(gait=>[1,2.5,4.5].map(cadence=>({gait,stride:1,cadence,speed:3}))),
     ...Object.keys(moves).flatMap(dir=>[{air:1,speed:30,trickDir:dir},{air:1,speed:30,grab:1,grabDir:dir}])];
   for (const state of states) {
     pose(state);
@@ -53,6 +55,64 @@ for (const board of [false,true]) test((board?'Snowboarder':'Skier')+' · the sc
   }
   // The rig's own shapes never show through.
   group.traverseVisible(o=>assert.ok(!o.isMesh||o.isSkinnedMesh));
+});
+
+test('the back boot steps off the board while the deck and front boot stay together', () => {
+  const {group,pose,rig} = createRider(true), {skeleton} = group.getObjectByProperty('isSkinnedMesh',true);
+  const bone = name => skeleton.bones[kit.joints.rider_board.indexOf(name)].matrixWorld;
+  const gap = () => { const heel=new Vector3(0,.1,.29); return heel.clone().applyMatrix4(bone('gearL')).distanceTo(heel.applyMatrix4(bone('gearR'))); };
+  pose({speed:5,turn:.5});
+  assert.ok(gap()<1e-6);
+  pose({gait:'scoot',stride:1,cadence:1,speed:3});
+  assert.ok(gap()>.15);
+  assert.ok(bone('gearL').equals(rig.limbs[0].gear.matrix));
+});
+
+test('picked pants, helmet and board colours reach the sculpted rider, and defaults leave it as modelled', () => {
+  for (const board of [false,true]) {
+    const wear = look => { const o=outfit(board,look); return createRider(board,o.jacket,o).group.getObjectByProperty('isSkinnedMesh',true).material; };
+    const plain = kit.materials[board?'rider_board':'rider_ski'];
+    assert.equal(wear({})[1],plain);
+    assert.equal(wear({jacket:3})[1],plain);
+    for (const part of ['pants','helmet','deck']) {
+      const material = wear({[part]:2})[1], shader = {uniforms:{},fragmentShader:'#include <map_fragment>'};
+      assert.notEqual(material,plain,part);
+      assert.equal(wear({[part]:2})[1],material);
+      material.onBeforeCompile(shader);
+      const changed = shader.uniforms.change.value.map(v=>v.length()>.05);
+      assert.deepEqual(changed,['pants','helmet','deck'].map(p=>p===part));
+    }
+  }
+});
+
+test('a sculpted chair matches its seat count and carries your own rider up', t => {
+  const before = globalThis.document;
+  const context = new Proxy({},{get:()=>()=>{},set:()=>true});
+  globalThis.document = {createElement:()=>({getContext:()=>context})};
+  t.after(()=>{globalThis.document=before;});
+  for (const seats of [2,6]) {
+    const lift = {type:'chair_lift',name:'Test',seats,points:[[0,0],[0,-600]]};
+    const world = prepareLifts({lifts:[lift],ground:(x,z)=>2000-.3*z}), scene = new Scene();
+    const draw = buildLifts(world,scene,{pylon:kit.meshes.pylon.geometry,gondola:kit.meshes.gondola.geometry});
+    const p = lift.at(.5);
+    draw({x:p.x,z:p.z,time:5,board:true,look:{pants:2},ride:{lift,t:.5}});
+    const chairs = scene.children.filter(o=>o.name==='chairs-'+seats && o.count);
+    assert.ok(chairs.length && chairs.every(c=>[kit.meshes['chair_'+seats].geometry,kit.meshes['chair_'+seats+'_lod1'].geometry].includes(c.geometry)));
+    const you = scene.children.filter(o=>o.isGroup && o.visible);
+    assert.equal(you.length,1);
+    assert.ok(Math.abs(you[0].position.y-(p.y-.22))<1e-6 && Math.abs(you[0].position.x-p.x)<seats*.3);
+  }
+});
+
+test('seated riders sit still at the height of the seat', () => {
+  for (const board of [false,true]) {
+    const {geometry} = seatedRider(board,0xff0000,2), {position} = geometry.attributes;
+    geometry.computeBoundingBox();
+    assert.ok(position.array.every(Number.isFinite));
+    const {min,max} = geometry.boundingBox;
+    assert.ok(max.y>.8&&max.y<1.2&&min.y<-.6, `${min.y} ${max.y}`);
+    assert.equal(seatedRider(board,0x00ff00,2).geometry,geometry);
+  }
 });
 
 test('crowds reuse a body per rider and switching them off hides every one', () => {

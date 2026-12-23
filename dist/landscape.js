@@ -4,7 +4,9 @@ import { randomSeed } from './course.js';
 import { kit, model } from './kit.js';
 import { facadeGeometry, facadeSite } from './facade.js';
 
-const tile=144, horizon=2200, local=740;
+// Phones and tablets keep the shorter view; desktops see about a third further.
+export const phone=!!globalThis.matchMedia?.('(pointer:coarse)').matches;
+const tile=144, horizon=phone?2200:3000, local=740;
 
 // A sparse set of tall trees, exposed ridges and villages remains visible in
 // the valley. The denser understory is only generated close to the rider.
@@ -63,15 +65,26 @@ function populate(world,i,j,distant) {
   return points;
 }
 
-function collides(p,x,z) {
+// Footprints (in model units) and heights of what you can hit. Rocks and
+// crags are domes: lower toward their edge, so a small hop clears a low one.
+const tops={rock:1.2,crag:1.41,pine:7,fir:7};
+function reach(p,x,z) {
   const dx=(x-p.x)/p.scale, dz=(z-p.z)/p.scale;
   if(p.kind==='crag') {
     const c=Math.cos(p.angle), s=Math.sin(p.angle);
     const u=dx*c-dz*s, v=dx*s+dz*c;
-    return (u/2.1)**2+(v/.91)**2<1;
+    return (u/2.1)**2+(v/.91)**2;
   }
-  return dx*dx+dz*dz < (p.kind==='rock'?1.04:.46)**2;
+  return (dx*dx+dz*dz)/(p.kind==='rock'?1.04:.46)**2;
 }
+export function obstacleTop(p,x,z) {
+  const r=reach(p,x,z);
+  if(r>=1)return -Infinity;
+  const dome=p.kind==='rock'||p.kind==='crag';
+  return p.y-.08+tops[p.kind]*p.scale*stretch(p)*(dome?Math.sqrt(1-r):1);
+}
+// Crags are drawn squashed or stretched; everything else at its model height.
+const stretch=p=>p.kind==='crag'?.55+.38*Math.sin(p.x*3.71+p.z):1;
 
 // Every kind has one or more looks, each with a near, middle and far model.
 function makeLooks(models,material) {
@@ -93,10 +106,12 @@ const vary=(x,z)=>Math.abs(Math.sin(x*12.9898+z*78.233)*43758.5453)%1;
 export function createLandscape(world,scene,models) {
   const material=new T.MeshLambertMaterial({vertexColors:true});
   const batches={}, matrix=new T.Matrix4();
-  const budgets={pine:[140,860,3500],fir:[182,1120,4400],rock:[110,390,310],
-    crag:[96,420,2100],chalet:[110,640,2400],residence:[60,420,1800]};
+  const budgets=phone?{pine:[140,860,3500],fir:[182,1120,4400],rock:[110,390,310],
+    crag:[96,420,2100],chalet:[110,640,2400],residence:[60,420,1800]}:
+    {pine:[140,860,6000],fir:[182,1120,7600],rock:[110,390,310],
+    crag:[96,420,3400],chalet:[110,640,3400],residence:[60,420,2600]};
   // Sculpted trees switch to cards sooner, so the cards need room for more.
-  if(kit.ready){budgets.pine[2]=5200;budgets.fir[2]=6400;}
+  if(kit.ready){budgets.pine[2]+=1700;budgets.fir[2]+=2000;}
   const shrink=kit.ready?{pine:.3,fir:.3}:{};
   for(const [kind,looks] of Object.entries(makeLooks(models,material))) {
     batches[kind]=looks.map(levels=>levels.map(({geometry,material},lod)=>{
@@ -172,7 +187,18 @@ export function createLandscape(world,scene,models) {
     while(!construct(v) && performance.now()-start<2){}
   }
   const nearby=[];
-  world.obstacle=(x,z)=>world.houseAt(x,z)||nearby.some(p=>collides(p,x,z));
+  // What you would hit at (x,z) flying at height y: its top and kind, or null.
+  // What stops you at a point, if you are lower than its top. obstacle(x,z)
+  // is the same test for anyone on the snow, whatever their height.
+  world.obstacleAt=(x,z,y=-Infinity)=>{
+    if(world.houseAt(x,z))return {top:Infinity,kind:'house'};
+    for(const p of nearby){
+      const top=obstacleTop(p,x,z);
+      if(y<top)return {top,kind:p.kind};
+    }
+    return null;
+  };
+  world.obstacle=(x,z)=>world.obstacleAt(x,z);
   let lastX=Infinity,lastZ=Infinity,patches=new Map();
   return ({x,z})=>{
     keepBuilding();
@@ -187,11 +213,11 @@ export function createLandscape(world,scene,models) {
     for(const house of simple){
       const {x:a,z:b,c,s,w,d,height}=house;
       const distance=(x-a)**2+(z-b)**2;
-      if(distance>3600**2)continue;
+      if(distance>(phone?3600:5200)**2)continue;
       const block=w>11||d>9||height>12;
       const looks=block?batches.residence:batches.chalet;
       const levels=looks[Math.floor(vary(a,b)*looks.length)];
-      let lod=distance<120**2?0:distance<550**2?1:2;
+      let lod=distance<120**2?0:distance<(phone?550:650)**2?1:2;
       while(lod<3 && levels[lod].count===levels[lod].instanceMatrix.count)lod++;
       if(lod===3)continue;
       const mesh=levels[lod];
@@ -227,7 +253,7 @@ export function createLandscape(world,scene,models) {
         if(mesh.count===mesh.instanceMatrix.count) continue;
         const c=p.scale*Math.cos(p.angle), s=p.scale*Math.sin(p.angle);
         const cliff=p.kind==='crag';
-        const height=cliff?.55+.38*Math.sin(p.x*3.71+p.z):1;
+        const height=stretch(p);
         const lean=cliff?.22*Math.cos(p.z):0;
         matrix.set(c,0,s,p.x, lean*c,p.scale*height,-lean*s,p.y-.08, -s,0,c,p.z, 0,0,0,1);
         mesh.setMatrixAt(mesh.count++,matrix);

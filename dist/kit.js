@@ -54,7 +54,7 @@ export function readGLB(buffer){
 const files=['rider_ski','rider_board','trees','rocks','buildings','lifts'];
 const colors=['rider_ski_color','rider_board_color','rocks_color','buildings_color','conifer_branches','conifer_far',
   'panorama','cliff_color','spray_fan','spray_puff'];
-const data=['rider_ski_normal','rider_ski_orm','rider_board_normal','rider_board_orm','rocks_normal','buildings_normal',
+const data=['rider_ski_normal','rider_ski_orm','rider_ski_tint','rider_board_normal','rider_board_orm','rider_board_tint','rocks_normal','buildings_normal',
   'snow_groomed_normal','snow_powder_normal','cliff_normal','buildings_color_alpha','conifer_branches_alpha',
   'conifer_far_alpha','panorama_alpha','spray_fan_alpha','spray_puff_alpha'];
 

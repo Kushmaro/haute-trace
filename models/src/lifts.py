@@ -54,16 +54,18 @@ def gondola(det=1):
     if det:
         for z in(-.24,.24): k.tube([(-.10,.02,z),(-.02,.02,z)],.10,DARK,12)
     return k
-def chair(det=1):
-    k=K(); k.tube([(0,0,0),(.12,-.25,0),(.30,-.7,0),(.30,-1.5,0),(.10,-1.95,0),(0,-2.05,0)],.05,NAVY,8 if det else 5); k.box((0,.0,0),(.11,.08,.26),STEEL); k.box((0,-2.06,.0),(1.18,.04,.04),NAVY)
-    for s in(-1,1): k.tube([(s*1.16,-2.06,0),(s*1.17,-2.9,.05),(s*1.17,-3.22,-.05),(s*1.17,-3.24,-.52)],.030,NAVY,6)
-    for i in range(4 if det else 1):
-        x=-.84+.56*i if det else 0; w=.265 if det else 1.1; k.box((x,-3.20,-.26),(w,.055,.26),RED,rotx(.10)); k.box((x,-2.90,.055),(w,.27,.045),RED,rotx(.16)); 
+def chair(det=1,seats=4):
+    """Seats are .6 m apart, matching pitch in dist/lifts.js."""
+    k=K(); h=seats*.3-.03; at=lambda n,w: [(i-(n-1)/2)*w for i in range(n)]
+    k.tube([(0,0,0),(.12,-.25,0),(.30,-.7,0),(.30,-1.5,0),(.10,-1.95,0),(0,-2.05,0)],.05,NAVY,8 if det else 5); k.box((0,.0,0),(.11,.08,.26),STEEL); k.box((0,-2.06,.0),(h+.01,.04,.04),NAVY)
+    for s in(-1,1): k.tube([(s*h,-2.06,0),(s*h,-2.9,.05),(s*h,-3.22,-.05),(s*h,-3.24,-.52)],.030,NAVY,6)
+    for x in(at(seats,.6) if det else [0]):
+        w=.285 if det else h-.06; k.box((x,-3.20,-.26),(w,.055,.26),RED,rotx(.10)); k.box((x,-2.90,.055),(w,.27,.045),RED,rotx(.16))
         if det: k.box((x,-3.145,-.27),(w*.9,.02,.22),DARK,rotx(.10)); k.box((x,-2.89,.0),(w*.88,.22,.02),DARK,rotx(.16))
     if det:
-        k.tube([(-1.14,-2.45,.0),(-1.14,-2.72,-.52),(1.14,-2.72,-.52),(1.14,-2.45,.0)],.022,STEEL,6); 
-        for x in(-.56,.56): k.tube([(x,-2.72,-.52),(x,-3.45,-.62)],.018,STEEL,6); k.tube([(x-.24,-3.46,-.62),(x+.24,-3.46,-.62)],.022,STEEL,6)
-    snowpad(k,(0,-2.62,.075),1.12,.05,.05,2); return k
+        b=h-.03; k.tube([(-b,-2.45,.0),(-b,-2.72,-.52),(b,-2.72,-.52),(b,-2.45,.0)],.022,STEEL,6); m=max(1,seats//2)
+        for x in at(m,seats*.6/m): k.tube([(x,-2.72,-.52),(x,-3.45,-.62)],.018,STEEL,6); k.tube([(x-.24,-3.46,-.62),(x+.24,-3.46,-.62)],.022,STEEL,6)
+    snowpad(k,(0,-2.62,.075),h-.05,.05,.05,2); return k
 def pylon(det=1):
     k=K(); n=20 if det else 8; k.box((0,-1.2,0),(.95,2.0,.95),CONC); snowpad(k,(0,.80,0),.98,.98,.20,4 if det else 1); k.tube([(0,.6,0),(0,.72,0)],.80,STEEL,n)
     k.tube([(0,.7,0),(0,5.4,0)],[.52,.44],srgb(0x7d929f),n); k.tube([(0,5.36,0),(0,5.52,0)],.56,STEEL,n); k.tube([(0,5.5,0),(0,10.45,0)],[.44,.34],srgb(0x7d929f),n)
@@ -84,7 +86,7 @@ def pylon(det=1):
         for i in range(28): y=1.2+i*.32; z=.62-.14*(y-1)/9.2; k.tube([(-.2,y,z),(.2,y,z)],.014,STEEL,4)
         k.box((0,3.6,.50),(.30,.30,.02),srgb(0xf4c21c)); k.box((0,3.6,.525),(.06,.18,.005),DARK)
     return k
-obs=[]
-for n,f in(('gondola',gondola),('chair',chair),('pylon',pylon)):
+obs=[]; models={'gondola':gondola,'pylon':pylon,**{f'chair_{n}':lambda d,n=n: chair(d,n) for n in range(1,9)}}
+for n,f in models.items():
     for d in(1,0): obs.append(f(d).done(n+('' if d else '_lod1')))
 save('lifts'); export('lifts',obs)

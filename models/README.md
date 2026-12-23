@@ -33,7 +33,8 @@ The groups are `riders`, `rocks`, `trees`, `buildings`, `lifts`, `spray` and `pa
 
 - Models are in metres with Y up and face −Z. Names ending in `_lod1` and `_lod2` are lighter versions for the distance.
 - The riders have 16 bones and no animation of their own. `pose()` in `dist/rider.js` still decides every stance, and `dist/body.js` moves the bones to match. The bodies are modelled in the resting stance that `dump_poses.mjs` writes to `poses.json`. If you change that stance, rebuild the riders.
-- The jacket has its own material, so the game can colour it for friends and other skiers.
+- The jacket has its own material. Pants, helmet and board colours use the `_tint` textures, which mark what each picked colour replaces. Their starting colours are repeated in `dist/body.js`.
+- `chair_1` to `chair_8` are chairs by seat count. Seats are 0.6 m apart in both `lifts.py` and `dist/lifts.js`.
 - Mapped buildings keep their real outlines. `dist/facade.js` covers them with the same texture sheet, a lighter version of `footprint()` in `build.py`. Change both to change that style.
 - If the models can't load, the game falls back to its original built-in shapes.
 

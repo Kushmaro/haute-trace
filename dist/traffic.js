@@ -238,7 +238,7 @@ export function slopeTraffic(world){
 // instance. Draw calls depend on the number of moving parts, not the crowd.
 export function createTraffic(world,scene){
   const models=[false,true].map(board=>{
-    const model=createRider(board,0xffffff,true), parts=[], crowd=[];
+    const model=createRider(board,0xffffff,{simple:true}), parts=[], crowd=[];
     const contact=snowContact(board);
     model.group.add(contact);
     model.group.traverse(part=>{
@@ -254,7 +254,7 @@ export function createTraffic(world,scene){
     // Sculpted riders share the rig but keep a skinned body each.
     const body=i=>{
       if(!crowd[i]){
-        const b=crowd[i]=dress(model.rig,board,0xffffff);
+        const b=crowd[i]=dress(model.rig,board,{jacket:0xffffff});
         b.group.matrixAutoUpdate=false;
         b.group.traverse(o=>{ if(o.isMesh)o.castShadow=true; });
         scene.add(b.group);

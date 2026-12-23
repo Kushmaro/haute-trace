@@ -4,6 +4,8 @@ import { prepareLifts } from './lifts.js';
 import { chalets, placeVenues } from './venues.js';
 import { contains, wallDistance, firstWall, blocksLine } from './footprints.js';
 import { slopeTraffic } from './traffic.js';
+import { prepareParks, snowLayer } from './parks.js';
+import { addFunSlopes } from './funslopes.js';
 
 export const resorts={
   tignes:{name:'Tignes', first:'Double M'},
@@ -18,14 +20,19 @@ export async function loadResort(id) {
       return response[type]();
     };
     loaded.set(id, Promise.all([read(id+'.json'),read(id+'-elevation.bin','arrayBuffer'),
-      read(id+'-buildings.json'),read('lakes.json'),read(id+'-venues.json').catch(()=>[])])
-      .then(([data,grid,buildings,lakes,venues])=>makeResort(id,{...data,buildings,lakes:lakes[id],venues},new Int16Array(grid)))
+      read(id+'-buildings.json'),read('lakes.json'),read(id+'-venues.json').catch(()=>[]),read(id+'-lift-details.json').catch(()=>({}))])
+      .then(([data,grid,buildings,lakes,venues,details])=>makeResort(id,{...data,lifts:withDetails(data.lifts,details),buildings,lakes:lakes[id],venues},new Int16Array(grid)))
       .catch(error=>{loaded.delete(id);throw error;}));
   }
   return loaded.get(id);
 }
 
-const {sin,cos,hypot,floor,atan2,abs,exp,min}=Math;
+// Seats, bubbles and grips from OpenStreetMap (tools/lift_details.py), keyed by the lift's way.
+export function withDetails(lifts,details){
+  return lifts.map(lift=>Object.assign({},...(lift.sources||[]).map(s=>details[s]||{}),lift));
+}
+
+const {sin,cos,hypot,floor,atan2,abs,exp,min,PI}=Math;
 const wrap=a=>atan2(sin(a),cos(a));
 const cell=(x,z)=>floor(x/80)+512*floor(z/80);
 // Riders join a lift a few metres behind and beside its base.
@@ -57,6 +64,7 @@ function waterMask(lakes){
 }
 
 export function makeResort(id,data,heights) {
+  addFunSlopes(id,data);
   const world={id,buildings:[],lakes:[],...resorts[id],...data,venues:[],free:true};
   world.water=waterMask(world.lakes);
   world.start=data.pistes.find(p=>p.name===world.first);
@@ -89,7 +97,7 @@ export function makeResort(id,data,heights) {
   for(const line of [...data.pistes,...data.lifts]){
     if(line.underground)continue;
     const {points,type,level}=line;
-    if(!type) line.width=({novice:19,easy:17,intermediate:15,freeride:6})[level]||12;
+    if(!type) line.width=line.track||({novice:19,easy:17,intermediate:15,freeride:6})[level]||12;
     let along=0;
     for(let i=1;i<points.length;i++){
       const [x,z]=points[i-1],[a,b]=points[i], dx=a-x, dz=b-z, len2=dx*dx+dz*dz;
@@ -216,6 +224,8 @@ export function makeResort(id,data,heights) {
     const yaw=atan2(world.ground(a-8,b)-world.ground(a+8,b),world.ground(a,b+8)-world.ground(a,b-8));
     return {x:a+16*sin(yaw),z:b-16*cos(yaw),yaw};
   };
+  prepareParks(world);
+  snowLayer(world);
   world.venues=placeVenues(world,venues);
   return world;
 }
@@ -239,7 +249,8 @@ export class FreeRide extends RiderMotion {
   place(x,z,yaw){
     this.clearMoves();
     Object.assign(this,{x,z,yaw,heading:yaw,speed:0,crash:0,immune:1,air:0,vy:0,grab:0,spin:0,flip:0,
-      turn:0,edge:0,slip:0,brake:false,brakeAmount:0,tuck:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null});
+      turn:0,edge:0,slip:0,brake:false,brakeAmount:0,tuck:0,gait:'',stride:0,cadence:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null,
+      natural:false,lift:0,liftV:0,wasGround:undefined,gv:undefined});
     this.locate();
   }
   locate(){
@@ -248,7 +259,7 @@ export class FreeRide extends RiderMotion {
     this.piste=path && path.distance<=c.pisteWidth(path,x,z) ? path.piste : c.area(x,z);
     if(this.piste && c.houseAt(x,z))this.piste=null;
     this.powder=!this.piste||this.piste.surface==='backcountry';
-    this.altitude=c.ground(x,z)+this.air;
+    this.altitude=(c.surface||c.ground)(x,z)+this.air;
     if(this.station && this.speed===0)return;
     let closest=45**2;
     this.station=null;
@@ -307,9 +318,12 @@ export class FreeRide extends RiderMotion {
     // The skis point along yaw; the rider travels along heading. On a hard pivot
     // the two split and the skis skid, scrubbing speed. A patient edge at speed
     // keeps them together, which is a carve.
-    const surface=a=>c.ground(x+a*sin(this.heading),z-a*cos(this.heading));
-    const grade=(surface(-5)-surface(5))/10;
+    // Slope comes from the mountain. The loose snow beside a groomed piste is
+    // not a hill, but in the air and in the parks the shaped snow is what counts.
     const flying=this.air>0;
+    const height=(flying||this.piste?.park)&&c.surface||c.ground;
+    const surface=a=>height(x+a*sin(this.heading),z-a*cos(this.heading));
+    const grade=(surface(-5)-surface(5))/10;
     if(flying){
       const ds=this.flightSpeed*dt;
       this.inAir(dt,keys,steer,surface(ds)-surface(0));
@@ -317,37 +331,71 @@ export class FreeRide extends RiderMotion {
     }
     else{
       // Edges bite in over a fraction of a second and let go a little faster.
+      const lock=keys.carve&&!keys.brake?2.6:1;
       const engage=steer && steer*this.turn>=0;
       const rate=engage?(board?4.4:5.4):(board?7.5:9);
-      this.turn+=(steer-this.turn)*(1-exp(-dt*rate));
+      // A locked carve can't be steered tighter than the sidecut allows at speed.
+      const reach=lock>1?clamp(.45+9/Math.max(1,this.speed),.45,1):1;
+      this.turn+=(steer*reach-this.turn)*(1-exp(-dt*rate));
+      this.carving=!!keys.carve&&!keys.brake&&this.speed>6&&abs(this.turn)>.15;
       const yawRate=this.turn*(board?1.88:1.75)/(1+.031*this.speed);
       this.yaw+=yawRate*dt;
       if(this.speed<3)this.heading=this.yaw;
       else{
         // Without input the skis drift toward the fall line on a traverse.
         const rx=cos(this.heading), rz=sin(this.heading);
-        const lateral=(c.ground(x-rx*5,z-rz*5)-c.ground(x+rx*5,z+rz*5))/10;
+        const lateral=(height(x-rx*5,z-rz*5)-height(x+rx*5,z+rz*5))/10;
         const drift=lateral*.22*Math.max(0,1-abs(this.turn)*3)*dt;
         this.yaw+=drift; this.heading+=drift;
-        const grip=(board?5.6:6.6)*(1+this.speed/15)*(1.2-.45*abs(this.turn));
+        // Holding the carve key locks the edges: the skis follow their own line,
+      // so the turn costs almost no speed, but you can't pivot hard.
+      // Without it a hard turn at speed lets the tails wash out into a skid.
+      const grip=(board?5.6:6.6)*(1+this.speed/15)*(lock>1?1.2-.45*abs(this.turn):1.2-.78*abs(this.turn))*lock;
         this.heading+=wrap(this.yaw-this.heading)*(1-exp(-dt*grip));
       }
       this.slip=wrap(this.yaw-this.heading);
       const lateralG=this.speed*yawRate/9.81;
-      const lean=clamp(this.turn*.7+(lateralG*1.6-this.turn*.7)*min(1,this.speed/12),-1,1);
+      // A carve lays the rider over on high edges; a skid stays flatter and upright.
+      const tilt=this.carving?1.3:.85;
+      const lean=clamp((this.turn*.7+(lateralG*1.6-this.turn*.7)*min(1,this.speed/12))*tilt,-tilt,tilt);
       this.edge+=(lean-this.edge)*(1-exp(-dt*7));
       this.brake=!!keys.brake;
       this.brakeAmount+=((this.brake?1:0)-this.brakeAmount)*(1-exp(-dt*9));
-      this.tuck+=((keys.tuck&&!keys.brake?1:0)-this.tuck)*(1-exp(-dt*5));
+      // Shift is how each sport gets itself moving. On skis it skates: strong
+      // V-strides from a standstill that stop helping by about 30 km/h. A board
+      // can't skate, so the back foot comes out of its binding and scoots, the
+      // same push as ↑. Faster than that, Shift is the same as a tuck. Facing
+      // uphill from a near stop, it walks: a herringbone on skis, a trudge with
+      // the board on one foot.
+      const shift=keys.boost&&!keys.brake;
+      // Facing uphill Shift never pushes harder than a walk: carried up a rise
+      // faster than walking pace, you coast until you slow to it.
+      // Judge the climb on the mountain, not the snow on it: the step up from a
+      // groomed piste into powder is not a hill.
+      const rise=(c.ground(x+5*sin(this.heading),z-5*cos(this.heading))-c.ground(x-5*sin(this.heading),z+5*cos(this.heading)))/10;
+      const climb=rise>.04&&!this.powder, pace=(board?1:1.5)*clamp(1.35-rise,.3,1);
+      this.uphill=climb&&this.speed<pace+.3;
+      const walk=shift&&this.uphill?pace:0;
+      const push=keys.tuck||board&&shift&&!climb;
+      const skate=shift&&!climb&&!board?Math.max(0,14-1.6*this.speed)*(this.powder?.5:1):0;
+      this.gait=walk?'walk':skate>.5?'skate':board&&push&&!keys.brake&&this.speed<5.5?'scoot':'';
+      // Strides set their own rhythm: quick on skis, choppier on the board, slow uphill.
+      this.stride+=((this.gait?1:0)-this.stride)*(1-exp(-dt*6));
+      this.cadence=(this.cadence+dt*2*PI*(walk?1.1:board?1.5:1.25))%(2*PI);
+      // A scoot or a climb stands you up; a tuck, a skate or Shift at speed folds you down.
+      const glide=(keys.tuck||keys.boost&&!climb)&&!walk;
+      const folding=glide&&!keys.brake&&this.gait!=='scoot';
+      this.tuck+=((folding?1:0)-this.tuck)*(1-exp(-dt*5));
       const resistance=this.powder?.8:this.piste.surface==='mogul'?1.1:0;
-      const scrub=abs(sin(this.slip))*(2+this.speed*.35);
-      const drag=.32+resistance+abs(this.turn)*.5+scrub+this.speed**2*(.009-.004*this.tuck);
+      const scrub=abs(sin(this.slip))*(3+this.speed*.5);
+      const drag=.32+resistance+abs(this.turn)*(lock>1?.12:.5)+scrub+this.speed**2*(.009-.004*this.tuck);
       // A push sustains a slow traverse over flats and small uphill DEM steps.
-      const accel=10*grade/hypot(1,grade)-drag+(keys.tuck?1.6+Math.max(0,12-2*this.speed):0);
+      const accel=10*grade/hypot(1,grade)-drag+(glide?1.6:0)+(push?Math.max(0,12-2*this.speed):0)+skate;
       // Braking builds over about a quarter second and fades as you let go,
       // up to 20 m/s². Gravity and tuck don't push while the key is held.
       const braking=20*this.brakeAmount;
-      if(this.speed||keys.tuck)this.speed=clamp(this.speed+dt*((this.brake?0:accel)-braking),0,39);
+      if(walk)this.speed+=(walk-this.speed)*(1-exp(-dt*4));
+      else if(this.speed||push||skate)this.speed=clamp(this.speed+dt*((this.brake?0:accel)-braking),0,39);
       this.jumpInput(dt,keys,grade);
     }
     this.topSpeed=Math.max(this.speed,this.topSpeed);
@@ -359,6 +407,42 @@ export class FreeRide extends RiderMotion {
       this.recover();this.signal('click','Map edge','Back on piste');return;
     }
     this.locate();
-    if(this.immune<=0 && this.air<1.6 && c.obstacle?.(this.x,this.z))this.fall();
+    // Only the parks' shaped snow throws you; elsewhere you follow the mountain,
+    // whose crests are too sharp at speed to fly off fairly.
+    if(flying||this.air||!this.piste?.park)this.wasGround=this.gv=undefined;
+    else this.contact(dt,grade);
+    // Rocks, trees and buildings stop you only if you are lower than their top.
+    // Ride fast over a low rock and it pops you into the air instead.
+    const hit=this.immune<=0 && this.air<1.6 &&
+      (c.obstacleAt?c.obstacleAt(this.x,this.z,this.altitude):c.obstacle?.(this.x,this.z)&&{top:Infinity});
+    if(hit){
+      if(hit.kind==='rock'&&!this.air&&this.speed>7&&hit.top-this.altitude<1.1)
+        this.launch(Math.min(6.5,1.5+this.speed*.2),hit.top-this.altitude,grade);
+      else this.fall();
+    }
+  }
+  // While on the snow, follow a ballistic rider alongside the ground. Over a
+  // lip or the crest of a roller the snow drops away faster than you fall and
+  // you take off. Separations under 12 cm (the 20 m elevation grid has small
+  // kinks) let you settle back without leaving the ground.
+  contact(dt,grade){
+    const ground=this.altitude;
+    if(this.wasGround!==undefined&&dt>0&&!this.crash){
+      // Until now you moved with the snow; from here you only fall.
+      const gv=(ground-this.wasGround)/dt;
+      if(!this.lift)this.liftV=this.gv??gv;
+      this.liftV-=9.81*dt;
+      this.lift+=(this.liftV-gv)*dt;
+      this.gv=gv;
+      if(this.lift<=0)this.lift=0;
+      else if(this.lift>.12&&this.speed>5){
+        Object.assign(this,{flightSpeed:this.speed/Math.hypot(1,grade),vy:this.liftV,air:this.lift,
+          natural:true,airTime:0,charge:0,lift:0});
+        this.altitude+=this.air;
+        this.wasGround=this.gv=undefined;
+        return;
+      }
+    }
+    this.wasGround=ground;
   }
 }
