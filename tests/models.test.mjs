@@ -11,7 +11,7 @@ import { moves } from '../dist/freestyle.js';
 import { snowShade } from '../dist/landscape.js';
 
 // Load the packed models as the browser does, with plain materials.
-for (const name of ['rider_ski','rider_board','trees','rocks','buildings','lifts']) {
+for (const name of ['rider_ski','rider_board','trees','rocks','buildings','lifts','park']) {
   const file = readFileSync(new URL('../dist/models/'+name+'.glb',import.meta.url));
   const {meshes,joints} = readGLB(file.buffer.slice(file.byteOffset,file.byteOffset+file.length));
   Object.assign(kit.meshes,meshes);
@@ -29,6 +29,16 @@ test('every model the game asks for is packed and intact', () => {
     assert.ok(position.array.every(Number.isFinite) && normal.array.every(Number.isFinite), name);
     assert.ok(geometry.index.array.every(i=>i<position.count), name);
     assert.equal(geometry.groups.reduce((n,g)=>n+g.count,0), geometry.index.count, name);
+  }
+});
+
+test('the park kit keeps the riding surface at the origin of each six-metre jib', () => {
+  for (const name of ['spark_tunnel','park_flag','park_box','park_rail']) assert.ok(kit.meshes[name],name);
+  for (const name of ['park_box','park_rail']) {
+    const {geometry} = kit.meshes[name];
+    geometry.computeBoundingBox();
+    const {min,max} = geometry.boundingBox;
+    assert.ok(Math.abs(max.y)<.001 && Math.abs(min.z+3)<.001 && Math.abs(max.z-3)<.001,name);
   }
 });
 

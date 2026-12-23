@@ -51,7 +51,7 @@ export function labelSprite(venue){
   const canvas=document.createElement('canvas');
   canvas.width=512;canvas.height=96;
   const ctx=canvas.getContext('2d'), party=venue.kind==='party';
-  const text=(venue.kind==='hotel'?'':party?'🎉 ':'🍴 ')+venue.name;
+  const text=(venue.kind==='food'?'🍴 ':party?'🎉 ':'')+venue.name;
   ctx.font='700 40px system-ui,sans-serif';
   const w=Math.min(500,ctx.measureText(text).width+44);
   ctx.fillStyle=party?'rgba(20,33,61,.86)':'rgba(255,250,240,.9)';
@@ -179,7 +179,7 @@ export function createVenues(world,scene){
   if(!world.venues?.length)return ()=>{};
   const kit=shared(), built=new Map();
   let lastX=Infinity,lastZ=Infinity;
-  return ({x,z},time=performance.now()/1000)=>{
+  return ({x,z,piste},time=performance.now()/1000)=>{
     if((x-lastX)**2+(z-lastZ)**2>30**2){
       lastX=x;lastZ=z;
       for(const venue of world.venues){
@@ -202,7 +202,7 @@ export function createVenues(world,scene){
     // Name tags on the few nearest only, so a village doesn't become a word cloud.
     const near=[...built.values()].map(v=>({v,d:Math.hypot(v.group.position.x-x,v.group.position.z-z)}))
       .sort((a,b)=>a.d-b.d);
-    near.forEach(({v,d},i)=>{v.label.visible=i<LABELS&&d>30&&d<LABEL;v.detail.visible=d<DETAIL;});
+    near.forEach(({v,d},i)=>{v.label.visible=piste?.park!=='park'&&i<LABELS&&d>30&&d<LABEL;v.detail.visible=d<DETAIL;});
     for(const {v,d} of near){
       if(!v.party||d>ANIMATE)continue;
       for(const p of v.dancers){

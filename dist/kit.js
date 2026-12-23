@@ -51,11 +51,11 @@ export function readGLB(buffer){
   return {meshes,joints:doc.skins?.[0].joints.map(i=>doc.nodes[i].name)};
 }
 
-const files=['rider_ski','rider_board','trees','rocks','buildings','lifts'];
+const files=['rider_ski','rider_board','trees','rocks','buildings','lifts','park'];
 const colors=['rider_ski_color','rider_board_color','rocks_color','buildings_color','conifer_branches','conifer_far',
   'panorama','cliff_color','spray_fan','spray_puff'];
 const data=['rider_ski_normal','rider_ski_orm','rider_ski_tint','rider_board_normal','rider_board_orm','rider_board_tint','rocks_normal','buildings_normal',
-  'snow_groomed_normal','snow_powder_normal','cliff_normal','buildings_color_alpha','conifer_branches_alpha',
+  'snow_groomed_normal','snow_powder_normal','snow_cuts','snow_banks','cliff_normal','buildings_color_alpha','conifer_branches_alpha',
   'conifer_far_alpha','panorama_alpha','spray_fan_alpha','spray_puff_alpha'];
 
 // glTF textures start at the top left, so nothing is flipped on upload.
@@ -104,6 +104,8 @@ function makeMaterials(m){
     RockFar:lambert({vertexColors:true}),
     Buildings:lambert({map:m.buildings_color,alphaMap:m.buildings_color_alpha,alphaTest:.5,normalMap:m.buildings_normal,normalScale:relief(.9),vertexColors:true}),
     LiftPaint:lambert({vertexColors:true}),
+    ParkPaint:new T.MeshStandardMaterial({vertexColors:true,roughness:.65}),
+    ParkMetal:new T.MeshStandardMaterial({vertexColors:true,metalness:.78,roughness:.28}),
     LiftGlass:new T.MeshStandardMaterial({vertexColors:true,roughness:.12,metalness:.45,envMapIntensity:1.25}),
   };
   for(const kind of ['ski','board']){

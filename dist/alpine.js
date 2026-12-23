@@ -3,7 +3,7 @@ import { randomSeed } from './course.js';
 import { kit } from './kit.js';
 
 // One tile of noise supplies snow crystals, broken rock and high clouds.
-export function atmosphere(scene,light,evening){
+export function snowNoise(){
   const random=randomSeed(42), bytes=new Uint8Array(256*256);
   for(let i=0;i<bytes.length;i++)bytes[i]=random()*256;
   const noise=new T.DataTexture(bytes,256,256,T.RedFormat);
@@ -12,12 +12,17 @@ export function atmosphere(scene,light,evening){
   noise.generateMipmaps=true;
   noise.wrapS=noise.wrapT=T.RepeatWrapping;
   noise.needsUpdate=true;
+  return noise;
+}
+
+export function atmosphere(scene,light,evening,arcade=false){
+  const noise=snowNoise();
   const sky=new T.Mesh(new T.SphereGeometry(10000,40,22),new T.ShaderMaterial({
     side:T.BackSide,depthWrite:false,
     uniforms:{sun:{value:light.clone().normalize()},grain:{value:noise},
       dusk:{value:Number(!!evening)},haze:{value:scene.fog.color},
       peaks:{value:kit.maps.panorama||null},peaksAlpha:{value:kit.maps.panorama_alpha||null}},
-    defines:kit.ready?{PEAKS:1}:{},
+    defines:kit.ready?{PEAKS:1,...(arcade?{ARCADE:1}:{})}:{},
     vertexShader:`
       varying vec3 ray;
       void main(){
@@ -34,29 +39,56 @@ export function atmosphere(scene,light,evening){
       uniform sampler2D peaks, peaksAlpha;
       #endif
       float cloud(vec2 p){return texture2D(grain,p/256.).r;}
+      float cirrus(vec2 p){
+        p+=vec2(cloud(p*.63),cloud(p*.75+21.))*1.6;
+        mat2 spin=mat2(1.63,-1.23,1.23,1.63);
+        float w=cloud(p)*.49;
+        p=spin*p; w+=cloud(p)*.27;
+        p=spin*p; w+=cloud(p)*.14;
+        return w+cloud(spin*p)*.10;
+      }
       void main(){
         vec3 n=normalize(ray);
         float h=max(.0,n.y);
         float glow=max(.0,dot(n,sun));
-        vec3 high=mix(vec3(.004,.098,.332),vec3(.027,.071,.222),dusk);
-        vec3 edge=mix(haze,vec3(1.,.51,.255),dusk*.74);
-        vec3 sky=mix(edge,high,1.-exp(-h*6.8));
-        vec2 p=vec2(n.x+.4*n.z,n.z*2.6)*2.8/(.095+h);
-        p+=vec2(.5,1.3)*cloud(p*.57);
-        float w=cloud(p)*.52+cloud(p*2.15)*.27+cloud(p*5.)*.13+cloud(p*12.)*.08;
-        float mist=smoothstep(.48,.82,w)*smoothstep(.0,.18,h)*.58;
-        sky=mix(sky,mix(vec3(1.),vec3(.96,.64,.59),dusk),mist);
-        sky+=vec3(1.,.87,.67)*(pow(glow,12.)*.23+pow(glow,180.)*.54+smoothstep(.99979,.99990,glow));
+        float forward=pow(glow,6.);
+        vec3 high=mix(vec3(.002,.025,.13),vec3(.023,.037,.155),dusk);
+        vec3 blue=mix(vec3(.018,.28,.72),vec3(.25,.25,.5),dusk);
+        vec3 edge=mix(vec3(.62,.85,1.),vec3(1.,.44,.21),dusk);
+        vec3 sky=mix(high,blue,exp(-h*4.7));
+        sky=mix(sky,edge,exp(-h*mix(19.,8.,dusk)));
+        // Two cloud decks, projected onto horizontal planes. Soft edges
+        // face the sun and the undersides pick up light from the snow.
+        vec2 p=n.xz/(h+.026);
+        vec2 wind=vec2(p.x+.38*p.y,p.y*1.5);
+        float thin=cirrus(wind*1.2+12.);
+        float veil=smoothstep(.52,.92,thin)*smoothstep(.02,.23,h);
+        float w=cirrus(p*1.5+17.)+.34*(cirrus(p*3.4)-.5);
+        float bank=smoothstep(.57,.84,w)*smoothstep(.0,.08,h)*(1.-smoothstep(.13,.41,h));
+        vec3 gold=mix(vec3(1.,.95,.85),vec3(1.,.46,.13),dusk);
+        vec3 white=mix(vec3(1.),vec3(1.,.62,.45),dusk);
+        sky=mix(sky,white,.26*veil);
+        sky=mix(sky,mix(white,vec3(.33,.465,.68),smoothstep(.72,.93,w)),bank*.84);
+        sky+=gold*(forward*.11+.008/(1.009-glow));
+        sky+=vec3(1.,.84,.51)*(.00012/(1.0002-glow)+2.*smoothstep(.99993,.999961,glow));
         gl_FragColor=vec4(mix(haze,sky,smoothstep(-.05,.08,n.y)),1.);
         #ifdef PEAKS
         // Ranges beyond the mapped terrain: a strip from 12 degrees below to 16.125 above the horizon.
+        #ifdef ARCADE
+        // Arcade is modelled relative to the starting gate at y = 0.
+        float elevation=.113+cameraPosition.y/17500.;
+        #else
         float elevation=clamp(cameraPosition.y-2450.,-900.,950.)/17500.;
+        #endif
         float lift=(asin(clamp(n.y,-1.,1.))+elevation+.20944)/.490874;
         if(lift>0. && lift<1.){
           vec2 at=vec2(.5+atan(n.x,-n.z)*.1591549,1.-lift);
-          vec3 range=texture2D(peaks,at).rgb*mix(vec3(1.),vec3(1.13,.83,.8),dusk);
-          range=mix(haze,range,smoothstep(.09,.65,lift)*.73);
-          gl_FragColor.rgb=mix(gl_FragColor.rgb,range,texture2D(peaksAlpha,at).r*smoothstep(.0,.2,lift));
+          vec3 range=texture2D(peaks,at).rgb;
+          range=mix(range,range*vec3(1.12,.66,.54)+vec3(.045,.036,.091),dusk);
+          vec3 mist=mix(haze,gold,dusk*forward*.56);
+          range=mix(mist,range,smoothstep(.05,.64,lift)*.72);
+          range+=gold*.004/(1.014-glow)*dusk;
+          gl_FragColor.rgb=mix(gl_FragColor.rgb,range,texture2D(peaksAlpha,at).r*smoothstep(.0,.16,lift));
         }
         #endif
         #include <colorspace_fragment>
@@ -73,13 +105,19 @@ export function atmosphere(scene,light,evening){
 export function reliefShadows(world,light){
   const field=new Float32Array(901*901);
   const sx=Math.sign(light.x),sz=Math.sign(light.z);
-  const rise=40*light.y/Math.abs(light.x);
+  // Both resort suns follow integer grid directions. Walk every
+  // intersecting ray, starting at its sun-facing edge.
+  const east=Math.abs(light.x)>Math.abs(light.z);
+  const stride=Math.round(east?Math.abs(light.x/light.z):Math.abs(light.z/light.x));
+  const rise=20*stride*light.y/Math.max(Math.abs(light.x),Math.abs(light.z));
+  const offset=east?stride*sx+901*sz:sx+stride*901*sz;
   for(let i=0;i<=900;i++){
-    const u=sx>0?900-i:i;
-    for(let v=0;v<=900;v++){
+    const along=(east?sx:sz)>0?900-i:i;
+    for(let j=0;j<=900;j++){
+      const u=east?along:j, v=east?j:along, cross=j+(east?sz:sx);
       const k=u+901*v;
       const h=world.ground((u-450)*20,(v-450)*20);
-      field[k]=i<2||v+sz<0||v+sz>900?h:Math.max(h,field[k+2*sx+901*sz]-rise);
+      field[k]=i<stride||cross<0||cross>900?h:Math.max(h,field[k+offset]-rise);
     }
   }
   return (x,z,y)=>{
@@ -92,117 +130,206 @@ export function reliefShadows(world,light){
 
 export function alpineSnow(noise,shade){
   const mat=new T.MeshLambertMaterial({vertexColors:true});
-  const {snow_groomed_normal:groomed,snow_powder_normal:drifts,cliff_color:cliff,cliff_normal:cliffRelief}=kit.maps;
-  if(kit.ready)mat.defines={SCULPTED:1};
+  mat.defines={};
+  if(kit.ready)mat.defines.SCULPTED=1;
+  if(shade)mat.defines.ALPINE=1;
   mat.onBeforeCompile=shader=>{
     shader.uniforms.grain={value:noise};
-    shader.uniforms.shelter={value:shade.map};
-    shader.uniforms.shelterOrigin={value:shade.origin};
-    if(kit.ready)Object.assign(shader.uniforms,{groomed:{value:groomed},drifts:{value:drifts},cliff:{value:cliff},cliffRelief:{value:cliffRelief}});
-    shader.vertexShader='attribute vec4 piste; varying vec4 pisteInfo; varying vec3 snowPos;\n'+shader.vertexShader
-      .replace('#include <begin_vertex>','#include <begin_vertex>\n pisteInfo=piste; snowPos=position;');
+    if(shade){
+      shader.uniforms.shelter={value:shade.map};
+      shader.uniforms.shelterOrigin={value:shade.origin};
+      shader.uniforms.boots={value:shade.boots};
+    }
+    if(kit.ready){
+      const m=kit.maps;
+      Object.assign(shader.uniforms,{
+        groomed:{value:m.snow_groomed_normal},drifts:{value:m.snow_powder_normal},cuts:{value:m.snow_cuts},
+        banks:{value:m.snow_banks},
+        cliff:{value:m.cliff_color},cliffRelief:{value:m.cliff_normal}
+      });
+    }
+    shader.vertexShader=`
+      attribute vec4 piste;
+      varying vec4 pisteInfo;
+      varying vec3 snowPos;
+      #ifdef ALPINE
+        attribute float sunlight;
+        attribute float grooming;
+        attribute float drift;
+        varying vec3 exposure;
+      #endif
+    `+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+      pisteInfo=piste;
+      #ifdef ALPINE
+        // Level out before the switch to 20 m cells at least 400 m away.
+        float bank=drift*(1.-smoothstep(180.,360.,distance(position.xz,cameraPosition.xz)));
+        transformed.y+=bank;
+        exposure=vec3(sunlight,grooming,bank);
+      #endif
+      snowPos=transformed;`);
     shader.fragmentShader=`
       uniform sampler2D grain;
-      uniform sampler2D shelter;
-      uniform vec2 shelterOrigin;
       varying vec4 pisteInfo;
       varying vec3 snowPos;
       float noiseAt(vec2 st){return texture2D(grain,st/256.).r-.5;}
+      #ifdef ALPINE
+        uniform sampler2D shelter;
+        uniform vec2 shelterOrigin;
+        uniform vec4 boots;
+        varying vec3 exposure;
+      #endif
       #ifdef SCULPTED
-      uniform sampler2D groomed, drifts, cliff, cliffRelief;
-      float cragAmount=0.;
-      // Bend a normal by a texture laid out along uv, using screen derivatives.
+      uniform sampler2D groomed, drifts, cuts, banks, cliff, cliffRelief;
+      // Transform tangent-space slopes to the surface, even where an
+      // oblique piste runs across the gradient of the mountain.
       vec3 bend(vec3 n,vec3 q0,vec3 q1,vec2 uv,vec2 slope){
         vec2 a=dFdx(uv),b=dFdy(uv);
         vec3 u=cross(q1,n)*a.x+cross(n,q0)*b.x, v=cross(q1,n)*a.y+cross(n,q0)*b.y;
         float size=max(dot(u,u),dot(v,v));
-        return size==0.?n:normalize(n+(u*slope.x+v*slope.y)*inversesqrt(size));
+        return normalize(n+(u*slope.x+v*slope.y)*inversesqrt(max(size,1.e-16)));
       }
       #endif
     `+shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-      #ifdef SCULPTED
-      {
-        vec2 q=snowPos.xz;
-        float dist=length(vViewPosition), fade=1.-smoothstep(30.,140.,dist);
-        float combed=groom*(1.-cragAmount);
-        vec2 comb=texture2D(groomed,pisteInfo.xy/3.).xy*2.-1.;
-        vec2 wind=texture2D(drifts,q/6.).xy*2.-1.+(texture2D(drifts,q/47.).xy*2.-1.)*.56;
-        vec3 base=normal, q0=dFdx(-vViewPosition), q1=dFdy(-vViewPosition);
-        normal=bend(base,q0,q1,q,wind*vec2(1.,-1.)*(.45-.25*max(0.,pisteInfo.z))*(1.-cragAmount)*max(fade,.12));
-        normal=bend(normal,q0,q1,pisteInfo.xy,comb*vec2(1.,-1.)*.20*combed*fade);
-        vec3 facing=abs(base*mat3(viewMatrix));
-        float turn=smoothstep(.4,.6,facing.x/(facing.x+facing.z+.0001));
-        vec2 faceX=vec2(snowPos.z,snowPos.y), faceZ=vec2(snowPos.x,snowPos.y);
-        vec2 rx=texture2D(cliffRelief,vec2(faceX.x,-faceX.y)/24.).xy*2.-1., rz=texture2D(cliffRelief,vec2(faceZ.x,-faceZ.y)/24.).xy*2.-1.;
-        normal=bend(normal,q0,q1,faceX,rx*cragAmount*turn);
-        normal=bend(normal,q0,q1,faceZ,rz*cragAmount*(1.-turn));
-      }
-      #endif`).replace('#include <map_fragment>',`
       vec2 p=snowPos.xz;
       float depth=length(vViewPosition);
-      vec2 rockUV=vec2(p.x+p.y*.47,snowPos.y*1.9-p.y*.08);
-      float drift=noiseAt(p*.073)*.12+noiseAt(p*.24)*.067+noiseAt(p*1.27)*.038;
-      // Suppress stretched corduroy at piste crossings and the ends of runs.
-      vec2 dx=dFdx(p),dy=dFdy(p), u=dFdx(pisteInfo.xy), v=dFdy(pisteInfo.xy);
-      float stretch=abs(u.x*v.y-u.y*v.x)/max(.000001,abs(dx.x*dy.y-dx.y*dy.x));
-      float stable=1.-smoothstep(.19,.62,abs(stretch-1.));
-      float groom=max(0.,pisteInfo.z)*stable*(1.-smoothstep(.013,.052,fwidth(pisteInfo.x)));
-      groom*=smoothstep(-.47,.07,noiseAt(p*.32)+.33*noiseAt(p*1.1));
-      float rock=noiseAt(rockUV*.13)+.58*noiseAt(rockUV*.7)+.25*noiseAt(rockUV*2.2);
-      float crag=smoothstep(.14,.41,pisteInfo.w+rock*.26);
-      float powder=1.-max(0.,pisteInfo.z);
-      diffuseColor.rgb*=1.+powder*drift;
-      #ifdef SCULPTED
-      // Fractured strata seen from the side the face looks towards. A second,
-      // larger copy hides the repeat across a whole mountainside.
-      vec3 side=abs(normalize(vNormal)*mat3(viewMatrix));
-      float turnX=smoothstep(.4,.6,side.x/(side.x+side.z+.0001));
-      vec3 stone=mix(texture2D(cliff,vec2(p.x,-snowPos.y)/24.).rgb,texture2D(cliff,vec2(p.y,-snowPos.y)/24.).rgb,turnX);
+      float trail=clamp(pisteInfo.z,0.,1.), powder=1.-trail;
+      float shaped=max(0.,pisteInfo.z-1.);
+      float drift=noiseAt(p*.073)*.18+noiseAt(p*.24)*.092+noiseAt(p*1.27)*.053;
+      float glint=0., crag=0., ice=0., sunlightMask=1.;
       vec2 folds=vec2(p.x*.75+p.y*.55,-snowPos.y+.18*p.x-.15*p.y);
-      vec3 broad=texture2D(cliff,folds/203.).rgb;
-      // Broken outcrops interrupt the snow on steep flanks. Erode the edges
-      // along the same bedding as the rock, down to sub-grid scales.
-      float bedding=texture2D(cliffRelief,folds/203.).g-.5;
-      float ledge=pisteInfo.w+rock*.24+bedding*.52+.16*noiseAt(folds/31.);
-      crag=smoothstep(.16,.36,ledge)*smoothstep(.0,.09,pisteInfo.w);
-      stone=mix(stone,broad,.14+.66*smoothstep(50.,750.,depth))*(.78+rock*.67);
-      cragAmount=crag;
-      diffuseColor.rgb=mix(diffuseColor.rgb,stone,crag);
-      #else
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.235,.31)*(.68+rock*.72),crag);
+      // The spread of the old ski cuts is independent of the grooming
+      // lanes. Crossings keep their scuffs, even when piste UVs change.
+      vec2 worn=mat2(.91,-.415,.415,.91)*p;
+      worn.x+=1.2*noiseAt(worn*.11);
+      vec2 turns=mat2(.975,.222,-.222,.975)*p;
+      turns.x+=2.*noiseAt(turns*.065);
+      vec2 lane=pisteInfo.xy;
+      float stable=1.;
+      #ifdef ALPINE
+        stable=smoothstep(.07,.92,exposure.y);
       #endif
-      if(depth<100.){
-        float x=pisteInfo.x, along=pisteInfo.y;
-        float grainy=noiseAt(p*39.)*.19+noiseAt(p*10.4)*.09+noiseAt(p*4.)*.05;
-        float nearSnow=1.-smoothstep(40.,100.,depth);
-        // Long, fine groomer grooves, broken by the curved cuts of earlier turns.
-        float ridges=cos(x*104.72)*.042*groom;
-        float lines=sin(x*1.61+noiseAt(p*.61)*.12)*.014;
-        float cut=abs(mod(x+3.1*sin(along*.139)+.72*sin(along*.224+x*.18),11.4)-5.7);
-        float trench=abs(cut-.167);
-        float rut=exp(-trench*20.)-.38*exp(-abs(trench-.11)*22.);
-        #ifdef SCULPTED
-        ridges*=.4;
+      float groom=trail*stable*(1.-smoothstep(.018,.064,fwidth(lane.x)));
+      float crystal=noiseAt(p*72.);
+      float frost=noiseAt(p*20.7);
+      float nearSnow=1.-smoothstep(27.,89.,depth);
+      float grainy=crystal*.22+frost*.17+noiseAt(p*5.7)*.11;
+      vec3 base=normal;
+      #ifdef SCULPTED
+        vec3 q0=dFdx(-vViewPosition), q1=dFdy(-vViewPosition);
+        vec3 facing=abs(base*mat3(viewMatrix));
+        float turnX=smoothstep(.35,.65,facing.x/(facing.x+facing.z+.0001));
+        vec2 faceX=vec2(p.y,-snowPos.y), faceZ=vec2(p.x,-snowPos.y);
+        vec3 wind=texture2D(drifts,p/6.).rgb;
+        vec3 slab=texture2D(drifts,p/51.).rgb;
+        vec3 comb=texture2D(groomed,lane/3.).rgb;
+        vec3 rut=texture2D(cuts,worn/24.).rgb;
+        vec3 carve=texture2D(cuts,turns/vec2(28.,33.)+.34).rgb;
+        float ruts=(rut.b-.315)*.82+(carve.b-.315)*.88;
+        float cut=trail*nearSnow*(1.-shaped);
+        float beaten=smoothstep(.03,.34,ruts);
+        float depthFade=1.-smoothstep(55.,540.,depth);
+        float strength=nearSnow*(.47+powder*1.04);
+        groom*=(1.-beaten)*smoothstep(-.51,.1,noiseAt(p*.39)+.24*frost);
+        vec2 windNorm=(wind.xy-.5)*strength+(slab.xy-.5)*(.21+1.05*powder)*depthFade;
+        // The tall, windward crests break over a bank of softer,
+        // wind-packed snow. A second scale avoids a uniform wavelength.
+        vec2 curl=vec2(p.x+.35*p.y,p.y-.35*p.x);
+        vec3 crust=texture2D(drifts,curl/vec2(13.,3.2)).rgb;
+        windNorm+=vec2(.34,.72)*(crust.xy-.5)*nearSnow*powder;
+        #ifdef ALPINE
+          // A soft windward shoulder and a steeper lee lip. Rotate the two
+          // scales independently so the smaller folds break across the bank.
+          float fresh=smoothstep(.0,.11,exposure.z)*powder;
+          vec2 ripple=mat2(.8,-.6,.6,.8)*p;
+          vec2 shift=vec2(noiseAt(p*.097),noiseAt(p*.092+18.));
+          vec3 bank=texture2D(banks,(p+shift*1.6)/12.).rgb;
+          vec3 roll=texture2D(banks,(ripple-shift*1.9)/vec2(21.,16.)+.28).rgb;
+          windNorm*=1.-fresh*.72;
+          float hollow=.56*bank.b+.44*roll.b;
+          diffuseColor.rgb*=1.+fresh*((hollow-.44)*vec3(.87,.64,.34)+.26*(exposure.z-.21));
+          normal=bend(base,q0,q1,p,(bank.xy-.5)*vec2(2.1,-2.1)*fresh);
+          normal=bend(normal,q0,q1,ripple,(roll.xy-.5)*vec2(1.2,-1.2)*fresh);
+          // A shallow pocket of compressed powder with a raised, broken rim.
+          vec2 foot=p-boots.xy;
+          float reach=dot(foot,boots.zw);
+          float rim=length(foot-.43*reach*boots.zw)+.28*grainy;
+          float dent=(1.-smoothstep(.23,.48,rim))-.28*(1.-smoothstep(.0,.13,abs(rim-.52)));
+          diffuseColor.rgb*=1.-vec3(.48,.36,.19)*dent*fresh*dot(boots.zw,boots.zw);
         #endif
-        float piste=(ridges+lines-.19*rut)*stable*max(0.,pisteInfo.z);
-        if(pisteInfo.z<-.5){
-          float moguls=sin(along*1.93+sin(x*1.62)*1.5)*cos(x*1.61+drift)*.23;
-          piste=moguls*stable*(-pisteInfo.z);
+        normal=bend(normal,q0,q1,p,windNorm*vec2(1.,-1.));
+        normal=bend(normal,q0,q1,worn,(rut.xy-.5)*vec2(.96,-.96)*cut);
+        normal=bend(normal,q0,q1,turns,(carve.xy-.5)*vec2(1.09,-1.09)*cut);
+        vec2 relief=(comb.xy-.5)*groom*.79;
+        normal=bend(normal,q0,q1,lane,relief*vec2(1.,-1.));
+        float bounce=(comb.b-.5)*groom*.43+(wind.b-.5)*strength*.5+(slab.b-.5)*.32*powder;
+        diffuseColor.rgb*=1.+bounce-vec3(.39,.30,.18)*ruts*cut;
+        ice=beaten*cut;
+        #ifdef ALPINE
+          // Steep faces expose fractured bedding at two distinct scales.
+          float rock=noiseAt(folds*.13)+.58*noiseAt(folds*.7)+.25*noiseAt(folds*2.2);
+          float bedding=texture2D(cliffRelief,folds/203.).g-.5;
+          float ledge=pisteInfo.w+rock*.26+bedding*.59+.19*noiseAt(folds/31.);
+          crag=smoothstep(.13,.33,ledge)*smoothstep(.0,.09,pisteInfo.w);
+          vec3 stone=mix(texture2D(cliff,faceZ/24.).rgb,texture2D(cliff,faceX/24.).rgb,turnX);
+          vec3 broad=texture2D(cliff,folds/203.).rgb;
+          stone=mix(stone,broad,.14+.66*smoothstep(50.,750.,depth))*(.65+rock*.65);
+          vec2 rx=texture2D(cliffRelief,faceX/24.).xy*2.-1., rz=texture2D(cliffRelief,faceZ/24.).xy*2.-1.;
+          normal=bend(normal,q0,q1,faceX,rx*vec2(1.,-1.)*crag*turnX);
+          normal=bend(normal,q0,q1,faceZ,rz*vec2(1.,-1.)*crag*(1.-turnX));
+          diffuseColor.rgb=mix(diffuseColor.rgb,stone,crag);
+        #endif
+      #else
+        crag=smoothstep(.12,.38,pisteInfo.w+drift);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.235,.31)*(.68+drift),crag);
+        diffuseColor.rgb*=1.+cos(lane.x*104.72)*.06*groom;
+      #endif
+      float ridge=abs(fract(lane.x/4.86+.5)-.5);
+      float seam=(smoothstep(.004,.015,ridge)-smoothstep(.018,.036,ridge))*.061;
+      float mogul=sin(lane.y*1.93+sin(lane.x*1.62)*1.5)*cos(lane.x*1.61+drift)*.23;
+      float lines=(seam-.112*exp(-ridge*140.)+.018*cos(lane.x*1.293))*trail*(1.-shaped);
+      diffuseColor.rgb*=1.+drift*(.42+.69*powder)+nearSnow*(grainy+stable*(lines+mogul*max(0.,-pisteInfo.z)));
+      // Crystals live in the snow, not on the screen. The viewing angle
+      // changes which of them light up as we pass.
+      float flash=sin(57.*dot(normalize(vViewPosition)*mat3(viewMatrix),vec3(.6,.4,.7))+36.*frost);
+      glint=smoothstep(.284,.46,crystal)*smoothstep(.63,.98,flash)*(1.-smoothstep(6.,27.,depth));
+      #ifdef ALPINE
+        vec2 local=(p-shelterOrigin)/512.;
+        float shade=texture2D(shelter,local).r*(1.-smoothstep(.38,.48,length(local-.5)));
+        float cloud=noiseAt(p*.0018)+.53*noiseAt(p*.0041);
+        sunlightMask=exposure.x*(1.-.58*smoothstep(.02,.46,cloud))*(1.-shade*.59);
+        diffuseColor.rgb*=1.-shade*vec3(.31,.24,.14);
+        if(pisteInfo.w<0.){
+          float water=smoothstep(.15,.83,-pisteInfo.w);
+          vec3 lake=snowPos.y<1900.?vec3(.025,.19,.28)*(1.+drift):vec3(.59,.83,.94)+drift*.28;
+          diffuseColor.rgb=mix(diffuseColor.rgb,lake,water);
+          ice=water;
         }
-        // Crystals catch the sun at some angles only, so they twinkle as you move.
-        float facet=noiseAt(p*53.+vViewPosition.xy*.35);
-        float glint=smoothstep(.41,.475,facet)*(1.-smoothstep(6.,32.,depth))*1.3;
-        diffuseColor.rgb*=1.+nearSnow*(grainy+piste+drift*.18+glint*.38);
-      }
-      vec2 local=(p-shelterOrigin)/512.;
-      float shade=texture2D(shelter,local).r*(1.-smoothstep(.38,.48,length(local-.5)));
-      diffuseColor.rgb*=1.-shade*vec3(.52,.42,.29);
-      if(pisteInfo.w<0.){
-        float water=smoothstep(.15,.83,-pisteInfo.w);
-        vec3 ice=vec3(.59,.83,.94)+drift*.28;
-        vec3 reservoir=vec3(.025,.19,.28)*(1.+drift);
-        diffuseColor.rgb=mix(diffuseColor.rgb,snowPos.y<1900.?reservoir:ice,water);
-      }
+      #endif
+    `).replace('#include <opaque_fragment>',`
+      // Keep mountain occlusion out of the skylight. Hard pack has a
+      // tighter forward reflection than powder, with a soft rim at grazing angles.
+      vec3 direct=reflectedLight.directDiffuse*sunlightMask;
+      vec3 indirect=reflectedLight.indirectDiffuse;
+      #if NUM_DIR_LIGHTS > 0
+        vec3 eye=normalize(vViewPosition);
+        float grazing=1.-max(0.,dot(base,eye));
+        float halfCos=clamp(dot(normal,normalize(eye+directionalLights[0].direction)),0.,1.);
+        float sheen=pow(halfCos,24.)*.12+pow(halfCos,100.)*ice*.35;
+        float spec=sheen+1.24*glint+.1*grazing*grazing;
+        direct*=1.+spec*(1.-crag);
+      #endif
+      outgoingLight=direct*.87+indirect;
+      #if defined(ALPINE) && defined(USE_FOG)
+        // Low cloud catches the sun in the valley. Keep peaks above
+        // the inversion clear, and feather both edges on the foothills.
+        float valley=1.-smoothstep(1580.,2440.,snowPos.y+240.*cloud);
+        float haze=valley*smoothstep(320.,3600.,depth);
+        outgoingLight=mix(outgoingLight,fogColor,haze*.31);
+      #endif
+      // Roll off sunlit whites before the framebuffer clamps them.
+      vec3 excess=max(outgoingLight-.67,vec3(0.));
+      outgoingLight+=excess/(1.+excess*2.72)-excess;
+      #include <opaque_fragment>
     `);
   };
   return mat;

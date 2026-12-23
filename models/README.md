@@ -1,6 +1,6 @@
 # 3D models
 
-The skier, snowboarder, trees, rocks, buildings, lifts, snow and distant mountains are made in Blender 5.3 from the Python scripts in `src/`. `build.sh` runs them and packs the result into `dist/models`, which is all the game loads (about 15 MB).
+The skier, snowboarder, trees, rocks, buildings, lifts, snow and distant mountains are made in Blender 5.3 from the Python scripts in `src/`. `build.sh` runs them and packs the result into `dist/models`, which is all the game loads (about 16 MB).
 
 ```sh
 models/build.sh            # everything
@@ -8,11 +8,11 @@ models/build.sh trees      # one group, then repack
 models/build.sh pack       # only repack
 ```
 
-The groups are `riders`, `rocks`, `trees`, `buildings`, `lifts`, `spray` and `panorama`. The script needs Node.js and Blender. Set `BLENDER` if Blender isn't in `/Applications`.
+The groups are `riders`, `rocks`, `trees`, `buildings`, `snow`, `park`, `lifts`, `spray` and `panorama`. The script needs Node.js and Blender. Set `BLENDER` if Blender isn't in `/Applications`.
 
 ## Inspect the models
 
-Open `blend/rider_ski.blend`, `blend/rider_board.blend`, `blend/trees.blend` or `blend/lifts.blend` in Blender. Each opens with one full-detail mesh visible. In the Outliner, hide that mesh with the eye icon and show another, such as `station`, `chair_6` or `fir`. Select it and press Numpad . to frame it. Use Material Preview to see the jacket colours, lens coating and cut-out branches. For poses, show the rider’s `rig` and switch to Pose Mode.
+Open `blend/rider_ski.blend`, `blend/rider_board.blend`, `blend/trees.blend`, `blend/rocks.blend` or `blend/lifts.blend` in Blender. Each opens with one full-detail mesh visible. In the Outliner, hide that mesh with the eye icon and show another, such as `station`, `chair_6` or `fir`. Select it and press Numpad . to frame it. Use Material Preview to see the jacket colours, lens coating and cut-out branches. For poses, show the rider’s `rig` and switch to Pose Mode.
 
 The meshes share the same origin. The game packer exports all levels of detail, including hidden meshes. Keep the `tex/` directory beside `blend/` so Blender can find the linked maps.
 
@@ -29,7 +29,9 @@ The meshes share the same origin. The game packer exports all levels of detail, 
 | Trees | `trees.py` | `trees` | `dist/landscape.js` |
 | Buildings | `tiles.py`, `build.py`, `hotels.py` | `buildings` | `dist/landscape.js`, `dist/facade.js` |
 | Lifts and stations | `lifts.py`, `terminal.py` | `lifts` | `dist/lifts.js` |
-| Snow and cliffs | `tiles.py` | textures only | `dist/alpine.js` |
+| Cliffs (buildings group) | `tiles.py` | textures only | `dist/alpine.js` |
+| Snow | `snow.py` | textures only | `dist/alpine.js` |
+| Snow parks | `park.py` | `park` | `dist/park-view.js`, `dist/park-signs.js` |
 | Spray | `spray.py` | textures only | `dist/view.js` |
 | Distant ranges | `panorama.py` | textures only | `dist/alpine.js` |
 
@@ -38,6 +40,8 @@ The meshes share the same origin. The game packer exports all levels of detail, 
 ## How the game uses them
 
 - Models are in metres with Y up and face −Z. Names ending in `_lod1` and `_lod2` are lighter versions for the distance.
+- Open `blend/park.blend` for the timber SPARK tunnel. The Outliner also holds the flag, box and rail. Each six-metre jib has its riding surface at Y = 0. Keep it aligned with `dist/park-lines.js`, which shapes the snow under the hardware and supplies the same jump profile to the renderer and rider.
+- Run `models/build.sh snow` to rebuild the 3 m groomed snow, 6 m wind drifts, 12 m powder banks and 24 m sheet of ski and board tracks. Keep those scales in sync with `dist/alpine.js`. The blue channel stores height for the banks and brightness for the groomed and powder normal maps. Blender uses the separate colour and normal PNGs.
 - The riders have 16 bones and no animation of their own. `pose()` in `dist/rider.js` still decides every stance, and `dist/body.js` moves the bones to match. The bodies are modelled in the resting stance that `dump_poses.mjs` writes to `poses.json`. If you change that stance, rebuild the riders.
 - The jacket has its own material. Pants, helmet and board colours use the `_tint` textures, which mark what each picked colour replaces. Their starting colours are repeated in `dist/body.js`.
 - `chair_1` to `chair_8` are chairs by seat count. Seats are 0.6 m apart in both `lifts.py` and `dist/lifts.js`.

@@ -80,7 +80,7 @@ function drawLandmarks(ctx,world){
 function network(world) {
   if(paths.has(world)) return paths.get(world);
   const routes = [];
-  for(const [features,lift] of [[world.pistes,false],[world.lifts,true]]) {
+  for(const [features,lift] of [[world.pistes.concat(world.parkLines||[]),false],[world.lifts,true]]) {
     for(const [index,feature] of features.entries()) {
       const {points}=feature;
       const name=feature.name || (lift?'Lift '+(index+1):'');

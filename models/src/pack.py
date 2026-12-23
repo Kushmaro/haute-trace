@@ -22,18 +22,29 @@ def shrink(a,k): h,w,c=a.shape; return a.reshape(h//k,k,w//k,k,c).mean((1,3))
 def write(name,a,q):
     h,w=a.shape[:2]; im=bpy.data.images.new(name,w,h,alpha=False,is_data=True); b=np.ones((h,w,4),np.float32); b[...,:3]=a; im.pixels.foreach_set(b.ravel()); p=os.path.join(DST,name+'.webp')
     im.filepath_raw=p; im.file_format='WEBP'; im.save(quality=q); print('PACK',name,w,h,os.path.getsize(p)//1024,'KB',flush=True)
-def tex(name,q=86,k=1,alpha=False):
+def pixels(name):
     im=bpy.data.images.load(out('tex',name+'.png')); im.colorspace_settings.name='Non-Color'; w,h=im.size; a=np.empty(w*h*4,np.float32); im.pixels.foreach_get(a); a=a.reshape(h,w,4)
+    return a
+def tex(name,q=86,k=1,alpha=False):
+    a=pixels(name)
     for n,m in used.items():
         if name.startswith(n) and not name.endswith('_normal'): a=fill(a,m)
     if k>1: a=shrink(a,k)
     write(name,a[...,:3],q)
     if alpha: write(name+'_alpha',np.repeat(a[...,3:],3,-1),q)
-for n in ('rider_ski','rider_board','trees','rocks','buildings','lifts'): glb(n)
+for n in ('rider_ski','rider_board','trees','rocks','buildings','lifts','park'): glb(n)
 fresh(1,(64,64))
 for n in ('rider_ski','rider_board'): tex(n+'_color',88); tex(n+'_normal',88); tex(n+'_orm',85,2); tex(n+'_tint',88)
 for n in ('rocks','buildings'): tex(n+'_color',84,alpha=n=='buildings'); tex(n+'_normal',84)
 tex('conifer_branches',84,alpha=True); tex('conifer_far',86,alpha=True); tex('panorama',88,alpha=True)
-for n in ('snow_groomed','snow_powder','cliff'): tex(n+'_normal',84)
-tex('cliff_color',84)      # the game tints its own snow, so only the relief is needed
+for n in ('snow_groomed','snow_powder'):
+    # The snow shader only needs XY. Use B for the compressed snow's
+    # brightness relative to the base snow colour (0xef in sRGB).
+    relief=pixels(n+'_normal')[...,:3]
+    relief[...,2]=np.clip(.5+6*(pixels(n+'_color')[...,1]-239/255),0,1)
+    write(n+'_normal',relief,91)
+tex('snow_cuts',92)
+tex('snow_banks',94)
+tex('cliff_normal',84)
+tex('cliff_color',84)
 for n in ('spray_fan','spray_puff'): tex(n,84,alpha=True)

@@ -2,6 +2,7 @@ import * as T from './vendor/three.module.js';
 import { makeScenery } from './scenery.js';
 import { kit, model } from './kit.js';
 import { rampHeight, randomSeed } from './course.js';
+import { alpineSnow } from './alpine.js';
 
 const red = '#ed3215', blue = '#0355c7', navy = '#092749';
 const light = '#fffcf0';
@@ -35,7 +36,7 @@ export function snowMaterial() {
 }
 
 function terrain(c,start,material) {
-  const verts=[],colors=[],index=[],uv=[];
+  const verts=[],colors=[],index=[],uv=[],piste=[];
   const color=new T.Color(), track=new T.Color(0xf7fbff), bank=new T.Color(0xb9d7f0);
   const cols = 90;
   for(let i=0;i<=60;i++){
@@ -51,6 +52,7 @@ function terrain(c,start,material) {
       color.copy(track).lerp(bank, mix);
       colors.push(color.r,color.g,color.b);
       uv.push(d/15,s/15);
+      piste.push(d,s,T.MathUtils.smoothstep(-h,-2,3),0);
       const n=i*(cols+1)+j;
       if(i && j) index.push(n-cols-2,n-cols-1,n-1,n-1,n-cols-1,n);
     }
@@ -59,6 +61,7 @@ function terrain(c,start,material) {
   geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
   geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  geo.setAttribute('piste',new T.Float32BufferAttribute(piste,4));
   geo.setIndex(index);
   geo.computeVertexNormals();
   const mesh = new T.Mesh(geo,material);
@@ -178,8 +181,8 @@ function buildLift(c,models,material,parent) {
   };
 }
 
-export function buildMountain(c,parent) {
-  const snow=snowMaterial();
+export function buildMountain(c,parent,noise) {
+  const snow=noise?alpineSnow(noise):snowMaterial();
   const models=makeScenery();
   const modelMat=new T.MeshLambertMaterial({vertexColors:true});
   const plain=new T.MeshLambertMaterial();

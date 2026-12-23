@@ -60,12 +60,6 @@ def tn(k,o,seed):   # periodic fractal noise
         f=k*2**q; t=g.uniform(-1,1,(f,f)); x,y=u*f,v*f; i,j=np.floor(x).astype(int),np.floor(y).astype(int); a,b=x-i,y-j; a=a*a*(3-2*a); b=b*b*(3-2*b); w=lambda i,j:t[j%f,i%f]; r+=.5**q*((w(i,j)*(1-a)+w(i+1,j)*a)*(1-b)+(w(i,j+1)*(1-a)+w(i+1,j+1)*a)*b)
     return r
 rg=lambda k,o,s:1-np.abs(tn(k,o,s))
-# groomed corduroy over 3 m: 1024/3m; ridges every 6 cm run along V
-r=u*50; saw=.5+.5*np.cos(2*np.pi*(r+.03*tn(6,3,1))); crumb=np.maximum(tn(64,3,2),0)**2; h=.011*saw**.8*(1-.55*np.clip(tn(5,3,3)*1.3,0,1))+.0035*crumb+.010*tn(4,3,4)
-c=srgb(0xeef3fa)*(1+.05*(saw-.5)+.03*tn(8,4,5))[...,None]; savetex('snow_groomed_color',c); savetex('snow_groomed_normal',nrm(h,3/N,True)*.5+.5,True)
-# wind-packed powder over 6 m: ripples and drifts
-w=v*9+.9*tn(3,3,6)+.6*u*0; rip=(1-np.abs(((w)%1)*2-1)**1.6); h=.05*rip*np.clip(.5+tn(3,2,7),0,1)+.09*tn(3,4,8)+.006*tn(128,2,9)
-c=srgb(0xf4f7fc)*(1+.035*tn(4,4,10))[...,None]; savetex('snow_powder_color',c); savetex('snow_powder_normal',nrm(h,6/N,True)*.5+.5,True)
 # fractured cliff over 24 m, strata tilted
 s=v*7+u*1.0*2+.55*tn(4,4,11); k=np.floor(s); fr=s-k; st=np.sin((k%7)*12.9)*.5+.5; j=rg(7,4,12)**9; h=1.3*st+.9*fr**2+1.6*tn(5,6,13)-1.1*j
 cr=srgb(0x4f5054)*(1-st[...,None])+srgb(0x7b756e)*st[...,None]; cr=cr*(1+.45*tn(10,6,14)-.45*j)[...,None]; ir=sst(.1,.7,tn(3,4,15))[...,None]*.35; cr=cr*(1-ir)+srgb(0x866c50)*ir

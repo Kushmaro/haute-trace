@@ -70,7 +70,9 @@ Your skis or board leave tracks in the snow, deeper in powder. Powder off the pi
 
 ### Parks, snow and rocks
 
-The terrain parks are the real ones from OpenStreetMap (`piste:type=snow_park`), drawn on their real lines: the Snow Park in Tignes and Apocalypse Park and the Snow Park in Les Arcs get table-top kickers (small, medium and large in turn), and the boardercross runs (Boarder Cross and Easy Border in Tignes, the two Boardercross runs in Les Arcs) get rollers, banked turns on their bends and a step-up. Their shapes throw you without pressing jump. Elsewhere you follow the mountain as before.
+Open the mountain map (**M**) and choose **Pistes**. Pick **Snow Park** for the entrance or start directly on one of 13 lines. Alpha Park in Tignes progresses from green rollers and boxes to paired L and XL takeoffs. SPARK in Les Arcs has a timber entrance, parallel jump and box lines, rails and an expert line with a hip and a wall. Ride over a blue lip at speed to take off without pressing jump.
+
+Follow the gates through the banked turns and rollers of Boarder Cross and Easy Border in Tignes and both Boardercross courses in Les Arcs. The park locations and routes follow the mapped terrain. The [seasonal builds are estimates](MAPS.md#snow-parks-and-boardercross).
 
 Tignes also has its two real fun slopes: Animaux Super-Héros from the top of the Bollin chair at Val Claret (bends, whoops and tunnels, with the super-hero mountain animals beside the track) and the Kästle race track at the foot of Palafour (a timed parallel slalom that keeps your best, then tunnels and bells that ring as you pass). See [MAPS.md](MAPS.md#fun-slopes) for what is real and what is drawn.
 

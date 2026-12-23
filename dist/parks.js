@@ -4,6 +4,8 @@
 // the snow parks, rollers and banked turns on the boardercross runs.
 // Every shape is zero or higher, so the detailed park ribbon always sits on
 // top of the coarser terrain tiles underneath it.
+import { buildLines, lineHeight } from './park-lines.js';
+import { crossShape } from './boardercross.js';
 const {abs,exp,floor,hypot,sin,atan2,PI}=Math;
 const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
 const smooth=t=>t*t*(3-2*t);
@@ -32,7 +34,20 @@ export function prepareParks(world){
     const bends=p.map((_,i)=>i&&i<p.length-1?wrap(yaw(i)-yaw(i-1))/Math.max(4,(at[i+1]-at[i-1])/2):0);
     Object.assign(piste,{park:kind,at,bends,length:at.at(-1)});
     world.parks.push(piste);
+    if(piste.sources?.[0]==='way/367871544'){
+      const {x,z,yaw}=parkPoint(piste,0);
+      world.sparkEntrance={piste,x,z,dx:sin(yaw),dz:-Math.cos(yaw),start:-22,end:46,portal:parkPoint(piste,20)};
+    }
   }
+  world.parkAt=buildLines(world);
+}
+
+export function parkPoint(piste,along,across=0){
+  const {at,points}=piste;
+  let i=1;
+  while(i<at.length-1&&at[i]<along)i++;
+  const [x,z]=points[i-1],[a,b]=points[i],yaw=atan2(a-x,z-b),s=along-at[i-1];
+  return {x:x+s*sin(yaw)+across*Math.cos(yaw),z:z-s*Math.cos(yaw)+across*sin(yaw),yaw};
 }
 
 function bendAt(piste,along){
@@ -57,6 +72,8 @@ export function parkShape(piste,along,across){
   const w=piste.width, side=abs(across);
   const inside=smooth(clamp((w-side)/3,0,1));
   if(piste.park==='park'){
+    // The mapped ways connect the lift, entrance and freestyle lines.
+    if(piste.sources)return 0;
     // Kickers down the middle every 48 m, small, medium and large in turn.
     const k=floor((along-25)/48), s=along-25-k*48;
     if(k<0||along>piste.length-30)return 0;
@@ -72,7 +89,9 @@ export function parkShape(piste,along,across){
     if(out>0)h+=clamp(abs(bend)*22,0,1)*1.3*clamp(out/w,0,1)**1.4*clamp((w+2-side)/2,0,1);
     return h;
   }
-  // Boardercross: three rollers, then a step-up, every 70 m; banked turns on the bends.
+  const course=crossShape(piste,along,across,bendAt(piste,along));
+  if(course!==null)return course;
+  // Generic boardercross for courses without a mapped layout.
   let h=0;
   const k=floor((along-20)/70), s=along-20-k*70;
   if(k>=0&&along<piste.length-20){
@@ -92,7 +111,23 @@ export function parkShape(piste,along,across){
 // (what you actually ride on: elevation, snow and park shapes).
 export function snowLayer(world){
   const {depth,berm}=SNOW;
+  const entry=world.sparkEntrance;
   function layer(x,z,shapes){
+    const lane=world.parkAt(x,z);
+    if(lane)return shapes?lineHeight(lane.line,lane.s,lane.u,world.ground(x,z)):0;
+    // Bank snow against the downhill side of the SPARK tunnel so the
+    // passage is level across the skis on the steep traverse.
+    if(shapes&&entry){
+      const {x:a,z:b,dx,dz,start,end}=entry;
+      const s=(x-a)*dx+(z-b)*dz, u=(z-b)*dx-(x-a)*dz;
+      if(s>start&&s<end&&u>-15&&u<5){
+        const fill=world.ground(x-(5-u)*dz,z+(5-u)*dx)-world.ground(x,z);
+        const reach=smooth(clamp((s-start)/20,0,1))*smooth(clamp((end-s)/20,0,1));
+        return Math.max(0,fill)*reach*smooth(clamp((u+15)/10,0,1));
+      }
+    }
+    const area=world.area(x,z);
+    if(area?.name==='Snow Park')return 0;
     const path=world.nearest(x,z,24);
     if(path&&path.piste.surface!=='backcountry'){
       const d=path.distance-path.piste.width;
@@ -105,7 +140,7 @@ export function snowLayer(world){
         return y;
       }
     }
-    if(world.area(x,z)||world.houseAt?.(x,z,5))return 0;
+    if(area||world.houseAt?.(x,z,5))return 0;
     return depth;
   }
   world.snow=(x,z)=>layer(x,z,false);
