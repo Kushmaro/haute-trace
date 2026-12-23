@@ -16,7 +16,13 @@ import { Race, raceId, finishOptions, slot, raceTime, ordinal, resumable, COUNTD
 
 const $ = id => document.getElementById(id);
 const audio = new MountainAudio();
-loadKit();
+function loading(text,part){
+  const bar=$('loading');
+  bar.hidden=part>=1;
+  bar.firstChild.textContent=text;
+  bar.style.setProperty('--part',part);
+  bar.setAttribute('aria-valuenow',Math.round(part*100));
+}
 // The models arrive with the map. Without them the built-in shapes still work.
 const loadRide=async id=>(await Promise.all([loadResort(id),loadKit()]))[0];
 const panel = $('panel');
@@ -40,6 +46,9 @@ let run, view, mode=0, state='home', previous=0, countdown=0, noticeUntil=0, bac
 let samples, best;
 let resortId=prefs.resort||'tignes';
 let riderCount=Number.isInteger(prefs.riders)?Math.max(0,Math.min(maxRiders,prefs.riders)):12;
+// Fetch the models and the chosen resort while the main menu is up.
+Promise.allSettled([loadKit(part=>loading(part<1?'Loading riders and scenery…':'Loading '+resorts[resortId].name+'…',part*.7)),loadResort(resortId)])
+  .then(()=>{if(state==='home'&&!$('start').disabled)loading('',1);});
 const paused=()=>state==='paused';
 const active=()=>state==='countdown'||state==='riding';
 function choose(i,b) {
@@ -105,7 +114,7 @@ function selectTrail(i=index) {
     selectTrail(+button.dataset.id);
     panel.querySelector('.selected').focus({preventScroll:true});
   };
-  $('pick').onclick=async()=>{$('pick').disabled=true;await loadKit();if(!$('pick')?.isConnected)return;choose(i,board);start(preview);};
+  $('pick').onclick=async()=>{$('pick').disabled=true;await loadKit();if(!$('pick')?.isConnected)return;choose(i,board);launch(preview);};
   $('records').onclick=()=>records(i);
 }
 $('trail').onclick=()=>mountainMap();
@@ -137,7 +146,7 @@ async function mountainMap(id=resortId){
   if(!target.isConnected||!panel.open)return;
   const live=riding && run.course===world;
   const mates=crew.room?{list:()=>crew.visible(world.id).map(o=>({id:o.id,name:o.name,color:o.color,...placeOf(world,o.state)})),go:goTo}:null;
-  mountAtlas(target,world,live?run:null,feature=>start(world,feature),leave,mates);
+  mountAtlas(target,world,live?run:null,feature=>launch(world,feature),leave,mates);
 }
 
 async function startFree(){
@@ -145,14 +154,39 @@ async function startFree(){
   button.disabled=true;
   const label=button.lastChild;
   label.textContent='Loading…';
-  let world;
-  try{world=await loadRide(resortId);}
-  catch{
-    if(!panel.open)modal('Map unavailable','<p>Check your connection and try again.</p>',dismiss);
-    return;
+  if($('loading').hidden)loading('Loading '+resorts[resortId].name+'…',.03);
+  try{
+    let world;
+    try{world=await loadRide(resortId);}
+    catch{
+      if(!panel.open)modal('Map unavailable','<p>Check your connection and try again.</p>',dismiss);
+      return;
+    }
+    if(state==='home'&&!panel.open)await launch(world);
   }
-  finally{button.disabled=false;label.textContent='Free ride';}
-  if(state==='home'&&!panel.open)start(world);
+  finally{button.disabled=false;label.textContent='Free ride';loading('',1);}
+}
+// From the main menu, build the scene behind the loading bar before the run starts.
+async function launch(selected,feature){
+  if(state!=='home'){start(selected,feature);return;}
+  dismiss();
+  if(!openView())return;
+  state='loading';
+  $('home').inert=true;
+  // Carry on from where the download left the bar.
+  const from=$('loading').hidden?0:$('loading').getAttribute('aria-valuenow')/100;
+  try{
+    await view.prepare(newRun(selected,feature),outfit(board,myLook()),mode,
+      part=>loading('Preparing '+(selected.free?selected.name:selected.resort)+'…',from+(1-from)*part));
+    // A friend's race or invite can start another run meanwhile.
+    if(state==='loading')start(selected,feature);
+    else view.fresh=null;
+  }
+  finally{
+    if(state==='loading')state='home';
+    $('home').inert=false;
+    loading('',1);
+  }
 }
 
 function rideLift(){
@@ -341,7 +375,10 @@ async function joinRace(){
   if(race!==pending||!race.open(clock())||race.joined)return;
   const p=slot(race,race.slot,world);
   if(!p)return notice('No room at the start','Try a wider starting area');
-  if(!resumable(state,run,course,world,view?.scene))start(world);
+  if(!resumable(state,run,course,world,view?.scene)){
+    await launch(world);
+    if(course!==world||race!==pending||!race.open(clock())||race.joined)return;
+  }
   race.add(ME,myName());
   race.joined=true;lastCount=0;
   $('callout').textContent=$('sub').textContent='';noticeUntil=0;
@@ -613,7 +650,10 @@ async function goTo(id){
   const spot=world.behind(x,z,heading);
   if(!spot)return;
   withdraw();
-  if(!resumable(state,run,course,world,view?.scene))start(world);
+  if(!resumable(state,run,course,world,view?.scene)){
+    await launch(world);
+    if(course!==world||!active())return;
+  }
   run.place(spot.x,spot.z,heading);
   view.reset();
   if(panel.open)resume();
@@ -708,23 +748,27 @@ function home(){
   $('home').hidden=false; $('race').hidden=true;
   view?.dispose();
 }
+function openView(){
+  try { view??=new View($('game'),$('sky')); }
+  catch { modal('Graphics unavailable','<p>Enable WebGL 2 and hardware acceleration in your browser, then reload to ride.</p>',dismiss); }
+  return !!view;
+}
+function newRun(course,feature){
+  const run=course.free?new FreeRide(course,board,signal,feature):new Run(course,board,signal);
+  if(run.free)run.setRiders(riderCount);
+  run.look=myLook();
+  return run;
+}
 function start(selected,feature) {
   withdraw();
   course=selected;
   dismiss(); clearKeys();
-  if(!view) {
-    try { view=new View($('game'),$('sky')); }
-    catch {
-      modal('Graphics unavailable','<p>Enable WebGL 2 and hardware acceleration in your browser, then reload to ride.</p>',dismiss);
-      return;
-    }
-  }
-  if(!view.scene || run.course!==course || run.board!==board) view.load(course,board,outfit(board,myLook()));
+  if(!openView())return;
+  if(view.fresh===course)view.fresh=null;
+  else if(!view.scene || run?.course!==course || run.board!==board) view.load(course,board,outfit(board,myLook()));
   else view.reset();
   view.dress(board,outfit(board,myLook()));
-  run=course.free?new FreeRide(course,board,signal,feature):new Run(course,board,signal);
-  if(run.free)run.setRiders(riderCount);
-  run.look=myLook();
+  run=newRun(course,feature);
   samples=[];
   best=!run.free && prefs[recordKey(index,board)]?.samples;
   if(run.free){
@@ -937,7 +981,7 @@ const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
 function resize(){
   snow.canvas.width=innerWidth; snow.canvas.height=innerHeight;
   view?.resize();
-  if(view?.scene&&!active())view.draw(run,0,mode);
+  if(view?.scene&&!active()&&state!=='loading')view.draw(run,0,mode);
 }
 window.addEventListener('resize',resize);
 resize();

@@ -56,6 +56,8 @@ export function speedPass(renderer){
   const quad=new T.Mesh(new T.PlaneGeometry(2,2),shader);
   quad.frustumCulled=false;screen.add(quad);
   return {
+    frame,
+    compile(){renderer.compile(screen,camera);},
     render(scene,eye,pace,turn){
       if(pace<.09)return renderer.render(scene,eye);
       renderer.getDrawingBufferSize(size);

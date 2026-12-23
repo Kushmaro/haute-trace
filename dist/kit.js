@@ -117,16 +117,20 @@ function makeMaterials(m){
 }
 
 let loading;
-export function loadKit(){
+// Pass report to follow the download from 0 to 1.
+export function loadKit(report){
   return loading ||= (async()=>{
     const small=matchMedia('(pointer:coarse)').matches;
+    const total=files.length+colors.length+data.length;
+    let done=0;
+    const count=item=>{report?.(++done/total);return item;};
     const [glbs,...maps]=await Promise.all([
       Promise.all(files.map(async name=>{
         const response=await fetch('./models/'+name+'.glb');
         if(!response.ok)throw Error('Missing model '+name);
-        return [name,readGLB(await response.arrayBuffer())];
+        return count([name,readGLB(await response.arrayBuffer())]);
       })),
-      ...[...colors.map(n=>[n,true]),...data.map(n=>[n,false])].map(async ([n,srgb])=>[n,await texture(n,srgb,small)]),
+      ...[...colors.map(n=>[n,true]),...data.map(n=>[n,false])].map(async ([n,srgb])=>count([n,await texture(n,srgb,small)])),
     ]);
     for(const [name,{meshes,joints}] of glbs){Object.assign(kit.meshes,meshes);if(joints)kit.joints[name]=joints;}
     kit.maps=Object.fromEntries(maps);

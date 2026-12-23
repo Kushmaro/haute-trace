@@ -43,6 +43,15 @@ h1{font:400 calc(var(--w)*.466)/.912 var(--d);text-transform:uppercase;letter-sp
 #start{height:calc(var(--w)*.222);font-size:calc(var(--w)*.101);gap:.43em;margin-top:1%}
 .action:after{content:'';position:absolute;inset:0 0 0 auto;width:10%;background:linear-gradient(90deg,transparent 5%,#ffefe637 5% 21%,transparent 21% 37%,#ffefe65f 37% 61%,transparent 61% 76%,#ffefe692 76%)}
 .action svg{width:.81em;height:.81em}
+/* Moves with transforms alone, so it keeps going while the page is busy. */
+#loading{position:fixed;right:max(22px,env(safe-area-inset-right));bottom:max(22px,env(safe-area-inset-bottom));width:min(420px,86vw);padding:11px 16px 14px;border-radius:5px;background:var(--ink);color:var(--paper);font-weight:800;text-align:center;box-shadow:0 4px 0 #082649;animation:appear .2s .25s both}
+#loading[hidden]{display:none}
+#loading div{height:10px;margin-top:8px;border-radius:5px;background:#fffcf12e;overflow:hidden;position:relative}
+#loading i{position:absolute;inset:0;background:var(--red);transform:scaleX(var(--part,0));transform-origin:0 0;transition:transform .25s ease-out}
+#loading div:after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,#fffcf180,transparent);animation:sweep 1.3s linear infinite}
+@keyframes appear{from{opacity:0}}
+@keyframes sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@media (prefers-reduced-motion:reduce){#loading div:after{display:none}}
 .links{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 6%;margin-top:1.6%;font-size:clamp(15px,calc(var(--w)*.046),20px);text-shadow:0 1px 5px white}
 .links button{min-height:36px}
 .links svg{stroke-width:2.2}
@@ -72,6 +81,8 @@ h1{font:400 calc(var(--w)*.466)/.912 var(--d);text-transform:uppercase;letter-sp
   #trail,.gear{box-shadow:0 3px var(--ink),0 0 0 1px #08264969}
   .art:after{content:'';position:absolute;inset:0;background:linear-gradient(transparent 60%,#fff8e9 79%)}
   .round{width:40px;height:40px}
+  /* Just above the menu's buttons. */
+  #loading{--w:min(72vw,44vh,395px);inset:auto 0 calc(4% + var(--w) + 24px);margin:auto;width:var(--w)}
 }
 @media (max-aspect-ratio:3/4){
   .art img{object-position:73% center;height:72%}
@@ -81,6 +92,7 @@ h1{font:400 calc(var(--w)*.466)/.912 var(--d);text-transform:uppercase;letter-sp
   .menu{--w:min(83vw,42vh)}
   .origin{letter-spacing:.11em;margin-left:4%}
   .choices{bottom:max(4%,env(safe-area-inset-bottom))}
+  #loading{--w:min(83vw,42vh)}
   #tools{gap:8px;top:max(15px,env(safe-area-inset-top));right:16px}
 }
 @media (max-height:620px) and (orientation:landscape){

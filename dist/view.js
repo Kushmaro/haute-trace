@@ -262,6 +262,12 @@ function cloud(scene,evening){
   };
 }
 
+// Lets the page draw and respond. A hidden page gets no animation frames.
+const breath=()=>new Promise(done=>{
+  requestAnimationFrame(()=>setTimeout(done));
+  setTimeout(done,120);
+});
+
 export class View {
   constructor(canvas,sky) {
     this.sky=sky;
@@ -287,6 +293,7 @@ export class View {
     this.sun.shadow.dispose();
     this.pass.dispose();
     this.noise?.dispose();
+    this.fresh=null;
     this.ghost=null;
     this.crew=new Map();
     this.gate=null;
@@ -325,6 +332,58 @@ export class View {
     this.puffs=c.free||kit.ready?cloud(scene,c.forest):null;
     this.sky.classList.toggle('forest',!!c.forest);
     this.reset();
+  }
+
+  // load() for the main menu: does everything the first frames of a run need in
+  // short steps, so a loading bar can follow. Resolves to false if another scene
+  // replaced this one meanwhile.
+  async prepare(run,look,mode,report) {
+    const {course:c,board}=run, {renderer,scene:before}=this;
+    report(.03);
+    await breath();
+    if(this.scene!==before)return false;
+    this.load(c,board,look);
+    const {scene}=this, step=async part=>{report(part);await breath();return this.scene===scene;};
+    if(!await step(.3))return false;
+    if(c.free){
+      this.mountain(run);
+      if(run.riders.length)(this.traffic=createTraffic(c,scene))(run);
+    }else this.mountain(run.s,0);
+    if(!await step(.45))return false;
+    // Every material has a second version for the motion blur at speed. The
+    // browser compiles them all in the background while the textures upload.
+    for(const target of [null,this.pass.frame]){
+      renderer.setRenderTarget(target);
+      renderer.compile(scene,this.camera);
+      renderer.setRenderTarget(null);
+    }
+    this.pass.compile();
+    if(!await step(.55))return false;
+    const textures=new Set();
+    scene.traverse(o=>{
+      for(const m of [o.material].flat())for(const map of Object.values(m||{}))
+        if(map?.isTexture && map.image && !map.isRenderTargetTexture)textures.add(map);
+    });
+    let n=0, last=performance.now();
+    for(const map of textures){
+      renderer.initTexture(map);
+      n++;
+      if(performance.now()-last<12)continue;
+      if(!await step(.55+.15*n/textures.size))return false;
+      last=performance.now();
+    }
+    const {programs}=renderer.info;
+    for(;;){
+      const ready=programs.filter(p=>p.isReady()).length;
+      if(ready===programs.length||renderer.getContext().isContextLost())break;
+      if(!await step(.7+.22*ready/programs.length))return false;
+    }
+    if(!await step(.93))return false;
+    this.draw(run,0,mode);
+    this.reset();
+    if(!await step(1))return false;
+    this.fresh=c;
+    return true;
   }
 
   reset() {
