@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { FreeRide, makeResort } from '../dist/resort.js';
 import { linePoint } from '../dist/park-lines.js';
+import { keyNames, readControls } from '../dist/freestyle.js';
 import { Practice } from '../dist/rewind.js';
 
 const dt=1/90, jibs=[];
@@ -44,6 +45,19 @@ for(const board of [false,true])test(`${board?'Board':'Skis'} · ride on, slide 
 });
 
 const rail=jibs.find(j=>j.f.kind==='rail');
+test('release E to counterbalance with the arrows without changing the slide',()=>{
+  const {run}=approach(rail);
+  const keys=new Set([keyNames.KeyE,keyNames.ArrowRight]);
+  rideUntil(run,()=>run.rail?.distance>1,readControls(keys,{}));
+  assert.equal(run.rail.style.name,'Boardslide');
+  const before=run.balance;
+  keys.clear();
+  keys.add(keyNames.ArrowLeft);
+  run.step(dt,readControls(keys,{}));
+  assert.ok(run.balance<before);
+  assert.equal(run.rail.dir,'right');
+});
+
 test('rewinding into a grind restores its cursor and scores the exit only once',()=>{
   const {run}=approach(rail),p=new Practice();
   rideUntil(run,()=>run.rail?.distance>1);

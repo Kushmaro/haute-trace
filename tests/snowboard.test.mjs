@@ -63,7 +63,7 @@ test('a sideslip carries speed, a hard stop holds, and steeper pitches take long
 });
 
 test('holding a nose press through a butter pivots on the same foot and exits switch',()=>{
-  const r=ride(),keys=readControls(new Set(['Grind','Up','D']),{});
+  const r=ride(),keys=readControls(new Set(['Grind','Up','Right']),{},true);
   advance(r,.55,keys);
   assert.ok(r.switchStance&&r.butter>.9&&r.press<-.9);
   assert.ok(Math.abs(r.heading)<.16&&r.speed>10);

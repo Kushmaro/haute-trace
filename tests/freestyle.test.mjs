@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { moves, padDirection, readControls } from '../dist/freestyle.js';
+import { keyNames, moves, padDirection, readControls } from '../dist/freestyle.js';
 import { Run, makeCourse } from '../dist/course.js';
 import { FreeRide } from '../dist/resort.js';
 
@@ -16,14 +16,30 @@ function advance(run,frames,input={}){
   for(let i=0;i<frames;i++)run.step(dt,input);
 }
 
-test('touch and keyboard resolve eight directions without consuming WASD movement',()=>{
+test('only arrows steer, tuck and brake, while Q W E select trick, grab and grind',()=>{
+  const keyboard=(...codes)=>controls(...codes.map(code=>keyNames[code]).filter(Boolean));
+  for(const key of ['KeyA','KeyS','KeyD'])assert.deepEqual(keyboard(key),controls());
+  assert.deepEqual(keyboard('KeyW'),controls('Grab'));
+  assert.deepEqual(keyboard('KeyQ'),controls('Trick'));
+  assert.deepEqual(keyboard('KeyE'),controls('Grind'));
+  assert.equal(keyboard('ArrowLeft').steer,-1);
+  assert.equal(keyboard('ArrowRight').steer,1);
+  assert.ok(keyboard('ArrowUp').tuck);
+  assert.ok(keyboard('ArrowDown').brake);
+  assert.equal(keyboard('KeyQ','ArrowUp').trickDir,'up');
+  assert.equal(keyboard('KeyW','ArrowUp').grabDir,'up');
+  assert.equal(keyboard('KeyE','ArrowUp').railDir,'up');
+  assert.equal(keyNames.KeyL,'Lift');
+});
+
+test('touch and keyboard resolve eight directions without steering or changing speed',()=>{
   assert.equal(padDirection(3,-4),'');
   for(const [i,dir] of directions.entries()){
     const angle=i*Math.PI/4;
     assert.equal(padDirection(40*Math.sin(angle),-40*Math.cos(angle)),dir);
     const arrows=dir.split('-').map(s=>s[0].toUpperCase()+s.slice(1));
-    const input=controls('W','A','Trick','Grab',...arrows);
-    assert.deepEqual([input.trickDir,input.grabDir,input.steer,input.tuck,input.brake],[dir,dir,-1,true,false]);
+    const input=controls('Trick','Grab',...arrows);
+    assert.deepEqual([input.trickDir,input.grabDir,input.steer,input.tuck,input.brake],[dir,dir,0,false,false]);
     assert.equal(controls('Trick',...arrows).steer,0);
   }
   const touch=readControls(new Set(),{Trick:'left',Grab:'up'});
@@ -130,17 +146,17 @@ test('an airborne 180 rides out switch and a second 180 returns to regular',()=>
   for(const board of [false,true]){
     const run=new FreeRide(flat,board);
     run.speed=12;
-    for(const key of ['A','D']){
+    for(const key of ['Left','Right']){
       run.launch(4,0);
       run.step(dt,controls(key));
       advance(run,108);
-      assert.equal(run.switchStance,key==='A');
+      assert.equal(run.switchStance,key==='Left');
       assert.equal(run.heading,0);
       assert.equal(run.x,0);
     }
     assert.equal(run.score,150);
     run.launch(1,0);
-    advance(run,28,controls('A'));
+    advance(run,28,controls('Left'));
     assert.ok(!run.falls&&!run.switchStance);
   }
 });
@@ -148,7 +164,7 @@ test('an airborne 180 rides out switch and a second 180 returns to regular',()=>
 test('the rider releases one hand before changing grabs and opens up to land',()=>{
   const run=new FreeRide(flat,true);
   run.launch(6.7,0);
-  advance(run,32,controls('Grab','Left','A'));
+  advance(run,32,controls('Grab','Left'));
   assert.ok(run.grip>.99&&run.tweak<-.9);
   assert.equal(run.moveName,'Melon tweak');
   advance(run,6,controls('Grab','Right'));
@@ -193,10 +209,12 @@ test('under-rotation, heavy contact and uncontrolled impacts cost speed or the w
   }
 });
 
-test('grind direction leaves WASD free to balance and blocks arrow steering',()=>{
-  const keys=controls('Grind','Right','Down','A','W');
-  assert.ok(keys.grind&&keys.tuck&&!keys.brake);
-  assert.equal(keys.steer,-1);
+test('grind selection consumes the arrows, while a touch drag leaves the steering thumb free',()=>{
+  const keys=controls('Grind','Right','Down');
+  assert.ok(keys.grind&&!keys.tuck&&!keys.brake);
+  assert.equal(keys.steer,0);
   assert.equal(keys.railDir,'down-right');
-  assert.equal(readControls(new Set(['Grind']),{Grind:'left'}).railDir,'left');
+  const touch=readControls(new Set(['Grind','TouchLeft']),{Grind:'up'},true);
+  assert.equal(touch.railDir,'up');
+  assert.equal(touch.steer,-1);
 });

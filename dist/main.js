@@ -1,4 +1,4 @@
-import { moves, padDirection, readControls } from './freestyle.js';
+import { keyNames, moves, padDirection, readControls } from './freestyle.js';
 import { gamepad } from './gamepad.js';
 import { boards } from './snowboard.js';
 import { Practice } from './rewind.js';
@@ -216,6 +216,7 @@ function rideLift(){
 let radarTime=-1;
 // The hint bar shows the few keys that matter right now.
 const k=(...keys)=>keys.map(x=>'<kbd>'+x+'</kbd>').join('');
+const arcadeHints=$('hints').innerHTML;
 let hintHtml='',usingController=false;
 // What Shift does right now: skate on skis, scoot on a board, walk when facing uphill.
 const shiftName=()=>run.uphill?'Walk':run.board?'Scoot':'Skate';
@@ -224,12 +225,12 @@ function hints(standing,available){
     usingController&&run.piste?.features&&!$('grind').hidden?k('X')+' + right stick Grind'+k('Left stick')+' Balance'+k('A')+' Pop off':
     usingController&&!available?k('A')+' Jump'+k('Right stick')+' Trick'+k('LT','RT')+' Grab'+k('B')+' Brake':
     run.crash?k('R')+' Back to the piste':
-    available?k('E')+' Ride the lift'+k('←','→')+' Carve':
-    run.piste?.features&&!$('grind').hidden?k('↑')+' Push'+k('B')+' + arrows Grind'+k('A','D')+' Balance'+k('Space')+' Pop off':
-    run.piste?.features?k('↑')+' Tuck'+k('Space')+' Jump'+k('Z')+' + arrows Trick'+k('X')+' + arrows Grab':
+    available?k('L')+' Ride the lift'+k('←','→')+' Carve':
+    run.piste?.features&&!$('grind').hidden?k('↑')+' Push'+k('E')+' + arrows Grind'+k('←','→')+' Balance'+k('Space')+' Pop off':
+    run.piste?.features?k('↑')+' Tuck'+k('Space')+' Jump'+k('Q')+' + arrows Trick'+k('W')+' + arrows Grab':
     standing?k('↑')+' Push off'+k('Shift')+' '+shiftName()+k('←','→')+' Turn'+k('M')+' Map':
     !run.piste?k('←','→')+' Carve'+k('Space')+' Jump'+k('R')+' Back to piste':
-    run.board&&run.time>14?k('B')+' + ↑ ↓ Press'+k('V')+' Carve'+k('Space')+' Pop'+k('⌫')+' Rewind':
+    run.board&&run.time>14?k('Q')+' Trick'+k('W')+' Grab'+k('E')+' Press'+k('Space')+' Pop'+k('⌫')+' Rewind':
     run.time<40?k('←','→')+' Turn'+k('V')+' Hold to carve'+k('Shift')+' '+shiftName()+k('↓')+' Brake':
     k('←','→')+' Carve'+k('↓')+' Brake'+k('Space')+' Jump'+k('Esc')+' Menu';
   if(html!==hintHtml){hintHtml=html;$('hints').innerHTML=html;}
@@ -246,23 +247,23 @@ const tips=[
       Math.sin(run.heading)*p.dx-Math.cos(run.heading)*p.dz>.8;
   }),text:'Look for a snow lip on the right. Ride over it or release Jump near the crest for more air.'},
   {id:'butter',when:()=>board&&run.speed>5&&!run.piste?.park&&run.time>12,
-    keys:'Hold B with ↑ or ↓ to press the nose or tail. Add A or D to butter into switch.',
+    keys:'Hold E with ↑ or ↓ to press the nose or tail. Add ← or → to butter into switch.',
     touch:'Drag Press up or down to balance on the nose or tail. Add a turn to butter into switch.',
     controller:'Hold X and move the right stick up or down to press. Steer to butter into switch.'},
   {id:'push',when:()=>!run.speed&&!run.ride&&run.time>1.5,keys:()=>run.board?'Press ↑ or hold Shift to scoot: your back foot comes out and pushes. Facing uphill, Shift walks.':'Press ↑ to push off, or hold Shift to skate and pick up speed fast. Facing uphill, Shift walks.',
     touch:()=>run.board?'Tap Push or hold Scoot to get going: your back foot pushes. Facing uphill it becomes Walk.':'Tap Push to get going. Hold Skate to pick up speed fast. Facing uphill it becomes Walk.'},
   {id:'carve',when:()=>run.speed>8&&run.time>4,keys:'← → to turn. Hard turns skid and slow you down. Hold V to lock your edges and carve clean, keeping your speed.',touch:'Hold ‹ › to turn. Hard turns skid and slow you down. Hold Carve while you turn to lock your edges and keep your speed.'},
   {id:'brake',when:()=>run.speed>24,keys:'Going fast? Hold ↓ to brake.',touch:'Going fast? Hold Brake.'},
-  {id:'lift',when:()=>!!run.station&&!run.ride,keys:'You are at a lift. Press E to ride it to the top.',touch:'You are at a lift. Tap Ride to go up.'},
+  {id:'lift',when:()=>!!run.station&&!run.ride,keys:'You are at a lift. Press L to ride it to the top.',touch:'You are at a lift. Tap Ride to go up.'},
   {id:'powder',when:()=>!run.piste&&run.speed>4&&run.time>6,keys:'Off piste the powder is deep and slow. R takes you back to the nearest piste.',touch:'Off piste the powder is deep and slow. Steer back to a marked piste.'},
-  {id:'jump',when:()=>run.time>35&&run.piste,keys:'Hold Space to charge a jump, then Z or X with an arrow for a trick.',touch:'Hold Jump to charge, then drag Trick or Grab for a trick.'},
+  {id:'jump',when:()=>run.time>35&&run.piste,keys:'Hold Space to charge a jump. Use Q with arrows for tricks or W with arrows for grabs.',touch:'Hold Jump to charge, then drag Trick or Grab for a trick.'},
   {id:'map',when:()=>run.time>60,keys:'M opens the mountain map. Pick any lift or piste to go there.',touch:'Tap the map to go to any lift or piste.'},
   {id:'shout',when:()=>crew.size>0&&run.time>8,keys:'Keys 1 to 4 (or the Shout button) call your friends: Hey, Follow me, Wait up, Race you. M shows where they are.',touch:'Tap Shout under the friends chip to call your crew. The map shows where they are.'},
   {id:'friends',when:()=>run.time>90&&crew.status==='offline',keys:'Press F to ride with friends, then J to race them.',touch:'Pause, then Ride with friends to invite people.'},
   {id:'fun',when:()=>run.piste?.park==='fun',text:()=>run.piste.fun.slalom?
     'The real Kästle race track: race the parallel slalom against the clock, then the tunnels and bells below.':
     'The real Animaux Super-Héros slope: bends, whoops and tunnels, with the mountain animals watching from the side.'},
-  {id:'grind',when:()=>!!run.piste?.features&&!$('grind').hidden,keys:'Aim down the middle. Hold B with ← or → to slide, ↑ or ↓ to press. Tap Space to pop off.',
+  {id:'grind',when:()=>!!run.piste?.features&&!$('grind').hidden,keys:'Hold E with ← or → to slide, ↑ or ↓ to press. Release E to balance with ← or →. Tap Space to pop off.',
     controller:'Hold X and aim the right stick sideways to slide or up and down to press. Tap A to pop off.',
     touch:'Ride down the middle. Drag Grind sideways to slide or up and down to press. Tap Jump to pop off.'},
   {id:'park',when:()=>!!run.piste?.park&&run.piste.park!=='fun',text:()=>run.piste.park==='park'?
@@ -753,24 +754,24 @@ $('push').onclick=()=>{if(state==='riding')run.speed=6;};
 
 
 function help(){
-  const controls=[['Turn','← →','A D'],['Hold for a clean carve','V'],['Push or tuck','↑','W'],[board?'Scoot with the back foot, or walk uphill':'Skate to speed up, or walk uphill','Shift'],['Brake','↓','S'],['Charge, release to jump','Space'],['Trick + arrows','Z'],['Grab + arrows','X'],['Board lift or skip ride','E'],['Camera or map','C','M'],['Back to the piste or pause','R','Esc'],['Ride with friends or race them','F','J'],['Shout to friends','1–4'],['This guide','H']];
+  const controls=[['Turn','← →'],['Hold for a clean carve','V'],['Push or tuck','↑'],[board?'Scoot with the back foot, or walk uphill':'Skate to speed up, or walk uphill','Shift'],['Brake','↓'],['Charge, release to jump','Space'],['Trick + arrows','Q'],['Grab + arrows','W'],['Grind or press + arrows','E'],['Board lift or skip ride','L'],['Camera or map','C','M'],['Back to the piste or pause','R','Esc'],['Ride with friends or race them','F','J'],['Shout to friends','1–4'],['This guide','H']];
   controls.push(['Rewind in Free Ride','Backspace'],['Set marker / retry','N','Enter']);
   const guide=controls.map(([name,...buttons])=>'<div class="control">'+name+'<span>'+buttons.map(s=>'<kbd>'+s+'</kbd>').join('')+'</span></div>').join('');
   const table=Object.values(moves).map(([arrow,trick,deck,skis])=>
     '<tr><td>'+arrow+'</td><td>'+trick+'</td><td>'+(board?deck:skis)+'</td></tr>').join('');
   const leave=paused()?pauseMenu:dismiss;
   modal('How to play',`<div class="play-guide">
-    <div><p>Push off and steer across the slopes. Hold W over flat ground. Yellow dots on your map mark lift bases. Get within 45 m to board.</p>
+    <div><p>Push off and steer across the slopes. Hold ↑ over flat ground. Yellow dots on your map mark lift bases. Get within 45 m to board.</p>
     ${guide}<p>Press C or tap the camera for helmet view. Drag across the snow or hold [ or ] to look around without steering. Release to look ahead again. Press C again for close, wide and chase views.</p></div>
     <div><h3>Practise a line</h3>
     <p>Hold Backspace, the rewind button or D-pad up to go back up to 15 seconds. Release to ride. Set a marker with N and press Enter to retry at the same speed. Both options are in Pause. On a controller, use Select and click the right stick. Practice is off on lifts and during races.</p>
-    ${board?'<h3>On snow</h3><p>Choose your front foot and board in Your rider. Hold Carve and Brake together to sideslip. Hold B + ↑ or ↓ for nose or tail pressure, then steer with A or D to butter into switch. On a phone, drag Press. On a controller, hold X and use the right stick. For a nollie, jump off the loaded nose.</p><p>Tuck into the front of a roller and release Tuck on the back to pump it. For air, release Jump as you reach the lip. Steer to finish a rotation. Hold Brake just before a hard landing to absorb it.</p>':''}
+    ${board?'<h3>On snow</h3><p>Choose your front foot and board in Your rider. Hold Carve and Brake together to sideslip. Hold E + ↑ or ↓ for nose or tail pressure, then steer with ← or → to butter into switch. On a phone, drag Press. On a controller, hold X and use the right stick. For a nollie, jump off the loaded nose.</p><p>Tuck into the front of a roller and release Tuck on the back to pump it. For air, release Jump as you reach the lip. Steer to finish a rotation. Hold Brake just before a hard landing to absorb it.</p>':''}
     <h3>In the air</h3>
-    <p>Hold Space to crouch, release to jump. Tap A or D in the air for a 180 and ride out switch. Tap Z with arrows for one rotation, or hold to keep spinning while you have height.</p>
-    <table><thead><tr><th>Arrows</th><th>Z · Trick</th><th>X · Grab</th></tr></thead><tbody>${table}</tbody></table>
-    <p>Tap Z + ←, then hold X + ↑ for a left 360 with a nose grab. Use A or D to tweak the grab. Release early to open up for landing.</p>
+    <p>Hold Space to crouch, release to jump. Tap ← or → in the air for a 180 and ride out switch. Tap Q with arrows for one rotation, or hold to keep spinning while you have height.</p>
+    <table><thead><tr><th>Arrows</th><th>Q · Trick</th><th>W · Grab</th></tr></thead><tbody>${table}</tbody></table>
+    <p>Tap Q + ←, then hold W + ↑ for a left 360 with a nose grab. Hold a sideways or diagonal grab to tweak it. Release early to open up for landing.</p>
     <h3>Rails and boxes</h3>
-    <p>Ride straight down the middle or hold B to help lock on. Add ← or → for a slide, ↑ or ↓ for a press, or combine them. You can also jump on sideways with a 90 or 270. Tap A or D to keep the marker centred. Space pops you off. Land the whole combo to score.</p>
+    <p>Ride straight down the middle or hold E to help lock on. Add ← or → for a slide, ↑ or ↓ for a press, or combine them. You can also jump on sideways with a 90 or 270. Release E and tap ← or → to keep the marker centred. Space pops you off. Land the whole combo to score.</p>
     <p><b>Touch</b> · Drag Trick, Grab or Grind in any direction. Hold and release Jump for air, or tap Jump on a rail.</p>
     <p><b>Controller</b> · Left stick to ride, A to jump, right stick to spin or flip. Triggers grab, bumpers tweak. Hold X to grind. Aim grabs and slides with the right stick. B brakes, Y changes camera and Start pauses. In helmet view, hold the D-pad left or right to look around.</p>
     <h3>With friends</h3>
@@ -875,7 +876,10 @@ function start(selected,feature) {
     radarTime=-1;
     resortId=prefs.resort=course.id;
     choose(index,board);
-  }else record(samples,run);
+  }else{
+    record(samples,run);
+    $('hints').innerHTML=hintHtml=arcadeHints;
+  }
   $('home').hidden=true; $('race').hidden=false;
   document.body.classList.add('playing');
   document.body.classList.toggle('free',!!run.free);
@@ -1007,6 +1011,7 @@ rewindButton.onpointerdown=e=>{
 };
 rewindButton.onlostpointercapture=()=>keys.delete('Rewind');
 
+const canPress=()=>run.free&&run.board&&!run.piste?.features;
 function hud(){
   $('race').classList.toggle('helmet',mode===1);
   $('race').classList.toggle('rewinding',practice.active);
@@ -1022,7 +1027,7 @@ function hud(){
   // Little hops off rollers don't need the air panel; real airs and charges do.
   const rail=run.rail;
   const grindButton=$('grind');
-  const pressable=run.free&&run.board&&!run.piste?.features;
+  const pressable=canPress();
   if(!grindButton.classList.contains('pressed')){
     grindButton.hidden=!(pressable||rail||run.piste?.features?.some(f=>f.kind==='box'||f.kind==='rail'));
     const label=pressable?'Press':'Grind';
@@ -1065,15 +1070,12 @@ function hud(){
   $('hints').style.opacity=run.time>7?0:1;
 }
 
-const keyNames={ArrowLeft:'Left',ArrowRight:'Right',ArrowUp:'Up',ArrowDown:'Down',
-  KeyA:'A',KeyD:'D',KeyW:'W',KeyS:'S',Space:'Space',KeyX:'Grab',KeyG:'Grab',
-  KeyB:'Grind',KeyZ:'Trick',KeyT:'Trick',KeyQ:'Back',KeyE:'Front',ShiftLeft:'Boost',ShiftRight:'Boost',KeyV:'Carve',Backspace:'Rewind'};
 function press(key){
   usingController=false;
   if(race?.joined && race.open(clock()))return;
-  if(run.free && key==='Front' && !run.air)return rideLift();
+  if(key==='Lift')return rideLift();
   if(run.free && !run.speed && !run.ride && !run.crash && !run.air &&
-     (key==='W'||key==='Boost'||key==='Up'&&!keys.has('Trick')&&!keys.has('Grab')&&!keys.has('Grind')))run.speed=4;
+     (key==='Boost'||key==='Up'&&!keys.has('Trick')&&!keys.has('Grab')&&!keys.has('Grind')))run.speed=4;
   keys.add(key);
   if(key==='Space' && state==='riding' && !run.air && !run.rail && !run.crash && !run.ride && (run.free||run.speed>=5)){
     run.previousJump=true; run.charge=Math.max(run.charge,.01);
@@ -1137,7 +1139,7 @@ window.addEventListener('keydown',e=>{
 window.addEventListener('keyup',e=>keys.delete(keyNames[e.code]));
 for(const button of touch){
   // The left thumb steers independently while the other one aims a press.
-  const key=({Left:'A',Right:'D'})[button.dataset.key]||button.dataset.key, pad=key in pads;
+  const key=({Left:'TouchLeft',Right:'TouchRight'})[button.dataset.key]||button.dataset.key, pad=key in pads;
   let origin;
   button.onpointerdown=e=>{
     e.preventDefault();button.setPointerCapture(e.pointerId);
@@ -1211,7 +1213,7 @@ function frame(now) {
     }
   }
   if(!active())return;
-  const input=readControls(keys,pads);
+  const input=readControls(keys,pads,canPress()&&!run.rail&&!run.air);
   if(controller){
     for(const [key,value] of Object.entries(controller.input))if(value){
       input[key]=value;

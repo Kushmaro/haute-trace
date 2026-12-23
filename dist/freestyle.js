@@ -20,19 +20,24 @@ export function padDirection(x,y){
   return Object.keys(moves)[(angle+8)%8];
 }
 
-// Keep WASD independent of the arrows, so holding W for speed doesn't turn
-// a left-arrow grab into an upper-left grab.
-export function readControls(keys,pads){
+export const keyNames={ArrowLeft:'Left',ArrowRight:'Right',ArrowUp:'Up',ArrowDown:'Down',
+  KeyQ:'Trick',KeyW:'Grab',KeyE:'Grind',KeyL:'Lift',Space:'Space',
+  ShiftLeft:'Boost',ShiftRight:'Boost',KeyV:'Carve',Backspace:'Rewind'};
+
+// Arrows aim moves. During a press on snow, a horizontal arrow also pivots
+// the board. On a rail, release Grind to balance without changing style.
+export function readControls(keys,pads,pressable=false){
   const down=k=>+keys.has(k);
   const x=down('Right')-down('Left'),y=down('Down')-down('Up');
   const trick=keys.has('Trick'),grab=keys.has('Grab'),grind=keys.has('Grind');
   const usingArrows=trick||grab||grind;
+  const butter=pressable&&grind&&y!==0&&!trick&&!grab;
   const dir=direction(x,y);
   return {
-    steer:down('D')-down('A') || (usingArrows?0:x),
-    tuck:!!(down('W')||!usingArrows&&y<0),
-    brake:!!(down('S')||!usingArrows&&y>0),
-    jump:keys.has('Space'),flip:down('Back')-down('Front'),
+    steer:down('TouchRight')-down('TouchLeft') || (!usingArrows||butter?x:0),
+    tuck:!usingArrows&&y<0,
+    brake:!usingArrows&&y>0,
+    jump:keys.has('Space'),tweak:grab?x:0,
     boost:keys.has('Boost'),carve:keys.has('Carve'),
     grind,railDir:pads.Grind || (grind?dir:''),
     trick:trick||!!pads.Trick,
@@ -263,7 +268,7 @@ export class RiderMotion {
       this.flip=dir==='up'?-turn:dir.startsWith('down')?turn:0;
       this.cork=dir.startsWith('up-')?side*1.24*smooth(clamp(this.rotationTime/.41))*smooth(clamp((end-this.rotationTime)/.18)):0;
     }else if(keys.flip || this.flip){
-      // Q/E remain quick flip shortcuts, with a spin if carving into the flip.
+      // A direct flip input carries the turn at takeoff into the flip.
       this.rotationTime+=dt;
       const side=this.flip?Math.sign(this.spin):Math.sign(steer);
       this.spin=side*rotation(this.rotationTime,.68);

@@ -4,7 +4,7 @@ Explore Tignes and Les Arcs in a browser on skis or a snowboard. Free ride start
 
 ## Free ride
 
-Push off, steer through intersections and take any line across the snow. The small map turns with the rider. Coloured lines follow pistes, dashed lines show lifts and yellow dots mark lift bases. Ski within 45 m of a base and press E or tap Ride. Lifts run at an accelerated speed and unload automatically. Press E again to go straight to the top.
+Push off, steer through intersections and take any line across the snow. The small map turns with the rider. Coloured lines follow pistes, dashed lines show lifts and yellow dots mark lift bases. Ski within 45 m of a base and press L or tap Ride. Lifts run at an accelerated speed and unload automatically. Press L again to go straight to the top.
 
 Open the map with M or tap the small map. Zoom, pan or choose a route by name. Tap a village label to select a nearby lift. In Arc 1950, tap the pink Le Hameau des Oursons marker to select the Marmottes chairlift. Look for the hotel name above the building when skiing nearby. During a run, the Lifts tab highlights the nearest base. Choose Go to lift to relocate there, or Resume to keep skiing from your current position.
 
@@ -27,8 +27,8 @@ In **Your rider**, choose Regular (left foot first) or Goofy (right foot first).
 Try the opening stretch of **Double M**. Ride the right shoulder about 150 m from the start to find a side hit. First let the lip do the work, then rewind, hold Space on the approach and release near the crest. On the next pair of rollers, tuck into each face and release at the crest to carry speed over the back. Try the same moves on Aiguille Rouge. The rollers, banks, bumps and side hits are simulated over the mapped mountain.
 
 * **Edge control** — Hold V through a turn to cut an arc. Turn sharply without V to skid. Tap Brake for a speed check or hold Carve and Brake together to sideslip. On a controller, pull the left stick partway back to feather the brake.
-* **Press and butter** — Outside park lines, hold B with ↑ for the nose or ↓ for the tail. Add A or D to pivot over the loaded foot and release to ride out switch. On touch, drag Press vertically and steer with the other thumb. On a controller, hold X and move the right stick. Jump off the nose for a nollie.
-* **Landings** — Wind up before takeoff with Z and an arrow. Let go early to slow a spin. As the board comes around, use A or D to correct the last few degrees. Hold Brake just before impact to absorb a heavy landing.
+* **Press and butter** — Outside park lines, hold E with ↑ for the nose or ↓ for the tail. Add ← or → to pivot over the loaded foot and release to ride out switch. On touch, drag Press vertically and steer with the other thumb. On a controller, hold X and move the right stick. Jump off the nose for a nollie.
+* **Landings** — Wind up before takeoff with Q and an arrow. Let go early to slow a spin. As the board comes around, use ← or → to correct the last few degrees. Hold Brake just before impact to absorb a heavy landing.
 * **Repeat a line** — Hold Backspace, the rewind arrow or D-pad up for up to 15 seconds of rider history. Release to continue. Press N to set a marker on snow and Enter to retry from the same position, direction and speed. On a controller use Select and the right stick button. The pause menu also has both actions. A marker lasts for the current Free Ride and can be reused after changing boards.
 
 Rewind rolls back your rider, tricks and score. Other riders keep their own positions. Boarding a lift clears the rewind history. Practice controls are unavailable on lifts and in races. Rewinding cancels the current parallel slalom time.
@@ -46,21 +46,21 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Action | Key |
 | --- | --- |
 | Start from the menu | Enter |
-| Carve left or right | A / D or left / right |
-| Push, tuck or brake | W / S or up / down |
+| Carve left or right | ← / → |
+| Push, tuck or brake | ↑ / ↓ |
 | Skate (skis), scoot (board) or walk uphill | Shift (Skate, Scoot or Walk on a phone) |
 | Lock the edges for a clean carve | Hold V (Carve on a phone) |
-| Sideslip on a board | V + S |
-| Nose or tail press on snow | B + ↑ or ↓, A or D to butter |
+| Sideslip on a board | V + ↓ |
+| Nose or tail press on snow | E + ↑ or ↓, add ← or → to butter |
 | Rewind in Free Ride | Hold Backspace |
 | Set a session marker / retry | N / Enter |
-| Board or skip a lift | E on the ground |
+| Board or skip a lift | L |
 | Jump higher | Hold Space, then release |
-| Spin or flip | Z + one or two arrows, hold to extend |
-| Grab | X + one or two arrows, A or D to tweak |
-| 180 to switch | Tap A or D in the air |
-| Grind assist, slides and presses | B + arrows, A or D to balance, Space to pop off |
-| Backflip or frontflip | Q / E while airborne |
+| Spin or flip | Q + one or two arrows, hold to extend |
+| Grab | W + one or two arrows, hold sideways or diagonally to tweak |
+| 180 to switch | Tap ← or → in the air |
+| Grind assist, slides and presses | E + arrows, release E and tap ← or → to balance, Space to pop off |
+| Backflip or frontflip | Q + ↓ / Q + ↑ |
 | Cycle chase, helmet, close and wide views | C |
 | Glance left or right in helmet view | [ / ] or drag |
 | Trail map | M |
@@ -114,13 +114,13 @@ The bar at the bottom of the screen shows the few keys that matter right now, an
 
 ## Tricks and grabs
 
-Hold Space to build height. While holding it, tap Z + ←, let go of those two keys, then tap X + ↑. Release Space to launch a left 360 with a nose grab. You can also pick moves in the air. Start early enough to land upright. The jump indicator shows your chosen moves and the charge or time in the air.
+Hold Space to build height. While holding it, tap Q + ←, let go of those two keys, then tap W + ↑. Release Space to launch a left 360 with a nose grab. You can also pick moves in the air. Start early enough to land upright. The jump indicator shows your chosen moves and the charge or time in the air.
 
-Use two arrows together for a diagonal. For example, Z + ↑ + → selects a right cork 360. Open **How to play** to see all eight directions for the selected equipment. You can steer and tuck with WASD while choosing moves.
+Use two arrows together for a diagonal. For example, Q + ↑ + → selects a right cork 360. Open **How to play** to see all eight directions for the selected equipment. Release Q, W or E to use the arrows for movement again.
 
-Tap a trick for one rotation. Hold it to add half turns or repeat flips while there is enough airtime. Hold a grab to keep it, change direction to swap hands, and use A or D to tweak it. A 180 or 540 lands switch. Land square to keep your speed and points. Coming down hard or skidding costs both, and landing sideways or upside down loses the combo.
+Tap a trick for one rotation. Hold it to add half turns or repeat flips while there is enough airtime. Hold W to keep a grab and change direction to swap hands. Hold a sideways or diagonal grab to tweak it. A 180 or 540 lands switch. Land square to keep your speed and points. Coming down hard or skidding costs both, and landing sideways or upside down loses the combo.
 
-On **Alpha Park · Jib** or **SPARK · XS boxes**, ride straight down the centre to lock on automatically. Hold B for a wider catch. Add ← or → for a slide, ↑ or ↓ for a nose or tail press, or a diagonal for a noseslide or tailslide. You can also jump on and land a 90 or 270 directly into a slide. Tap A or D to keep the balance marker centred. Ride off the end or tap Space to pop into a trick. Distance and style count once you land on snow.
+On **Alpha Park · Jib** or **SPARK · XS boxes**, ride straight down the centre to lock on automatically. Hold E for a wider catch. Add ← or → for a slide, ↑ or ↓ for a nose or tail press, or a diagonal for a noseslide or tailslide. You can also jump on and land a 90 or 270 directly into a slide. Release E and tap ← or → to keep the balance marker centred. Ride off the end or tap Space to pop into a trick. Distance and style count once you land on snow.
 
 On touch devices, hold Push to get going. Hold Jump and drag Trick or Grab in any direction, then release Jump to take off. Drag Grind on a rail or box line to pick a style. Use the turn buttons to balance and tap Jump to pop off.
 

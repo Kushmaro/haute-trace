@@ -84,11 +84,9 @@ body:has(.rewinding) #rewind{background:#ffd069}
 #aerial b{font:800 .75em Barlow,sans-serif;color:#ffd069}
 #balance{position:absolute;bottom:100%;left:5%;width:90%;height:6px;border-radius:4px;background:linear-gradient(90deg,#ff512d,#ffcf67 20%,#68e4c3 40% 60%,#ffcf67 80%,#ff512d);box-shadow:0 0 0 2px var(--ink)}
 #balance::after{content:"";position:absolute;top:-5px;left:var(--lean);transform:translateX(-50%);width:5px;height:16px;background:white;box-shadow:0 0 0 2px var(--ink);border-radius:3px}
-#touch button:is([data-key=Trick],[data-key=Grab],[data-key=Grind]){position:absolute;bottom:calc(100% + 13px);width:clamp(48px,14vw,65px);background:#123d61ed;border:2px solid #fffc}
-#touch [data-key=Grind]{left:50%;transform:translateX(-50%)}
-#touch [data-key=Grab]{right:0}
-#touch [data-key=Trick]{right:calc(clamp(48px,14vw,65px) + 10px)}
-#touch :is([data-key=Trick],[data-key=Grab],[data-key=Grind]).pressed{background:var(--red)}
+#tricks{position:absolute;bottom:calc(100% + 13px);right:0;display:flex;gap:10px}
+#touch #tricks button{width:clamp(48px,14vw,65px);background:#123d61ed;border:2px solid #fffc}
+#touch #tricks button.pressed{background:var(--red)}
 .play-guide{display:grid;grid-template-columns:1fr 1fr;gap:28px}
 .play-guide table{width:100%;border-collapse:collapse;font-size:16px;text-align:left}
 .play-guide td,.play-guide th{border-bottom:1px solid #08264929;padding:7px 4px}
@@ -113,8 +111,8 @@ body:has(.rewinding) #rewind{background:#ffd069}
   #hud:has(#aerial:not([hidden])) #messages.notice{display:none}
 }
 @media(max-height:500px){
-  #touch button:is([data-key=Trick],[data-key=Grab],[data-key=Grind]){width:49px;bottom:calc(100% + 6px);font-size:14px}
-  #touch [data-key=Trick]{right:56px}
+  #tricks{bottom:calc(100% + 6px);gap:7px}
+  #touch #tricks button{width:49px;font-size:14px}
   #aerial{bottom:14px;top:auto;max-width:42%;font-size:15px;gap:8px;padding:7px 11px;text-align:center}
   .free:not(.on-lift) #prompts{bottom:90px}
   #combo{bottom:144px}
