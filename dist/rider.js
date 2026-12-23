@@ -1,4 +1,6 @@
 import * as THREE from './vendor/three.module.js';
+import { kit } from './kit.js';
+import { createBody, setRest, hasRest } from './body.js';
 
 const navy = 0x12223c, ink = 0x071323, slate = 0x253c5b, white = 0xfffcf1;
 const ice = 0xa2c8e3, cyan = 0x29cbd5, orange = 0xff5b22;
@@ -150,7 +152,11 @@ function span(mesh, from, to) {
   mesh.quaternion.setFromUnitVectors(up, direction.normalize());
 }
 
+// `simple` riders are bare rigs for crowds. Others wear the sculpted body once
+// it has loaded, and the rig's own shapes stay hidden.
 export function createRider(board = false, jacket = 0xfa4124, {pants = navy, helmet = white, deck: tip = cyan, simple = false} = {}) {
+  const sculpted = kit.ready && !simple;
+  if(sculpted)simple = true;
   const group = new THREE.Group();
   const material = simple ? new THREE.MeshLambertMaterial({vertexColors:true}) :
     new THREE.MeshPhongMaterial({vertexColors:true,specular:0x15191e,shininess:12});
@@ -275,7 +281,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
   const shoulder = new THREE.Vector3(), elbow = new THREE.Vector3(), hand = new THREE.Vector3();
   const target = new THREE.Vector3();
   function pose({time=0, turn=0, tuck=0, brake=0, air=0, grab=0, crash=0, speed=0,
-    grabDir, trickDir, bank=0, fallSide=1, gait='', stride=0, cadence=0}) {
+    grabDir, trickDir, bank=0, fallSide=1, gait='', stride=0, cadence=0, sit=0}) {
     // Getting yourself moving: a V-skate or a herringbone climb on skis; on a
     // board the back foot leaves its binding to scoot, or to step uphill.
     const g = Math.min(1, stride)*(1-Math.min(1, air*2.7)), w = Math.sin(cadence);
@@ -337,6 +343,14 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
         mix(s*(.025+.26*brake+.42*crash)+spin*.26-s*(.3*skate+.5*climb), mute?s*.61:-s*.13,grab),
         mix(-.46*edge-s*(.32*push+.24*climb),s*(end ? .19 : .68),grab),'YXZ');
     }
+    if (sit) {
+      // On a chairlift: hips on the seat, equipment hanging below the footrest.
+      torso.position.set(0,.13,.02);
+      torso.rotation.set(.06,0,0);
+      head.rotation.set(-.05+.03*Math.sin(time*.9),.25*Math.sin(time*.37),0,'YXZ');
+      if (board) { snowboard.position.set(0,-.70,-.50); snowboard.rotation.set(0,-Math.PI/2,.12,'YXZ'); }
+      else for (const {side:s,gear} of limbs) { gear.position.set(s*.13,-.70,-.54); gear.rotation.set(.13,s*.02,0,'YXZ'); }
+    }
     for (const {side:s,gear,boot,thigh,shin,sleeve,glove,pole} of limbs) {
       if (board) ankle.set(0,.175,0).add(boot.position);
       else ankle.set(0,.175,.026);
@@ -385,6 +399,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
         bend.addScaledVector(axis,-axis.dot(bend)).normalize();
         elbow.copy(offset).addScaledVector(bend,reach);
       }
+      if (sit) { elbow.set(s*.30,.30,-.06); hand.set(s*.17,.27,-.33); }
       span(sleeve,elbow,shoulder);
       span(glove,hand,elbow);
       if (pole) {
@@ -396,5 +411,29 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     }
   }
   pose({});
-  return {group, pose, equipment:board ? [snowboard] : limbs.map(limb=>limb.gear)};
+  const equipment = board ? [snowboard] : limbs.map(limb=>limb.gear);
+  const rig = {torso,head,limbs};
+  if (!sculpted) return {group, pose, equipment, rig, lod(){},
+    show(body,gear){ for(const part of group.children)part.visible=body||gear&&equipment.includes(part); }};
+  const body = dress(rig,board,{jacket,pants,helmet,deck:tip});
+  for (const part of group.children) part.visible = false;
+  group.add(body.group);
+  body.update(rig);
+  return {group, equipment, rig, lod:body.lod, show:body.show, pose(state){ pose(state); body.update(rig); }};
+}
+
+// Both sports were sculpted around the skier's resting stance.
+export function dress(rig,board,look) {
+  if (!hasRest()) setRest(board ? createRider(false,look.jacket,{simple:true}).rig : rig);
+  // The models already wear the default pants, helmet and deck.
+  const picked = {jacket:look.jacket};
+  for (const part of ['pants','helmet','deck']) if (look[part] !== LOOKS[part][0]) picked[part] = look[part];
+  return createBody(board,picked);
+}
+// A sculpted rider frozen in a chairlift seat, for drawing many at once.
+export function seatedRider(board,jacket,level) {
+  const {rig,pose} = createRider(board,jacket,{simple:true}), body = dress(rig,board,{jacket});
+  pose({sit:1});
+  body.update(rig);
+  return body.freeze(level);
 }

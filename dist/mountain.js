@@ -1,5 +1,6 @@
 import * as T from './vendor/three.module.js';
 import { makeScenery } from './scenery.js';
+import { kit, model } from './kit.js';
 import { rampHeight, randomSeed } from './course.js';
 
 const red = '#ed3215', blue = '#0355c7', navy = '#092749';
@@ -147,7 +148,9 @@ function buildLift(c,models,material,parent) {
     const x=c.center(s)+side*(c.width+9);
     towers.push([x,c.ground(x,s),-s,1,1,1]);
   }
-  batch(parent,models.pylon,material,towers);
+  const look=name=>kit.ready?model(name):{geometry:models[name],material};
+  const pylon=look('pylon'), cabin=look('gondola');
+  batch(parent,pylon.geometry,pylon.material,towers);
   function hook(t,lane) {
     const i=Math.min(Math.floor(t),towers.length-2), f=t-i, a=towers[i], b=towers[i+1];
     return [a[0]+(b[0]-a[0])*f+lane*3, a[1]+(b[1]-a[1])*f+11-4*f*(1-f), a[2]+(b[2]-a[2])*f];
@@ -159,7 +162,7 @@ function buildLift(c,models,material,parent) {
   const cables=new T.BufferGeometry();
   cables.setAttribute('position',new T.Float32BufferAttribute(lines,3));
   parent.add(new T.LineSegments(cables,new T.LineBasicMaterial({color:navy})));
-  const cars=new T.InstancedMesh(models.gondola,material,cabins.length);
+  const cars=new T.InstancedMesh(cabin.geometry,cabin.material,cabins.length);
   cars.frustumCulled=false;
   cars.castShadow=true;
   parent.add(cars);
@@ -191,7 +194,15 @@ export function buildMountain(c,parent) {
       const {x,s,scale,rot,kind}=o;
       (objects[kind] ||= []).push([x,c.ground(x,s)-.12,-s,scale,scale,scale,rot]);
     }
-    for(const [kind,items] of Object.entries(objects)) batch(group,models[kind],modelMat,items);
+    const detail=[];
+    for(const [kind,items] of Object.entries(objects)) {
+      if(!kit.ready){batch(group,models[kind],modelMat,items);continue;}
+      const name=kind==='rock'?'rock_a':kind;
+      for(const level of ['','_lod1']){
+        const {geometry,material}=model(name+level);
+        detail.push({mesh:batch(group,geometry,material,items),near:!level});
+      }
+    }
     for(let s=start;s<start+120 && s<c.length;s+=24) for(let side of [-1,1]) {
       const x=c.center(s)+side*c.width, y=c.ground(x,s);
       boxes.push([x,y+.65,-s,.12,2,.12,0,0,0,navy],[x,y+1.53,-s,.15,.46,.15,0,0,0,red]);
@@ -211,12 +222,15 @@ export function buildMountain(c,parent) {
     c.ramps.filter(inside).forEach(r=>kicker(c,r,group,boxes));
     if(inside({s:c.length})) finish(c,group,boxes);
     if(boxes.length) batch(group,cube,plain,boxes);
-    chunks.push({start,group});
+    chunks.push({start,group,detail});
     parent.add(group);
   }
   const updateLift=buildLift(c,models,modelMat,parent);
   return (s,time)=>{
-    for(let chunk of chunks) chunk.group.visible = s>chunk.start-320 && s<chunk.start+151;
+    for(let chunk of chunks) {
+      chunk.group.visible = s>chunk.start-320 && s<chunk.start+151;
+      for(const {mesh,near} of chunk.detail) mesh.visible = near===(s>chunk.start-45);
+    }
     updateLift(time);
   };
 }

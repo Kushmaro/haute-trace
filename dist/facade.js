@@ -1,0 +1,218 @@
+// Dresses the mapped building outlines with the alpine façade kit: stone base,
+// plaster and timber floors, balconies, and a pitched roof under thick snow.
+// A lighter port of footprint() and pitched() in models/src/build.py. Every
+// panel picks a 3 m cell from the 4 x 4 building sheet.
+import * as T from './vendor/three.module.js';
+import { randomSeed } from './course.js';
+
+const PLANK=0, BEAM=1, STONE=2, PLASTER=3, SNOW=4, WINDOW=6, DARK_WINDOW=7, DOOR=8, DARK_DOOR=9, RAIL=10, SHOP=13, SHUTTER=14;
+const {min,max,abs,ceil,round,floor,hypot}=Math;
+const white=[1,1,1], shadow=[.55,.5,.48], tones=[[.95,.95,.95],[1,.93,.84],[.87,.82,.76]];
+const shutters=[[.62,.10,.07],[.13,.30,.20],[.20,.33,.50]];
+
+function builder(){
+  const position=[],normal=[],uv=[],color=[],index=[];
+  let n=0;
+  const cell=(tile,u,v)=>uv.push((tile%4)/4+.0012+.2476*u,1-(floor(tile/4)/4+.0012+.2476*v));
+  // The rectangle o + aU + bV, facing U x V. `top` darkens the upper edge under an eave.
+  function quad(o,U,V,tile,tint=white,w=1,h=1,top=1,from=0){
+    const x=U[1]*V[2]-U[2]*V[1],y=U[2]*V[0]-U[0]*V[2],z=U[0]*V[1]-U[1]*V[0],l=hypot(x,y,z)||1;
+    for(const [a,b] of [[0,0],[1,0],[1,1],[0,1]]){
+      position.push(o[0]+U[0]*a+V[0]*b,o[1]+U[1]*a+V[1]*b,o[2]+U[2]*a+V[2]*b);
+      normal.push(x/l,y/l,z/l);
+      cell(tile,from+a*w,b*h);
+      const k=b?top:1;
+      color.push(tint[0]*k,tint[1]*k,tint[2]*k);
+    }
+    index.push(n,n+1,n+2,n,n+2,n+3);
+    n+=4;
+  }
+  // Rings of points joined into one smooth blanket of snow.
+  function blanket(rings,cap){
+    const start=n, m=rings[0].length, sum=new Float32Array((rings.length*m)*3);
+    const at=(i,j)=>i*m+j%m, P=rings.flat(), faces=[];
+    for(let i=0;i<rings.length-1;i++)for(let j=0;j<m;j++)
+      faces.push([at(i,j),at(i,j+1),at(i+1,j+1)],[at(i,j),at(i+1,j+1),at(i+1,j)]);
+    for(const [a,b,c] of cap)faces.push([a,b,c].map(k=>(rings.length-1)*m+k));
+    const a=new T.Vector3(),b=new T.Vector3();
+    for(const f of faces){
+      const [p,q,r]=f.map(k=>P[k]);
+      a.set(q[0]-p[0],q[1]-p[1],q[2]-p[2]).cross(b.set(r[0]-p[0],r[1]-p[1],r[2]-p[2]));
+      for(const k of f){sum[k*3]+=a.x;sum[k*3+1]+=a.y;sum[k*3+2]+=a.z;}
+      index.push(...f.map(k=>k+start));
+    }
+    P.forEach((p,k)=>{
+      const l=hypot(sum[k*3],sum[k*3+1],sum[k*3+2])||1;
+      position.push(...p);
+      normal.push(sum[k*3]/l,sum[k*3+1]/l,sum[k*3+2]/l);
+      cell(SNOW,.5+.4*Math.sin(p[0]*.35),.5+.4*Math.sin(p[2]*.35));
+      color.push(1,1,1);
+    });
+    n+=P.length;
+  }
+  function done(){
+    const geometry=new T.BufferGeometry();
+    const pack=(list,type,size,scale)=>new T.BufferAttribute(type.from(list,v=>round(min(1,v)*scale)),size,true);
+    geometry.setAttribute('position',new T.Float32BufferAttribute(position,3));
+    geometry.setAttribute('normal',pack(normal,Int8Array,3,127));
+    geometry.setAttribute('uv',pack(uv,Uint16Array,2,65535));
+    geometry.setAttribute('color',pack(color,Uint8Array,3,255));
+    geometry.setIndex(index);
+    return geometry;
+  }
+  return {quad,blanket,done};
+}
+
+// One façade from a to b, with the outside on its right-hand side.
+function wall({quad},a,b,far){
+  const length=hypot(b[0]-a[0],b[1]-a[1]), u=[(b[0]-a[0])/length,(b[1]-a[1])/length];
+  const p=(x,y,o=0)=>[a[0]+u[0]*x-u[1]*o,y,a[1]+u[1]*x+u[0]*o];
+  const along=w=>[u[0]*w,0,u[1]*w], up=h=>[0,h,0], out=o=>[-u[1]*o,0,u[0]*o];
+  const panel=(l,r,y,t,o,tile,tint,top)=>quad(p(l,y,o),along(r-l),up(t-y),tile,tint,1,1,top);
+  // Split into 3 m bays so boards and stones keep their size.
+  function cover(y,t,tile,tint,shade=1){
+    if(t-y<.02)return;
+    const n=far?1:max(1,ceil(length/3-.02)), m=far?1:max(1,ceil((t-y)/3-.02)), w=length/n, h=(t-y)/m;
+    for(let i=0;i<n;i++)for(let j=0;j<m;j++)
+      quad(p(i*w,y+j*h),along(w),up(h),tile,tint,min(1,w/3),min(1,h/3),j===m-1?shade:1,(i*.37+j*.21)%max(1-w/3,1e-6));
+  }
+  function bar(l,r,y,t,o0,o1,tile,tint){
+    panel(l,r,y,t,o1,tile,tint);
+    if(far)return;
+    quad(p(l,t,o1),along(r-l),out(o0-o1),tile,tint);
+    quad(p(l,y,o0),along(r-l),out(o1-o0),tile,tint.map(v=>v*.6));
+  }
+  function balcony(l,r,y,depth){
+    bar(l,r,y-.18,y,0,depth,PLANK,shadow);
+    if(far)return panel(l,r,y+.04,y+1.06,depth-.04,PLANK,[.8,.75,.7]);
+    const n=max(1,round((r-l)/2.4)), w=(r-l)/n;
+    for(let i=0;i<n;i++){
+      panel(l+i*w,l+(i+1)*w,y+.04,y+.98,depth-.04,RAIL,white);
+      quad(p(l+(i+1)*w,y+.04,depth-.05),along(-w),up(.94),RAIL,shadow);
+    }
+    for(const x of [l,r])for(const [from,to] of [[depth-.04,0],[0,depth-.04]])
+      quad(p(x,y+.04,from),out(to-from),up(.94),RAIL);
+    bar(l,r,y+.98,y+1.06,depth-.12,depth+.03,BEAM,white);
+    panel(l,r,y+1.06,y+1.19,depth+.03,SNOW,white);
+    quad(p(l,y+1.19,depth+.03),along(r-l),out(-.18),SNOW,white);
+  }
+  return {length,p,panel,cover,bar,balcony};
+}
+
+const area=r=>r.reduce((s,[x,z],i)=>{const [a,b]=r[(i+1)%r.length];return s+x*b-a*z;},0)/2;
+function crosses(a,b,c,d){
+  const side=(p,q,r)=>(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);
+  return side(a,b,c)*side(a,b,d)<0 && side(c,d,a)*side(c,d,b)<0;
+}
+
+// A hipped roof on any outline: offset every wall inwards, lift it and cover it in snow.
+function roof(kit,ring,top,seed,far){
+  const r=ring.filter((p,i)=>hypot(p[0]-ring.at(i-1)[0],p[1]-ring.at(i-1)[1])>.8), n=r.length;
+  if(n<3)return;
+  const unit=(a,b)=>{const l=hypot(b[0]-a[0],b[1]-a[1])||1;return [-(b[1]-a[1])/l,(b[0]-a[0])/l];};
+  const lean=r.map((p,i)=>{
+    const a=unit(r.at(i-1),p), b=unit(p,r[(i+1)%n]), m=[a[0]+b[0],a[1]+b[1]], k=m[0]**2+m[1]**2;
+    return k<.35?a:[m[0]*2/k,m[1]*2/k];
+  });
+  const offset=t=>r.map((p,i)=>[p[0]+lean[i][0]*t,p[1]+lean[i][1]*t]);
+  const valid=q=>q.every((p,i)=>{
+    const e=q[(i+1)%n], a=r[i], b=r[(i+1)%n];
+    if((e[0]-p[0])*(b[0]-a[0])+(e[1]-p[1])*(b[1]-a[1])<=0)return false;
+    for(let j=i+2;j<n;j++)if((j+1)%n!==i && crosses(p,e,q[j],q[(j+1)%n]))return false;
+    return true;
+  });
+  let inset=4.2;
+  while(inset>.4 && !valid(offset(-inset)))inset*=.8;
+  const rise=3.4*inset/4.2, over=.8, eave=top-over*rise/inset*.6, edge=offset(over);
+  for(let i=0;i<n;i++){
+    const a=edge[i],b=edge[(i+1)%n],c=r[i],d=r[(i+1)%n];
+    kit.quad([a[0],eave-.25,a[1]],[b[0]-a[0],0,b[1]-a[1]],[0,.27,0],BEAM);
+    if(!far)kit.quad([c[0],eave-.2,c[1]],[d[0]-c[0],0,d[1]-c[1]],[(a[0]+b[0]-c[0]-d[0])/2,0,(a[1]+b[1]-c[1]-d[1])/2],PLANK,shadow);
+  }
+  const snow=.55, wave=(x,z)=>.12*Math.sin(x*.71+seed)*Math.cos(z*.63);
+  const profile=far?[[over+.1,0],[over-.1,snow],[-inset,snow+rise]]:
+    [[over+.04,-.1],[over+.12,snow*.5],[over-.02,snow*.85],[over-.45,snow+.25],[-inset*.55,snow+rise*.62+.35],[-inset,snow*.9+rise+.3]];
+  const rings=profile.map(([t,y])=>{
+    const q=offset(t), row=[];
+    for(let i=0;i<n;i++){
+      const a=q[i],b=q[(i+1)%n],m=far?1:max(1,floor(hypot(r[(i+1)%n][0]-r[i][0],r[(i+1)%n][1]-r[i][1])/2.4));
+      for(let k=0;k<m;k++){const x=a[0]+(b[0]-a[0])*k/m,z=a[1]+(b[1]-a[1])*k/m;row.push([x,eave+y+(far?0:wave(x,z)),z]);}
+    }
+    return row;
+  });
+  // Walls run clockwise seen from above, so the cap must turn the same way.
+  const last=rings.at(-1);
+  const cap=T.ShapeUtils.triangulateShape(last.map(p=>new T.Vector2(p[0],p[2])),[]).map(([a,b,c])=>{
+    const [p,q,s]=[last[a],last[b],last[c]];
+    return (q[2]-p[2])*(s[0]-p[0])-(q[0]-p[0])*(s[2]-p[2])>0?[a,b,c]:[a,c,b];
+  });
+  kit.blanket(rings,cap);
+}
+
+export function facadeGeometry(world,houses,far=false){
+  const site=facadeSite(world,far);
+  for(const h of houses)site.add(h);
+  return site.done();
+}
+
+// Add one building at a time, so the game can spread a village over many frames.
+export function facadeSite(world,far=false){
+  const kit=builder();
+  function add(h){
+    const seed=abs(floor(h.x*7+h.z*13)), random=randomSeed(seed), tone=tones[seed%3], shutter=shutters[seed%3];
+    const rings=h.rings.map((ring,k)=>{
+      const open=ring.filter(([x,z],i)=>i<ring.length-1||x!==ring[0][0]||z!==ring[0][1]);
+      return (area(open)>0)===(k===0)?open.slice().reverse():open;
+    });
+    const heights=rings.flat().map(([x,z])=>world.ground(x,z)), base=min(...heights)-2;
+    const top=max(world.ground(h.x,h.z)+h.height,max(...heights)+3.4);
+    const floors=Array.from({length:ceil((top-base)/3)},(_,k)=>top-3.3-3*k);
+    for(const ring of rings)for(let i=0;i<ring.length;i++){
+      const a=ring[i],b=ring[(i+1)%ring.length];
+      if(hypot(b[0]-a[0],b[1]-a[1])<.3)continue;
+      const w=wall(kit,a,b,far), L=w.length, high=max(world.ground(...a),world.ground(...b));
+      const above=floors.filter(y=>y>=high-.9);
+      const stone=min(top-3,(above.length?min(...above):floors[0])+3);
+      const plaster=top-stone>5.5?stone+3*max(1,round((top-stone)/3*.45)):stone;
+      w.cover(base,stone,STONE,white);
+      w.cover(stone,plaster,PLASTER,tone);
+      w.cover(plaster,top,PLANK,white,.55);
+      if(L<2.2)continue;
+      w.bar(0,L,stone-.1,stone+.12,0,.14,BEAM,white);
+      if(plaster>stone && !far)w.bar(0,L,plaster-.1,plaster+.1,0,.12,BEAM,white);
+      const bays=max(1,floor(L/2.9)), terrace=L>6;
+      for(const y of floors){
+        let doors=0;
+        for(let j=0;j<bays;j++){
+          const x=L*(j+.5)/bays, lit=random()<.36, [px,,pz]=w.p(x,0,.5), snow=world.ground(px,pz);
+          if(y<snow-.75)continue;
+          const open=(l,t,width,tile)=>w.panel(x-width/2,x+width/2,l,t,.03,tile,white,.8);
+          if(y<stone-1){
+            if(y<snow+2.2 && j%2)open(max(y,snow)+.15,max(y,snow)+2.35,2,SHOP);
+            else open(y+.95,y+2.3,1.2,lit?WINDOW:DARK_WINDOW);
+          }else if(terrace){open(y+.1,y+2.25,1.4,lit?DOOR:DARK_DOOR);doors++;}
+          else{
+            open(y+.9,y+2.25,1.15,lit?WINDOW:DARK_WINDOW);
+            if(!far)for(const s of [-1,1])w.panel(x+s*.88-.27,x+s*.88+.27,y+.9,y+2.25,.06,SHUTTER,shutter);
+          }
+        }
+        if(terrace && doors===bays && y>high+1.5)w.balcony(.3,L-.3,y,1.1);
+      }
+    }
+    if(rings.length===1)roof(kit,rings[0],top,seed,far);
+    else{
+      // Buildings around a courtyard keep a flat snow roof.
+      const points=rings.flat(), shape=rings.map(r=>r.map(([x,z])=>new T.Vector2(x,z)));
+      const faces=T.ShapeUtils.triangulateShape(shape[0],shape.slice(1)).map(([a,b,c])=>{
+        const [p,q,s]=[points[a],points[b],points[c]];
+        return (q[1]-p[1])*(s[0]-p[0])-(q[0]-p[0])*(s[1]-p[1])>0?[a,b,c]:[a,c,b];
+      });
+      kit.blanket([points.map(([x,z])=>[x,top,z])],faces);
+      for(const ring of rings)for(let i=0;i<ring.length;i++){
+        const a=ring[i],b=ring[(i+1)%ring.length];
+        kit.quad([a[0],top-.35,a[1]],[b[0]-a[0],0,b[1]-a[1]],[0,.36,0],SNOW);
+      }
+    }
+  }
+  return {add,done:kit.done};
+}

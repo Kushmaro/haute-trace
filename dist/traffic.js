@@ -1,6 +1,7 @@
 import * as T from './vendor/three.module.js';
 import { clamp, randomSeed } from './course.js';
-import { createRider, snowContact } from './rider.js';
+import { createRider, snowContact, dress } from './rider.js';
+import { kit } from './kit.js';
 
 export const maxRiders=32;
 const {sin,cos,hypot,atan2,atan,min,max}=Math;
@@ -237,11 +238,11 @@ export function slopeTraffic(world){
 // instance. Draw calls depend on the number of moving parts, not the crowd.
 export function createTraffic(world,scene){
   const models=[false,true].map(board=>{
-    const model=createRider(board,0xffffff,{simple:true}), parts=[];
+    const model=createRider(board,0xffffff,{simple:true}), parts=[], crowd=[];
     const contact=snowContact(board);
     model.group.add(contact);
     model.group.traverse(part=>{
-      if(!part.isMesh)return;
+      if(!part.isMesh || kit.ready && part!==contact)return;
       const mesh=new T.InstancedMesh(part.geometry,part.material,maxRiders);
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.frustumCulled=false;
@@ -250,14 +251,28 @@ export function createTraffic(world,scene){
       scene.add(mesh);
       parts.push({mesh,part});
     });
-    return {...model,parts};
+    // Sculpted riders share the rig but keep a skinned body each.
+    const body=i=>{
+      if(!crowd[i]){
+        const b=crowd[i]=dress(model.rig,board,{jacket:0xffffff});
+        b.group.matrixAutoUpdate=false;
+        b.group.traverse(o=>{ if(o.isMesh)o.castShadow=true; });
+        scene.add(b.group);
+      }
+      return crowd[i];
+    };
+    return {...model,parts,crowd,body,used:0};
   });
   const color=new T.Color();
   return run=>{
-    for(const model of models)for(const {mesh} of model.parts)mesh.count=0;
+    for(const model of models){
+      model.used=0;
+      for(const {mesh} of model.parts)mesh.count=0;
+      for(const b of model.crowd)b.group.visible=false;
+    }
     for(const r of run.riders){
       const {x,z,yaw,speed,turn}=r;
-      const {group,pose,parts}=models[+r.board];
+      const model=models[+r.board], {group,pose,parts}=model;
       const u=sin(yaw)*2,v=cos(yaw)*2;
       const pitch=atan((world.ground(x+u,z-v)-world.ground(x-u,z+v))/4);
       const roll=atan((world.ground(x+v,z+u)-world.ground(x-v,z-u))/4*cos(pitch));
@@ -272,6 +287,13 @@ export function createTraffic(world,scene){
         if(part.name==='Jacket'||part.name==='Sleeve')mesh.setColorAt(mesh.count,color);
         mesh.setMatrixAt(mesh.count++,part.matrixWorld);
       }
+      if(!kit.ready)continue;
+      const b=model.body(model.used++);
+      b.group.visible=true;
+      b.group.matrix.copy(group.matrix);
+      b.paint(r.jacket);
+      b.lod(hypot(x-run.x,z-run.z)+4);
+      b.update(model.rig);
     }
     for(const model of models)for(const {mesh} of model.parts){
       mesh.instanceMatrix.needsUpdate=true;

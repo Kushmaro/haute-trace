@@ -9,10 +9,27 @@ import { buildTerrain } from './terrain.js';
 import { phone } from './landscape.js';
 import { buildMountain } from './mountain.js';
 import { rampHeight } from './course.js';
+import { kit, loadKit, release } from './kit.js';
 
 const tau=2*Math.PI;
 const aerialLift=type=>/chair|gondola|cable_car|mixed_lift/.test(type||'');
 const ease=(a,b,speed,dt)=>a+(b-a)*(1-Math.exp(-speed*dt));
+
+// A small sky for goggles, helmets and steel edges to reflect.
+function reflections(renderer){
+  const room=new T.Scene(), dome=new T.SphereGeometry(10,24,16), {position}=dome.attributes;
+  const tint=new T.Color(), colors=[];
+  for(let i=0;i<position.count;i++){
+    const h=position.getY(i)/10;
+    tint.set(h<0?0xdfeaf7:0xc6defa).lerp(new T.Color(0x2f6fc2),Math.max(0,h)**.6).toArray(colors,i*3);
+  }
+  dome.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  room.add(new T.Mesh(dome,new T.MeshBasicMaterial({vertexColors:true,side:T.BackSide})));
+  const maker=new T.PMREMGenerator(renderer), {texture}=maker.fromScene(room,.02);
+  maker.dispose();
+  release(room);
+  return texture;
+}
 
 function powder(scene) {
   const count=560, flakes=new Float32Array(count*3);
@@ -24,7 +41,7 @@ function powder(scene) {
   const fade=ctx.createRadialGradient(16,16,1,16,16,16);
   fade.addColorStop(0,'white');fade.addColorStop(.35,'#ffffffcd');fade.addColorStop(1,'#ffffff00');
   ctx.fillStyle=fade;ctx.fillRect(0,0,32,32);
-  const particles=new T.Points(geo,new T.PointsMaterial({map:new T.CanvasTexture(sprite),size:.14,transparent:true,opacity:.49,depthWrite:false}));
+  const particles=new T.Points(geo,new T.PointsMaterial({map:new T.CanvasTexture(sprite),size:kit.ready?.05:.14,transparent:true,opacity:kit.ready?.8:.49,depthWrite:false}));
   particles.frustumCulled=false;
   scene.add(particles);
   const velocity = Array.from({length:count},()=>new T.Vector3());
@@ -57,7 +74,8 @@ function powder(scene) {
 }
 
 // Tracks pressed into the snow behind free riders: two grooves for skis, one
-// wide one for a board, deeper and darker in powder. A ring of quads, so the
+// wide one for a board, deeper and darker in powder. They darken the snow
+// beneath, so they read the same in sun and shade. A ring of quads, so the
 // oldest track gives way to the newest.
 // A small turntable of your rider for the Your rider screen. It has its own
 // renderer, so it works from the main menu before any mountain is loaded;
@@ -69,7 +87,7 @@ export function riderPreview(canvas){
   const sun=new T.DirectionalLight(0xfff1de,2.4);sun.position.set(-2,4,3);
   scene.add(sun,new T.HemisphereLight(0xc6deff,0xd3deff,1.7));
   camera.position.set(0,1.25,4.3);camera.lookAt(0,.78,0);
-  let rider=null, frame=0, alive=true;
+  let rider=null, frame=0, alive=true, shown=null;
   const draw=t=>{
     if(!alive)return;
     const w=canvas.clientWidth||240, h=canvas.clientHeight||200;
@@ -81,7 +99,9 @@ export function riderPreview(canvas){
   frame=requestAnimationFrame(draw);
   return {
     show(board,look){
-      if(rider){scene.remove(rider.group);rider.group.traverse(n=>n.geometry?.dispose());}
+      shown=[board,look];
+      if(!kit.ready)loadKit().then(ok=>{if(ok&&alive&&shown[0]===board&&shown[1]===look)this.show(board,look);});
+      if(rider){scene.remove(rider.group);release(rider.group);}
       rider=createRider(board,look.jacket,look);
       rider.pose({speed:8,time:.6,turn:.35});
       scene.add(rider.group);
@@ -99,7 +119,7 @@ export function tracks(scene){
   geo.setAttribute('position',new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage));
   geo.setAttribute('color',new T.BufferAttribute(colors,3).setUsage(T.DynamicDrawUsage));
   geo.setIndex(new T.BufferAttribute(index,1));
-  const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({vertexColors:true,transparent:true,opacity:.5,depthWrite:false,
+  const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({vertexColors:true,transparent:true,blending:T.MultiplyBlending,fog:false,depthWrite:false,
     polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4}));
   mesh.frustumCulled=false;
   mesh.renderOrder=1;
@@ -116,7 +136,7 @@ export function tracks(scene){
     // A skid smears the groove wide; a carve cuts thin, sharp lines.
     const smear=run.carving?.7:1+Math.min(2.5,Math.abs(run.slip||0)*7);
     const lines=run.board?[[0,(deep?.3:.16)*Math.min(smear,2)]]:[[-.13,(deep?.09:.05)*smear],[.13,(deep?.09:.05)*smear]];
-    const shade=deep?[.55,.66,.82]:run.carving?[.62,.72,.86]:[.72,.8,.9];
+    const shade=deep?[.50,.61,.80]:run.carving?[.60,.69,.84]:[.68,.76,.88];
     for(let l=0;l<2;l++){
       const q=next*2+l, line=lines[l];
       if(!line){positions.fill(0,q*12,q*12+12);continue;}
@@ -142,15 +162,42 @@ export function tracks(scene){
 
 // Soft clouds of powder: a rooster tail off-piste, puffs on hard edging and a
 // burst when landing or crashing. Each puff grows and fades over its life.
-function cloud(scene){
+function cloud(scene,evening){
   const count=260;
   const position=new Float32Array(count*3), size=new Float32Array(count), alpha=new Float32Array(count);
   const velocity=Array.from({length:count},()=>new T.Vector3()), life=new Float32Array(count), age=new Float32Array(count).fill(9);
+  // Which flipbook a puff plays, and how far through it is: 0 for a cloud,
+  // -1 or 1 for a sheet of snow thrown to the left or right of an edge.
+  const sheet=new Float32Array(count), progress=new Float32Array(count);
   const geo=new T.BufferGeometry();
   geo.setAttribute('position',new T.BufferAttribute(position,3));
   geo.setAttribute('size',new T.BufferAttribute(size,1));
   geo.setAttribute('alpha',new T.BufferAttribute(alpha,1));
-  const material=new T.ShaderMaterial({transparent:true,depthWrite:false,
+  geo.setAttribute('sheet',new T.BufferAttribute(sheet,1));
+  geo.setAttribute('progress',new T.BufferAttribute(progress,1));
+  const material=kit.ready?new T.ShaderMaterial({transparent:true,depthWrite:false,
+    uniforms:{scale:{value:600},fan:{value:kit.maps.spray_fan},fanAlpha:{value:kit.maps.spray_fan_alpha},
+      puff:{value:kit.maps.spray_puff},tint:{value:new T.Color().setRGB(...(evening?[.84,.80,.96]:[.80,.90,1.05]),T.LinearSRGBColorSpace)},puffAlpha:{value:kit.maps.spray_puff_alpha}},
+    vertexShader:`attribute float size, alpha, sheet, progress; varying float fade, side, frame; uniform float scale;
+      void main(){ vec4 mv=modelViewMatrix*vec4(position,1.); fade=alpha*smoothstep(.5,2.,-mv.z); side=sheet; frame=abs(sheet)>.5?4.2+progress*9.8:1.5+progress*12.5;
+        gl_PointSize=min(900.,size*scale/-mv.z); gl_Position=projectionMatrix*mv;
+        // Sort each sprite a little nearer, so the snow doesn't slice it in a straight line.
+        vec4 nearer=projectionMatrix*(mv+vec4(0.,0.,min(size*.7,-mv.z*.5),0.)); gl_Position.z=nearer.z/nearer.w*gl_Position.w; }`,
+    fragmentShader:`varying float fade, side, frame; uniform vec3 tint;
+      uniform sampler2D fan, fanAlpha, puff, puffAlpha;
+      void main(){
+        vec2 p=gl_PointCoord;
+        if(side<-.5)p.x=1.-p.x;
+        p=(p*.98+.01)*.25;
+        float f=floor(frame), g=min(f+1.,15.);
+        vec2 a=p+vec2(mod(f,4.),floor(f/4.))*.25, b=p+vec2(mod(g,4.),floor(g/4.))*.25;
+        bool thrown=abs(side)>.5;
+        vec4 u=thrown?vec4(texture2D(fan,a).rgb,texture2D(fanAlpha,a).r):vec4(texture2D(puff,a).rgb,texture2D(puffAlpha,a).r);
+        vec4 v=thrown?vec4(texture2D(fan,b).rgb,texture2D(fanAlpha,b).r):vec4(texture2D(puff,b).rgb,texture2D(puffAlpha,b).r);
+        vec4 c=mix(u,v,frame-f);
+        gl_FragColor=vec4(min(c.rgb*tint,1.),c.a*fade);
+        #include <colorspace_fragment>
+      }`}):new T.ShaderMaterial({transparent:true,depthWrite:false,
     uniforms:{scale:{value:600}},
     vertexShader:`attribute float size; attribute float alpha; varying float fade; uniform float scale;
       void main(){ vec4 mv=modelViewMatrix*vec4(position,1.); fade=alpha; gl_PointSize=size*scale/-mv.z; gl_Position=projectionMatrix*mv; }`,
@@ -162,16 +209,29 @@ function cloud(scene){
   const points=new T.Points(geo,material);
   points.frustumCulled=false;
   scene.add(points);
-  let n=0, debt=0, airborne=0;
+  let n=0, debt=0, sheets=0, airborne=0;
   const emit=(run,y,spread,lift)=>{
     n=(n+1)%count;
-    const a=run.yaw, back=.4+Math.random()*.8, side=(Math.random()-.5)*spread;
+    sheet[n]=0;
+    const a=run.free?run.yaw:0, back=.4+Math.random()*.8, side=(Math.random()-.5)*spread;
     position[3*n]=run.x-Math.sin(a)*back+Math.cos(a)*side;
     position[3*n+1]=y+.2;
-    position[3*n+2]=run.z+Math.cos(a)*back+Math.sin(a)*side;
+    position[3*n+2]=(run.free?run.z:-run.s)+Math.cos(a)*back+Math.sin(a)*side;
     velocity[n].set((Math.random()-.5)*2.4,lift*(.8+Math.random()*1.2),(Math.random()-.5)*2.4);
     velocity[n].x-=Math.sin(a)*run.speed*.25;velocity[n].z+=Math.cos(a)*run.speed*.25;
     life[n]=1.1+Math.random()*.9;age[n]=0;
+  };
+  // Snow peeling off the working edge, on the outside of the turn.
+  const peel=(run,y,edge)=>{
+    n=(n+1)%count;
+    const a=run.free?run.yaw:0, side=-Math.sign(run.turn||run.slip||Math.random()-.5);
+    const reach=size[n]=(1.3+edge*1.7)*(.7+Math.random()*.6), out=side*(.22+.4*reach), back=Math.random()*.9-.3;
+    sheet[n]=side;
+    position[3*n]=run.x-Math.sin(a)*back+Math.cos(a)*out;
+    position[3*n+1]=y+.36*reach;
+    position[3*n+2]=(run.free?run.z:-run.s)+Math.cos(a)*back+Math.sin(a)*out;
+    velocity[n].set(Math.cos(a)*side*1.2+Math.sin(a)*run.speed*.12,.25,Math.sin(a)*side*1.2-Math.cos(a)*run.speed*.12);
+    life[n]=.5+Math.random()*.3;age[n]=0;
   };
   return (run,y,dt,height)=>{
     material.uniforms.scale.value=height*.5/Math.tan(T.MathUtils.degToRad(57)/2);
@@ -181,18 +241,24 @@ function cloud(scene){
     const rate=run.air||run.ride||run.speed<4?0:(run.powder?18+run.speed*2.2:0)+edge*run.speed*(run.powder?1.6:.55);
     debt+=rate*dt;
     for(;debt>=1;debt--)emit(run,y,1.6,1.2+edge*1.6);
+    if(kit.ready){
+      sheets=run.air||run.ride||run.crash||run.speed<4||edge<.12?0:sheets+Math.min(55,8+edge*run.speed*2.4)*dt;
+      for(;sheets>=1;sheets--)peel(run,y,edge);
+    }
     if(landing||run.crash>.5&&Math.random()<.3)for(let i=0;i<(landing?26:8);i++)emit(run,y,3,2.2);
     for(let i=0;i<count;i++){
       age[i]+=dt;
       const t=age[i]/life[i];
       if(t>=1){alpha[i]=0;continue;}
+      progress[i]=t;
       const v=velocity[i], drag=Math.exp(-2.2*dt);
       v.x*=drag;v.z*=drag;v.y=v.y*drag-.6*dt;
       position[3*i]+=v.x*dt;position[3*i+1]+=v.y*dt;position[3*i+2]+=v.z*dt;
-      size[i]=.5+2.2*Math.sqrt(t);
+      if(sheet[i]){alpha[i]=.9*Math.min(1,t*7)*Math.min(1,(1-t)*2.5);continue;}
+      size[i]=(.5+2.2*Math.sqrt(t))*(kit.ready?1.35:1);
       alpha[i]=(run.powder?.62:.4)*(1-t)**1.5*Math.min(1,t*8);
     }
-    for(const name of ['position','size','alpha'])geo.attributes[name].needsUpdate=true;
+    for(const name of ['position','size','alpha','sheet','progress'])geo.attributes[name].needsUpdate=true;
   };
 }
 
@@ -224,22 +290,17 @@ export class View {
     this.ghost=null;
     this.crew=new Map();
     this.gate=null;
-    const resources=new Set();
-    for(const scene of [this.scene,this.tunnel?.scene])scene?.traverse(o=>{
-      if(o.isInstancedMesh) o.dispose();
-      if(o.geometry) resources.add(o.geometry);
-      if(o.material) {
-        resources.add(o.material);
-        if(o.material.map) resources.add(o.material.map);
-      }
-    });
-    resources.forEach(r=>r.dispose());
+    for(const scene of [this.scene,this.tunnel?.scene])release(scene);
     this.scene=this.mountain=this.tunnel=this.traffic=null;
   }
 
   load(c,board,look=outfit(board)) {
     this.dispose();
     const scene=this.scene=new T.Scene();
+    if(kit.ready){
+      scene.environment=this.shine ||= reflections(this.renderer);
+      scene.environmentIntensity=.5;
+    }
     scene.fog=new T.FogExp2(c.forest?0xe0c3cd:0xbad7f6,c.free?(phone?.000185:.000138):.0068);
     this.camera.far=c.free?(phone?12500:14000):360;
     this.pass=speedPass(this.renderer);
@@ -261,7 +322,7 @@ export class View {
     this.spray=powder(scene);
     this.trail=c.free?tracks(scene):null;
     this.fun=c.free?funProps(c,scene):null;
-    this.puffs=c.free?cloud(scene):null;
+    this.puffs=c.free||kit.ready?cloud(scene,c.forest):null;
     this.sky.classList.toggle('forest',!!c.forest);
     this.reset();
   }
@@ -300,9 +361,7 @@ export class View {
     this.camYaw=init?heading:this.camYaw+ease(0,atan2(sin(delta),cos(delta)),mode===1?16:10,dt);
     const u=sin(this.camYaw),v=cos(this.camYaw);
     const helmet=mode===1&&!ride;
-    for(const child of this.rider.group.children){
-      child.visible=!helmet||(!run.spin&&!run.flip&&this.rider.equipment.includes(child));
-    }
+    this.rider.show(!helmet,!run.spin&&!run.flip);
     this.contact.visible=!air;
     // A hard landing pushes the camera down for a moment, more after a longer flight.
     if(this.flight>.35&&!air&&!ride)this.kick=min(.9,this.flight*.4);
@@ -320,7 +379,8 @@ export class View {
       camera.lookAt(x+u*3,run.altitude+.9,z-v*3);
       this.lean=0;
     }else{
-      const back=run.free&&!helmet?c.clearDistance(x,z,-u,v,desired,.4):desired;
+      // Sculpted roofs and balconies reach out past the walls.
+      const back=run.free&&!helmet?c.clearDistance(x,z,-u,v,desired,kit.ready?1.3:.4):desired;
       const px=x-u*back,pz=z+v*back;
       this.camPitch=init?refPitch:ease(this.camPitch,refPitch,helmet?9:7,dt);
       this.camJump=init?0:ease(this.camJump,air*(helmet?1:.64),helmet?20:10,dt);
@@ -354,7 +414,7 @@ export class View {
     if(this.rider && this.dressed===key)return;
     if(this.rider){
       this.pivot.remove(this.rider.group);
-      this.rider.group.traverse(n=>n.geometry?.dispose());
+      release(this.rider.group);
     }
     this.rider=createRider(board,look.jacket,look);
     this.rider.group.traverse(o=>{ if(o.isMesh) o.castShadow=true; });
@@ -383,7 +443,7 @@ export class View {
   dropMate(m){
     for(const o of [m.pivot,m.tag]){
       this.scene.remove(o);
-      o.traverse(n=>{n.geometry?.dispose();n.material?.map?.dispose();n.material?.dispose();});
+      release(o);
     }
   }
   label(m,o,distance){
@@ -438,6 +498,7 @@ export class View {
       }
       const distance=Math.hypot(x-eye.x,z-eye.z);
       pivot.visible=body && distance<1800;
+      rider.lod(distance);
       tag.visible=distance<6000;
       tag.position.set(x,y+s.air+2.15,z);
       tag.scale.set(.2,.05,1);
@@ -549,6 +610,7 @@ export class View {
     if(ghost && ghost.s>run.s-2 && Math.hypot(ghost.x-x,ghost.s-s)>1.65) this.drawGhost(ghost,run);
     else if(this.ghost) this.ghost.group.visible=false;
     this.spray(run,y,dt);
+    this.puffs?.(run,y,dt,this.renderer.domElement.height);
     this.mountain(s,time);
     const refPitch=Math.atan((c.base(s+16)-c.base(s-8))/24);
     const path=Math.atan((c.center(s+15)-c.center(s))/15);
