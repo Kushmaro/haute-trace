@@ -292,13 +292,13 @@ export function buildTerrain(world,scene,noise,light){
       tile.geometry.dispose();scene.remove(tile);tiles.delete(key);
     }
   }
-  function update(run){
+  function update(run,helmet=false){
     shade.session.value=run.snowSession||0;
     const a=floor(run.x/size),b=floor(run.z/size);
     if(a!==ix||b!==iz){ix=a;iz=b;refresh();}
     if(run.powder&&!run.air&&!run.ride)shade.boots.set(run.x,run.z,sin(run.yaw),-cos(run.yaw));
     else shade.boots.set(0,0,0,0);
-    land(run);posts(run);lifts(run);venues(run);parkView(run);
+    land(run);posts(run);lifts(run,helmet,update.driftAt);venues(run);parkView(run);
   }
   update.driftAt=(x,z)=>{
     const a=floor(x/size),b=floor(z/size),tile=tiles.get(a+','+b+',true');

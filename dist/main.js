@@ -1,5 +1,6 @@
 import { moves, padDirection, readControls } from './freestyle.js';
 import { gamepad } from './gamepad.js';
+import { helmetLook } from './helmet-look.js';
 import { FreeRide, loadResort, resorts, liftName } from './resort.js';
 import { liftKind } from './lifts.js';
 import { mountAtlas, drawRadar, colors } from './atlas.js';
@@ -59,6 +60,7 @@ Promise.allSettled([loadKit(part=>loading(part<1?'Loading riders and scenery…'
   .then(()=>{if(state==='home'&&!$('start').disabled)loading('',1);});
 const paused=()=>state==='paused';
 const active=()=>state==='countdown'||state==='riding';
+const lookAround=helmetLook($('race'),()=>active()&&mode===1&&!run.ride?.lift.underground);
 function choose(i,b) {
   index=prefs.index=i;
   board=prefs.board=b;
@@ -314,7 +316,7 @@ function freeHud(){
   $('push').hidden=!standing;
   $('combo').textContent=[run.switchStance?'Switch':'',run.score?fmt(run.score)+' PTS':''].filter(Boolean).join(' · ');
   hints(standing,available);
-  if(visiting&&standing)$('coach').hidden=true;
+  if(mode===1||visiting&&standing)$('coach').hidden=true;
   else coach();
   touch[3].textContent=standing?'Push':'Tuck';
   const shiftKey=$('touch').querySelector('[data-key="Boost"]'), gait=shiftName();
@@ -708,7 +710,7 @@ function help(){
   const leave=paused()?pauseMenu:dismiss;
   modal('How to play',`<div class="play-guide">
     <div><p>Push off and steer across the slopes. Hold W over flat ground. Yellow dots on your map mark lift bases. Get within 45 m to board.</p>
-    ${guide}<p>Press C for a helmet view. Keep pressing to cycle through close, wide and chase views.</p></div>
+    ${guide}<p>Press C or tap the camera for helmet view. Drag across the snow or hold [ or ] to look around without steering. Release to look ahead again. Press C again for close, wide and chase views.</p></div>
     <div><h3>In the air</h3>
     <p>Hold Space to crouch, release to jump. Tap A or D in the air for a 180 and ride out switch. Tap Z with arrows for one rotation, or hold to keep spinning while you have height.</p>
     <table><thead><tr><th>Arrows</th><th>Z · Trick</th><th>X · Grab</th></tr></thead><tbody>${table}</tbody></table>
@@ -716,7 +718,7 @@ function help(){
     <h3>Rails and boxes</h3>
     <p>Ride straight down the middle or hold B to help lock on. Add ← or → for a slide, ↑ or ↓ for a press, or combine them. You can also jump on sideways with a 90 or 270. Tap A or D to keep the marker centred. Space pops you off. Land the whole combo to score.</p>
     <p><b>Touch</b> · Drag Trick, Grab or Grind in any direction. Hold and release Jump for air, or tap Jump on a rail.</p>
-    <p><b>Controller</b> · Left stick to ride, A to jump, right stick to spin or flip. Triggers grab, bumpers tweak. Hold X to grind. Aim grabs and slides with the right stick. B brakes, Y changes camera and Start pauses.</p>
+    <p><b>Controller</b> · Left stick to ride, A to jump, right stick to spin or flip. Triggers grab, bumpers tweak. Hold X to grind. Aim grabs and slides with the right stick. B brakes, Y changes camera and Start pauses. In helmet view, hold the D-pad left or right to look around.</p>
     <h3>With friends</h3>
     <p>Press F, or With friends on the main menu, and send the invite link. Everyone with the same room code rides the same mountain. Press J to race: pick a lift below you as the finish, and everyone gets 15 seconds to join. Keys 1 to 4 shout Hey, Follow me, Wait up or Race you. Friends show on the map (M) and the minimap, and an arrow at the edge of the screen points to anyone out of sight. Tap a friend on the map to go to them.</p>
     <h3>On the mountain</h3>
@@ -778,6 +780,7 @@ function records(selected){
 }
 
 function clearKeys(){
+  lookAround.reset();
   keys.clear();
   pads.Trick=pads.Grab=pads.Grind='';
   touch.forEach(button=>button.classList.remove('pressed'));
@@ -902,11 +905,14 @@ function signal(name,text='',sub=''){
 }
 function changeCamera(){
   if(run?.ride?.lift.underground)return;
+  lookAround.reset();
   mode=(mode+1)%4;
-  if(state==='riding')signal('click',['Chase','Helmet','Close','Wide'][mode]);
+  if(state==='riding')signal('click',['Chase','Helmet','Close','Wide'][mode],mode===1?
+    usingController?'D-pad left or right to look around':touchUI()?'Drag to look around':'Drag or hold [ ] to look around':'');
 }
 $('view').onclick=changeCamera;
 function hud(){
+  $('race').classList.toggle('helmet',mode===1);
   $('view').hidden=!!run.ride?.lift.underground;
   if(run.time>noticeUntil) { $('callout').textContent=''; $('sub').textContent=''; }
   $('charge').style.width=run.charge*100+'%';
@@ -1086,7 +1092,7 @@ function frame(now) {
       input[key]=value;
       usingController=true;
     }
-    if(controller.camera)changeCamera();
+    if(controller.camera){usingController=true;changeCamera();}
     if(controller.recover&&state==='riding'){run.recover();view.reset();}
   }
   if(countdown>0){
@@ -1099,6 +1105,7 @@ function frame(now) {
     const steps=holding?0:Math.ceil(dt*90);
     for(let i=0;i<steps;i++)run.step(dt/steps,input);
     audio.update({active:active(),speed:run.speed,board,brake:run.brake,air:run.air,turn:run.turn,carve:!!run.carving,ride:!!run.ride,powder:run.powder,
+      helmet:mode===1,edge:run.edge,gait:run.gait,stride:run.stride,cadence:run.cadence,
       grind:run.rail?.f.kind||'',slide:run.slide,balance:run.balance,
       firm:run.snow?.firm,loose:run.snow?.loose,
       party:run.free?partyLevel(course,run.x,run.z):0});
@@ -1109,6 +1116,7 @@ function frame(now) {
   view.race=run.free&&!race?.dismissed?race:null;
   raceHud();
   const ghost=best && !prefs.hideGhost && playback(best,run.time,course);
+  view.look=lookAround.update(dt,controller?.glance);
   view.draw(run,dt,mode,ghost);
   funSlope(view.fun?.(run,dt));
   edges();

@@ -1,8 +1,11 @@
 import { lens, paceAt, speedPass } from './speed.js';
+import { helmetEye, setEye, poseArms } from './helmet.js';
+import { forearms } from './body.js';
+import { liftEye } from './lifts.js';
 import { atmosphere, snowNoise } from './alpine.js';
 import { createTunnel } from './tunnel.js';
 import * as T from './vendor/three.module.js';
-import { createRider, snowContact, outfit } from './rider.js';
+import { createRider, snowContact, outfit, jacketSleeves } from './rider.js';
 import { createTraffic } from './traffic.js';
 import { funProps } from './funslopes.js';
 import { buildTerrain } from './terrain.js';
@@ -419,6 +422,7 @@ export class View {
     scene.add(sun,sun.target,new T.HemisphereLight(c.forest?0x8cafff:0x8fc2ff,0xdbeaff,1.17));
     this.pivot=new T.Group();
     this.rider=null;   // a new scene gets a new rider
+    this.arms=null;
     this.dress(board,look);
     scene.add(this.pivot);
     this.spray=powder(scene);
@@ -441,7 +445,7 @@ export class View {
     const {scene}=this, step=async part=>{report(part);await breath();return this.scene===scene;};
     if(!await step(.3))return false;
     if(c.free){
-      this.mountain(run);
+      this.mountain(run,mode===1);
       if(run.riders.length)(this.traffic=createTraffic(c,scene))(run);
     }else this.mountain(run.s,0);
     if(!await step(.45))return false;
@@ -481,6 +485,7 @@ export class View {
   reset() {
     this.camYaw=0; this.lean=0; this.pace=0; this.camJump=0;
     this.camPitch=0; this.camX=null; this.tilt=null;
+    this.flight=this.kick=0;
   }
 
   drawGhost(frame,run) {
@@ -505,14 +510,16 @@ export class View {
     const {x,air,ride,speed,course:c}=run, turn=run.edge??run.turn;
     const z=run.free?run.z:-run.s;
     const {camera}=this, {sin,cos,atan2,max,min}=Math;
-    const init=this.camX===null||this.onLift!==!!ride||Math.hypot(x-this.camX,z-this.camZ)>12;
+    const helmet=mode===1;
+    const init=this.camX===null||this.onLift!==!!ride||this.helmet!==helmet||Math.hypot(x-this.camX,z-this.camZ)>12;
+    this.helmet=helmet;
+    if(this.arms)this.arms.visible=helmet&&!run.crash;
     this.onLift=!!ride;
     this.camX=x;this.camZ=z;
     const delta=heading-this.camYaw;
     this.camYaw=init?heading:this.camYaw+ease(0,atan2(sin(delta),cos(delta)),mode===1?16:10,dt);
     const u=sin(this.camYaw),v=cos(this.camYaw);
-    const helmet=mode===1&&!ride;
-    this.rider.show(!helmet,!run.spin&&!run.flip);
+    this.rider.show(!helmet,!run.flip&&!run.cork&&!run.crash);
     this.contact.visible=!air&&!run.rail;
     if(this.flight>.3&&!air&&!ride&&!run.rail)this.kick=run.crash?.9:run.impact*.72;
     this.flight=air?(this.flight||0)+dt:0;
@@ -521,8 +528,18 @@ export class View {
     const fast=ride?0:paceAt(speed);
     this.pace=init?fast:ease(this.pace,fast,4,dt);
     const strength=this.reduced?0:this.pace;
-    let {back:desired,rise,fov}=lens(ride?0:mode,strength,camera.aspect<.87);
-    if(ride){
+    let {back:desired,rise,fov}=lens(ride&&!helmet?0:mode,strength,camera.aspect<.87);
+    if(helmet){
+      this.camPitch=init?refPitch:ease(this.camPitch,refPitch,7,dt);
+      const bank=ride||this.reduced?0:turn*(run.carving?.14:.093)*min(1,speed/7)+.09*run.balance;
+      this.lean=init?bank:ease(this.lean,bank,7,dt);
+      const eye=ride?liftEye(ride,run.altitude,this.mountain.driftAt(x,z)+(c.snow?.(x,z)||0)):
+        helmetEye(run,y,this.camYaw,this.camPitch,rise,this.reduced,this.look?.pitch);
+      if(run.free&&!ride)eye.y=max(eye.y,c.surface(eye.x,eye.z)+this.mountain.driftAt(eye.x,eye.z)+.48);
+      setEye(camera,eye,this.look,this.lean);
+      if(this.arms&&eye.cabin)this.arms.visible=false;
+      if(this.arms?.visible)poseArms(this.arms,run,eye,this.lean,camera.aspect,this.reduced);
+    }else if(ride){
       const size=[1,.72,.82,1.65][mode];
       const px=x-(9*u+6*v)*size,pz=z+(9*v-6*u)*size;
       camera.position.set(px,max((c.surface||c.ground)(px,pz)+2.2,run.altitude+3.1*size),pz);
@@ -530,49 +547,44 @@ export class View {
       this.lean=0;
     }else{
       // Sculpted roofs and balconies reach out past the walls.
-      const back=run.free&&!helmet?c.clearDistance(x,z,-u,v,desired,kit.ready?1.3:.4):desired;
+      const back=run.free?c.clearDistance(x,z,-u,v,desired,kit.ready?1.3:.4):desired;
       const px=x-u*back,pz=z+v*back;
       if(mode===3&&c.sparkEntrance){
         // Ease the high camera under the timber lintel.
         const portal=c.sparkEntrance.portal;
         rise-=1.6*(1-T.MathUtils.smoothstep(Math.hypot(px-portal.x,pz-portal.z),5,17));
       }
-      this.camPitch=init?refPitch:ease(this.camPitch,refPitch,helmet?9:7,dt);
-      const followAir=helmet?air:max(air*.64,air-1.45);
-      this.camJump=init?followAir:ease(this.camJump,followAir,helmet?20:13,dt);
-      this.lean=ease(this.lean,turn*(this.reduced?0:helmet?.13:.043+.046*strength),6,dt)+thud*.03*sin(run.time*41);
+      this.camPitch=init?refPitch:ease(this.camPitch,refPitch,7,dt);
+      const followAir=max(air*.64,air-1.45);
+      this.camJump=init?followAir:ease(this.camJump,followAir,13,dt);
+      this.lean=ease(this.lean,turn*(this.reduced?0:.043+.046*strength),6,dt)+thud*.03*sin(run.time*41);
       const dip=run.charge*.16+run.tuck*.09+thud*.7;
       const bumps=this.reduced?0:.009+.055*(run.snow?.rough||0)*min(1,speed/9);
       const hum=strength*(air?0:bumps)*(sin(run.time*37)+.5*sin(run.time*62));
       const ground=run.free?c.surface(px,pz)+this.mountain.driftAt(px,pz):c.ground(px,-pz);
-      if(helmet){
-        camera.position.set(px,y+rise+this.camJump-dip+hum,pz);
-        camera.rotation.set(this.camPitch-.245-hum*.18,-this.camYaw,-this.lean,'YXZ');
-      }else{
-        let py=max(ground+.94,y+rise-Math.tan(this.camPitch)*back+this.camJump+hum-dip);
-        // Keep the skyline in frame on steep descents without raising the camera.
-        const skyline=run.free?T.MathUtils.smoothstep(-this.camPitch,.12,.58):0;
-        const aim=y+rise*.66+this.camJump+min(.42,this.camJump*.14)-dip+back*(.13*skyline+(run.free?.062:.026));
-        let pitch=atan2(aim-py,back);
-        // Frame tall village landmarks on arrival. Blend back to the normal
-        // chase view as soon as the rider turns away or pushes off.
-        const spot=run.start?.view;
-        if(mode===0&&spot?.target){
-          const weight=(1-T.MathUtils.smoothstep(Math.hypot(x-spot.x,z-spot.z),0,11))*
-            T.MathUtils.smoothstep(cos(this.camYaw-spot.yaw),.6,1);
-          const [a,b]=run.start.points[0];
-          py+=(max(ground+.94,y+1.6)-py)*weight;
-          pitch+=(min(.275,atan2(spot.target-py,Math.hypot(a-px,b-pz)))-pitch)*weight;
-          fov+=weight*12;
-        }
-        camera.position.set(px,py,pz);
-        camera.rotation.set(pitch,-this.camYaw,-this.lean,'YXZ');
+      let py=max(ground+.94,y+rise-Math.tan(this.camPitch)*back+this.camJump+hum-dip);
+      // Keep the skyline in frame on steep descents without raising the camera.
+      const skyline=run.free?T.MathUtils.smoothstep(-this.camPitch,.12,.58):0;
+      const aim=y+rise*.66+this.camJump+min(.42,this.camJump*.14)-dip+back*(.13*skyline+(run.free?.062:.026));
+      let pitch=atan2(aim-py,back);
+      // Frame tall village landmarks on arrival. Blend back to the normal
+      // chase view as soon as the rider turns away or pushes off.
+      const spot=run.start?.view;
+      if(mode===0&&spot?.target){
+        const weight=(1-T.MathUtils.smoothstep(Math.hypot(x-spot.x,z-spot.z),0,11))*
+          T.MathUtils.smoothstep(cos(this.camYaw-spot.yaw),.6,1);
+        const [a,b]=run.start.points[0];
+        py+=(max(ground+.94,y+1.6)-py)*weight;
+        pitch+=(min(.275,atan2(spot.target-py,Math.hypot(a-px,b-pz)))-pitch)*weight;
+        fov+=weight*12;
       }
+      camera.position.set(px,py,pz);
+      camera.rotation.set(pitch,-this.camYaw,-this.lean,'YXZ');
     }
     camera.fov=init?fov:ease(camera.fov,fov,10,dt);
     camera.updateProjectionMatrix();
     if(!run.free)this.sky.style.transform='translate3d('+(-this.camYaw*25)+'%, '+((this.camPitch+.3)*46+this.camJump*1.6)+'%, 0) rotate('+this.lean+'rad)';
-    this.pass.render(this.scene,camera,strength,turn);
+    this.pass.render(this.scene,camera,strength,turn,helmet);
   }
 
   // Friends in the same room. Each gets its own rider model and a name tag that
@@ -583,10 +595,17 @@ export class View {
     const key=board+':'+Object.values(look).join(',');
     if(this.rider && this.dressed===key)return;
     if(this.rider){
+      if(this.arms){this.scene.remove(this.arms);release(this.arms);}
       this.pivot.remove(this.rider.group);
       release(this.rider.group);
     }
     this.rider=createRider(board,look.jacket,look);
+    if(kit.ready){
+      this.arms=forearms(board);
+      jacketSleeves(this.arms,look.jacket);
+      this.arms.visible=false;
+      this.scene.add(this.arms);
+    }
     this.rider.group.traverse(o=>{ if(o.isMesh) o.castShadow=o.receiveShadow=true; });
     this.contact=snowContact(board);
     this.rider.group.add(this.contact);
@@ -726,7 +745,7 @@ export class View {
       return this.renderer.render(this.tunnel.scene,this.tunnel.camera);
     }
     const {pivot,sun}=this, {sin,cos,atan}=Math;
-    this.mountain(run);
+    this.mountain(run,mode===1);
     // In deep powder you ride in the snow, not on it, rising as you pick up speed.
     const h=c.surface, bank=this.mountain.driftAt(x,z);
     const snap=!this.tilt||Math.hypot(x-this.tilt.x,z-this.tilt.z)>12;
@@ -751,7 +770,7 @@ export class View {
       pivot.position.y=y+.012;
       pivot.translateY(.83);
     }
-    this.pose(run);
+    this.pose(run,mode);
     if(run.riders.length && !this.traffic)this.traffic=createTraffic(c,this.scene);
     this.traffic?.(run);
     this.drawCrew(run,this.others);
@@ -764,9 +783,9 @@ export class View {
     this.follow(run,dt,mode,y,atan(slope(10)),run.heading??yaw);
   }
 
-  pose(run){
+  pose(run,mode){
     const {time,turn,brake,air,crash,speed,grip,grabDir,trickDir}=run;
-    this.rider.pose({...freestylePose(run),time,turn:run.edge??turn,tuck:run.tuck,brake:run.brakeAmount??+brake,air,bank:this.tilt?.roll,
+    this.rider.pose({...freestylePose(run),helmet:mode===1,time,turn:run.edge??turn,tuck:run.tuck,brake:run.brakeAmount??+brake,air,bank:this.tilt?.roll,
       grab:grip,grabDir,trickDir,crash:Math.min(1,crash*3),speed,gait:run.gait,stride:run.stride,cadence:run.cadence});
   }
 
@@ -781,7 +800,7 @@ export class View {
     const pitch=Math.atan(grade)+(rampHeight(ramp,x,s)?(s-ramp.s+10)*.036:0);
     pivot.position.set(x,y+air+.86,-s);
     orientRider(pivot,run,pitch,Math.atan(roll));
-    this.pose(run);
+    this.pose(run,mode);
     if(ghost && ghost.s>run.s-2 && Math.hypot(ghost.x-x,ghost.s-s)>1.65) this.drawGhost(ghost,run);
     else if(this.ghost) this.ghost.group.visible=false;
     this.spray(run,y,dt);
@@ -791,6 +810,6 @@ export class View {
     const path=Math.atan((c.center(s+15)-c.center(s))/15);
     sun.target.position.set(x,y-4,-s-16);
     sun.position.copy(this.lightOffset).add(sun.target.position);
-    this.follow(run,dt,mode,c.ground(x,s),refPitch,path+(mode===1?.44:.22)*turn);
+    this.follow(run,dt,mode,mode===1?y:c.ground(x,s),refPitch,path+(mode===1?.44:.22)*turn);
   }
 }

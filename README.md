@@ -16,7 +16,9 @@ Open **Settings** from the sliders button on the main menu or from the Free Ride
 
 **Free Ride snow** in Settings lets you ride the same piste under three simulated conditions. **Freshly groomed** gives reliable grip on corduroy. In **Tracked afternoon**, polished patches take longer to brake on and piles of loose snow slow you down. **Fresh snowfall** softens the grooming and deepens drifts off piste. The label beside the resort name changes with the snow beneath your feet. Your choice is saved on this device. Shaped park lines keep their usual handling.
 
-Press C once for a helmet view. As you accelerate the camera lowers, the field of view widens and the wind builds. The speed display turns yellow at 80 km/h and red at 100 km/h. The system setting for reduced motion disables camera shake, speed-dependent zoom and peripheral blur.
+Press **C** once, tap the camera or press **Y** on a controller for helmet view. Drag across the snow to look around without steering. Hold **[** or **]** on the keyboard or left or right on the D-pad to glance sideways. Release to look ahead. Try it on a chairlift to study the pistes below or inside a gondola to see where you’ll unload. Enclosed lifts share a modelled interior. The underground funicular keeps its tunnel view.
+
+The helmet follows your weight through turns, dips as you absorb a landing and keeps the landing in sight during tricks. Listen for pole plants on skis, the pushing boot on a snowboard and the outside edge biting as you turn. As you accelerate the camera lowers, the field of view widens and the wind builds. The speed display turns yellow at 80 km/h and red at 100 km/h. The system setting for reduced motion disables camera shake, speed-dependent zoom and peripheral blur.
 
 ## Play locally
 
@@ -43,6 +45,7 @@ Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles i
 | Grind assist, slides and presses | B + arrows, A or D to balance, Space to pop off |
 | Backflip or frontflip | Q / E while airborne |
 | Cycle chase, helmet, close and wide views | C |
+| Glance left or right in helmet view | [ / ] or drag |
 | Trail map | M |
 | Recover on the piste | R |
 | Pause | Escape or P |

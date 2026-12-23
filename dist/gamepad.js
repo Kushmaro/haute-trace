@@ -23,5 +23,5 @@ export function gamepad(pad,previousButtons=0){
     trick:!!dir&&!grab&&!grind,trickDir:grab||grind?'':dir,
     grab,grabDir:grab ? dir||(left&&right?'up':left?'left':'right') : ''
   };
-  return {input,buttons,pause:tapped(9),camera:tapped(3),recover:tapped(13)};
+  return {input,buttons,pause:tapped(9),camera:tapped(3),recover:tapped(13),glance:+held(15)-held(14)};
 }

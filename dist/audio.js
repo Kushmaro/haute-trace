@@ -60,11 +60,12 @@ export class MountainAudio {
     gain.gain.value = 0;
     source.connect(filter).connect(gain).connect(output);
     source.start(0, Math.random() * this.noise.duration);
-    return { source, filter, gain: gain.gain };
+    return { source, filter, gain: gain.gain, output };
   }
 
   update({ speed, turn = 0, air = 0, brake, board, active, ride, powder, party = 0, carve = false,
-    grind = '', slide = 0, balance = 0, firm = 0, loose = 0 }) {
+    grind = '', slide = 0, balance = 0, firm = 0, loose = 0,
+    helmet = false, edge = turn, gait = '', stride = 0, cadence = 0 }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     if (!active || this.muted) {
@@ -76,6 +77,7 @@ export class MountainAudio {
       }
       this.active = false;
       this.peak = 0;
+      this.stepSide = 0;
       return;
     }
     this.active = true;
@@ -85,15 +87,18 @@ export class MountainAudio {
     const v = ride ? 6 : Math.min(40, Math.abs(speed));
     const fast = rush(v, 22), gale = rush(v, 28);
     const lift = Math.min(air, 1);
+    const close = helmet && !ride;
+    const lean = close ? Math.max(-1, Math.min(1, edge)) : 0;
     const gust = 0.57*Math.sin(t*2.7) + 0.28*Math.sin(t*5.9) + 0.15*Math.sin(t*9.1);
     this.wind.filter.frequency.setTargetAtTime(155 + 8*v + 68*gust, t, 0.16);
     this.wind.gain.setTargetAtTime((0.009*v + 0.06*fast) * (1 + 0.17*gust), t, 0.12);
 
     // Independent noise on each side widens as the slipstream gets louder.
-    const hiss = 0.001*v + 0.085*fast + 0.075*gale + 0.04*lift;
+    const hiss = 0.001*v + 0.085*fast + 0.075*gale + 0.04*lift +
+      (close ? 0.024*rush(v, 13) + 0.036*lift : 0);
     for (let i = 0; i < 2; i++) {
       const layer = this.gusts[i];
-      const pulse = gust*0.2 + (i ? 1 : -1)*Math.sin(t*3.4)*0.12;
+      const pulse = gust*0.2 + (i ? 1 : -1)*(Math.sin(t*3.4)*0.12 + lean*0.16);
       layer.filter.frequency.setTargetAtTime(650 + 450*fast + 920*gale + 350*lift + 520*pulse, t, 0.08);
       layer.gain.setTargetAtTime(hiss * (1 + pulse), t, 0.07);
     }
@@ -101,6 +106,14 @@ export class MountainAudio {
     // The same contact layers change material as the base meets a rail or box.
     const contact = air > 0 || ride ? 0 : Math.min(1, v / 9);
     if (!contact) grind = '';
+    // Alternate pole tips with the skating stride. The boarder's back boot
+    // only touches down once per cycle, on the opposite beat when climbing.
+    const side = close && contact && !grind && gait && stride > 0.25 ?
+      (cadence < Math.PI ? 1 : -1) : 0;
+    if (side && side !== this.stepSide && (!board || side === (gait === 'walk' ? -1 : 1))) {
+      this.play(board ? 'boot' : 'pole', stride, this.gusts[board || side > 0 ? 1 : 0].output);
+    }
+    this.stepSide = side;
     const metal = grind === 'rail';
     if (grind !== (this.grind || '')) {
       this.grind = grind;
@@ -121,7 +134,7 @@ export class MountainAudio {
       return this.party(party, t);
     }
     // Separate the broad wash of displaced snow from the sharper loaded edge.
-    const cut = Math.min(1, Math.abs(turn) + (brake ? 0.9 : 0));
+    const cut = Math.min(1, Math.abs(close ? lean : turn) + (brake ? 0.9 : 0));
     // A carve is a clean, steady hiss; a skid chatters and scrapes higher.
     const chatter = carve ? 1 : 1 + cut * (0.1*Math.sin(t*47) + 0.08*Math.sin(t*71));
     const scrape = ((board ? 1050 : 1700) + 25*v + 950*cut) * (carve ? 0.72 : 1) * (1+.45*firm-.18*loose);
@@ -129,7 +142,8 @@ export class MountainAudio {
     this.snow.gain.setTargetAtTime(contact * (0.07 + 0.17*cut) * (powder ? 1.4 : 1), t, 0.025);
     this.edge.filter.frequency.setTargetAtTime(scrape * (powder ? 0.62 : 1), t, 0.05);
     this.edge.gain.setTargetAtTime(contact * (0.045 + 0.21*cut) * chatter * (powder ? 0.38 : 1) * (carve ? 0.75 : 1), t, 0.018);
-    this.pan.pan.setTargetAtTime(-turn * 0.52, t, 0.06);
+    // The loaded outside ski moves farther from the ears than a board edge.
+    this.pan.pan.setTargetAtTime(close ? -lean * (board ? 0.32 : 0.68) : -turn * 0.52, t, 0.06);
     this.party(party, t);
   }
 
@@ -208,20 +222,20 @@ export class MountainAudio {
     source.stop(at + 0.06);
   }
 
-  play(name, strength) {
+  play(name, strength, output = this.master) {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
     const voice = (hz, end, volume, duration, delay = 0, noise = false) => {
       const t = now + delay;
       let source, gain, frequency;
       if (noise) {
-        const layer = this.layer(this.master);
+        const layer = this.layer(output);
         ({ source, gain } = layer);
         frequency = layer.filter.frequency;
       } else {
         source = this.ctx.createOscillator();
         const amp = this.ctx.createGain();
-        source.connect(amp).connect(this.master);
+        source.connect(amp).connect(output);
         frequency = source.frequency;
         gain = amp.gain;
         source.start(t);
@@ -235,6 +249,11 @@ export class MountainAudio {
       source.onended = () => this.voices.delete(source);
       source.stop(t + duration);
     };
+    if (name === 'pole' || name === 'boot') {
+      const pole = name === 'pole';
+      if (pole) voice(this.powder ? 1650 : 3150, 800, 0.13*strength, 0.043, 0, true);
+      voice(this.powder ? 490 : 920, 160, (pole ? 0.16 : 0.29)*strength, pole ? 0.095 : 0.17, 0, true);
+    }
     if (name === 'rail' || name === 'box') {
       const metal = name === 'rail', hit = strength ?? 1;
       voice(metal ? 570 : 245, metal ? 510 : 110, 0.1*hit, 0.11);

@@ -37,6 +37,15 @@ test('analog steering stays independent of right-stick tricks and trigger grabs'
   assert.ok(!gamepad(pad([0,-1],[1])).input.tuck);
 });
 
+test('D-pad glances leave steering, trick and recovery inputs alone',()=>{
+  for(const [keys,glance] of [[[14],-1],[[15],1],[[14,15],0]]){
+    const state=gamepad(pad([1,0,0,-1],keys));
+    assert.equal(state.glance,glance);
+    assert.equal(state.recover,false);
+    assert.deepEqual(state.input,gamepad(pad([1,0,0,-1])).input);
+  }
+});
+
 test('grind locks straight at rest and does not steal a trigger grab',()=>{
   const straight=gamepad(pad([],[2])).input;
   assert.ok(straight.grind&&!straight.railDir&&!straight.trick);

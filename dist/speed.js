@@ -7,11 +7,11 @@ export const paceAt=speed=>.23*smooth(speed,5,18)+.37*smooth(speed,15,24)+.40*sm
 
 export function lens(mode,pace,portrait){
   const back=[5.55,.22,3.8,10][mode],rise=[2.5,1.56,1.92,4.7][mode];
-  const base=mode===1?80:mode===3?55:57;
+  const base=mode===1?87:mode===3?55:57;
   return {
     back:mode===1?back:back*(1-.28*pace),
     rise:rise*(1-(mode===1?.12:.38)*pace),
-    fov:base+(portrait?9:0)+(mode===1?13:22)*pace
+    fov:base+(portrait?9:0)+(mode===1?7:22)*pace
   };
 }
 
@@ -25,7 +25,7 @@ export function speedPass(renderer,light,phone){
   const uniforms={
     colorMap:{value:frame.texture},depthMap:{value:frame.depthTexture},
     clip:{value:new T.Vector2()},shutter:{value:0},focus:{value:new T.Vector2()},
-    projection:{value:new T.Vector2()},sun:{value:new T.Vector3()}
+    projection:{value:new T.Vector2()},sun:{value:new T.Vector3()},helmet:{value:false}
   };
   const shader=new T.ShaderMaterial({
     uniforms,depthTest:false,depthWrite:false,defines:phone?{}:{CONTACT:1},
@@ -39,6 +39,7 @@ export function speedPass(renderer,light,phone){
       uniform vec2 clip, focus, projection;
       uniform vec3 sun;
       uniform float shutter;
+      uniform bool helmet;
       float distanceAt(vec2 uv){
         float z=texture2D(depthMap,uv).r;
         return 1./mix(clip.x,clip.y,z);
@@ -59,6 +60,7 @@ export function speedPass(renderer,light,phone){
         float edge=smoothstep(.16,.56,length(ray*vec2(1.17,.92)));
         // The equipment just below the camera travels with the rider.
         edge*=1.-smoothstep(.38,.60,invDist)*(1.-smoothstep(.085,.20,abs(coord.x-.5)));
+        if(helmet)edge*=smoothstep(.95,2.1,depth);
         vec4 color=texture2D(colorMap,coord);
         float blur=min(.063,shutter*invDist)*edge;
         if(blur>.0007){
@@ -92,6 +94,16 @@ export function speedPass(renderer,light,phone){
         vec2 lens=coord-.5;
         color.rgb*=1.-.52*dot(lens,lens);
         color.rgb=mix(color.rgb,smoothstep(vec3(0.),vec3(1.),color.rgb),.2);
+        if(helmet){
+          // A lightly amber lens with a cool reflected sky at grazing angles.
+          // Leave the middle neutral so piste colours remain easy to read.
+          vec2 uv=2.*abs(lens);
+          float border=dot(uv*uv,uv*uv);
+          float rim=border+.19*max(0.,1.-uv.x*4.)*max(0.,1.-coord.y*7.);
+          color.rgb*=mix(vec3(1.),vec3(1.025,.99,.915),smoothstep(.02,.85,border));
+          color.rgb+=vec3(.014,.028,.052)*smoothstep(.68,1.14,border);
+          color.rgb=mix(color.rgb,vec3(.012,.021,.036),.90*smoothstep(1.01,1.24,rim));
+        }
         gl_FragColor=color;
         #include <colorspace_fragment>
       }
@@ -102,10 +114,11 @@ export function speedPass(renderer,light,phone){
   return {
     frame,
     compile(){renderer.compile(screen,camera);},
-    render(scene,eye,pace,turn){
+    render(scene,eye,pace,turn,helmet=false){
       renderer.getDrawingBufferSize(size);
       frame.setSize(size.x,size.y);
       uniforms.shutter.value=.31*pace;
+      uniforms.helmet.value=helmet;
       uniforms.clip.value.set(1/eye.near,1/eye.far);
       uniforms.focus.value.set(.5+.06*turn,.58);
       renderer.setRenderTarget(frame);

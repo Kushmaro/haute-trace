@@ -110,19 +110,54 @@ function skin(rig,bones,board){
   }
 }
 
-// The helmet camera sees the skis or board alone: triangles that follow the gear.
-const gearOnly={};
-function equipment(kind,geometry,joints){
-  if(gearOnly[kind])return gearOnly[kind];
-  const {skinIndex,skinWeight}=geometry.attributes, ids=joints.flatMap((j,i)=>j.startsWith('gear')?[i]:[]);
-  const follows=v=>{let w=0;for(let i=0;i<4;i++)if(ids.includes(skinIndex.array[v*4+i]))w+=skinWeight.array[v*4+i];return w>.99;};
-  const part=new T.BufferGeometry(), keep=[], {array}=geometry.index, first=geometry.groups[1];
+// Extract just the legs and equipment, or one glove and pole, using their
+// original bone weights. Share vertices and UVs with the full Blender model.
+const firstPerson={};
+function limbs(kind,geometry,joints,partName){
+  const key=kind+partName;
+  if(firstPerson[key])return firstPerson[key];
+  const {skinIndex,skinWeight,position}=geometry.attributes;
+  const keep=new Uint8Array(position.count);
+  for(let v=0;v<keep.length;v++){
+    let weight=0;
+    for(let i=4*v;i<4*v+4;i++){
+      const joint=joints[skinIndex.array[i]];
+      const visible=partName==='legs'?/^(gear|shin|thigh)/.test(joint):
+        joint==='hand'+partName||joint==='pole'+partName;
+      if(visible)weight+=skinWeight.array[i];
+    }
+    keep[v]=weight>.015;
+  }
+  const part=new T.BufferGeometry(), indices=[], {array}=geometry.index;
   Object.assign(part.attributes,geometry.attributes);
-  for(let i=first.start;i<first.start+first.count;i+=3)if(follows(array[i])&&follows(array[i+1])&&follows(array[i+2]))keep.push(array[i],array[i+1],array[i+2]);
-  part.setIndex(keep);
+  const g=geometry.groups[1]; // everything except the jacket
+  for(let i=g.start;i<g.start+g.count;i+=3){
+    if(keep[array[i]]&&keep[array[i+1]]&&keep[array[i+2]])indices.push(array[i],array[i+1],array[i+2]);
+  }
+  part.setIndex(indices);
   part.userData.kit=true;
-  return gearOnly[kind]=part;
+  return firstPerson[key]=part;
 }
+
+// Rigid grips share the Blender mesh's vertices and UVs.
+// The wrist is the local pivot, so the fingers stay wrapped around the pole.
+export function forearms(board){
+  const kind=board?'rider_board':'rider_ski';
+  const arms=new T.Group();
+  for(const s of sides){
+    const geometry=limbs(kind,kit.meshes[kind].geometry,kit.joints[kind],s);
+    const arm=new T.Group(),mesh=new T.Mesh(geometry,kit.materials[kind]);
+    mesh.position.copy(rest[s].hand).negate();
+    arm.wrist=rest[s].elbow.clone().sub(rest[s].hand).normalize();
+    mesh.receiveShadow=true;
+    arm.add(mesh);
+    arms.add(arm);
+  }
+  return arms;
+}
+// Keep a complete rider silhouette in the sun's shadow map.
+const shadowOnly=new T.MeshBasicMaterial({colorWrite:false,depthWrite:false});
+shadowOnly.userData.kit=true;
 
 const jackets=new Map();
 function jacketMaterial(kind,color){
@@ -182,7 +217,7 @@ export function createBody(board,look){
     return mesh;
   };
   const levels=['','_lod1','_lod2'].map(l=>add(kit.meshes[kind+l].geometry,materials));
-  const gear=add(equipment(kind,levels[0].geometry,joints),rest);
+  const gear=add(limbs(kind,levels[0].geometry,joints,'legs'),rest);
   let level=0;
   levels[0].visible=true;
   return {
@@ -195,7 +230,12 @@ export function createBody(board,look){
       levels[level].visible=false;
       levels[level=next].visible=true;
     },
-    show(body,skis){levels[level].visible=body;gear.visible=!body&&skis;},
+    show(body,equipment){
+      levels[level].material=body?materials:shadowOnly;
+      levels[level].visible=body||levels[level].castShadow;
+      gear.visible=!body&&equipment;
+      gear.castShadow=false;
+    },
     // The current pose as a plain mesh, kept for every later call.
     freeze(l){
       const key=kind+l, mesh=levels[l];

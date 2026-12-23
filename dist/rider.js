@@ -283,7 +283,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
   function pose({time=0, turn=0, tuck=0, brake=0, air=0, grab=0, crash=0, speed=0,
     charge=0, wind=0, pop=0, spot=0, landing=0, rebound=0, tweak=0,
     grind=0, slide=0, press=0, balance=0, switchStance=0,
-    grabDir, trickDir, bank=0, fallSide=1, gait='', stride=0, cadence=0, sit=0}) {
+    grabDir, trickDir, bank=0, fallSide=1, gait='', stride=0, cadence=0, sit=0, helmet=false}) {
     // Getting yourself moving: a V-skate or a herringbone climb on skis; on a
     // board the back foot leaves its binding to scoot, or to step uphill.
     const g = Math.min(1, stride)*(1-Math.min(1, air*2.7))*(1-grind), w = Math.sin(cadence);
@@ -425,7 +425,16 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
         }
         hand.lerp(target,grab);
       }
-      const reachWeight = Math.max(grab,open,trick,charge);
+      if(helmet&&!sit){
+        // Keep the outside glove forward through a turn. In a tuck the hands
+        // come together and the shafts stream back alongside the skis.
+        const swing=skate*s*w,forward=(board?s<0?.45:.06:.39)+.12*tuckIn+.13*swing;
+        const spread=(board?.62:.49)-.21*tuckIn+.08*brake;
+        target.set(s*spread+.15*edge,1.02-.14*glide-.15*tuckIn-.11*s*edge+.055*swing-.16*load,
+          -forward+.075*s*edge).applyAxisAngle(up,-Math.PI*switchStance+slide*Math.PI/2);
+        hand.lerp(target,(1-grab)*(1-jump)*(1-crash));
+      }
+      const reachWeight = helmet?1:Math.max(grab,open,trick,charge);
       if (reachWeight) {
         axis.subVectors(hand,shoulder).clampLength(0,.694);
         hand.copy(shoulder).add(axis);
@@ -455,12 +464,54 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
   const equipment = board ? [snowboard] : limbs.map(limb=>limb.gear);
   const rig = {torso,head,limbs};
   if (!sculpted) return {group, pose, equipment, rig, lod(){},
-    show(body,gear){ for(const part of group.children)part.visible=body||gear&&equipment.includes(part); }};
+    show(body,gear){ for(const part of group.children)part.visible=body||gear&&part!==torso; }};
   const body = dress(rig,board,{jacket,pants,helmet,deck:tip});
   for (const part of group.children) part.visible = false;
   group.add(body.group);
   body.update(rig);
   return {group, equipment, rig, lod:body.lod, show:body.show, pose(state){ pose(state); body.update(rig); }};
+}
+
+// In close-up a folded cuff needs to overlap the glove even with the elbow
+// held wide. Join the wrist to the elbow, then run back to the shoulder.
+export function jacketSleeves(group,jacket){
+  const shell=new THREE.Color(jacket),fold=shell.clone().multiplyScalar(.69);
+  const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.83});
+  const wrist=new THREE.Vector3(),elbow=new THREE.Vector3();
+  for(const [i,arm] of group.children.slice().entries()){
+    const side=i?1:-1,shoulder=new THREE.Vector3(.2*side,-.26,.24);
+    const fore=part(group,material,loft=>loft([
+      [-.035,.059,.059,ink],[0,.068,.068,navy],[.055,.069,.069,slate],
+      [.069,.07,.07,ink],[.13,.073,.073,fold],[.155,.082,.084,shell],
+      [.23,.084,.085,shell],[.285,.081,.082,fold],[.314,.086,.084,shell],
+      [.34,.084,.086,shell],[.5,.088,.091,shell],[.68,.088,.09,fold],
+      [.70,.094,.093,shell],[.82,.095,.096,shell],[.89,.089,.092,fold],
+      [.93,.097,.097,shell],[1,.09,.088,shell],[1.13,.06,.062,shell]
+    ],24));
+    const upper=part(group,material,loft=>loft([
+      [-.10,.07,.07,shell],[0,.091,.092,shell],[.12,.094,.097,fold],
+      [.16,.101,.1,shell],[.6,.105,.106,shell],[1,.094,.097,shell]
+    ],20));
+    fore.receiveShadow=upper.receiveShadow=true;
+    arm.fit=()=>{
+      wrist.copy(arm.wrist).applyQuaternion(arm.quaternion);
+      elbow.copy(wrist).multiplyScalar(.37).add(arm.position);
+      wrist.multiplyScalar(.135).add(arm.position);
+      span(fore,wrist,elbow);
+      span(upper,elbow,shoulder);
+    };
+  }
+  // The collar sits behind the eye, covering the waist when looking down.
+  group.chest=part(group,material,loft=>{
+    loft([[-.62,.21,.17,navy],[-.59,.219,.182,shell],[-.48,.204,.171,fold],
+      [-.46,.209,.179,shell],[-.30,.242,.19,shell],[-.27,.236,.188,fold],
+      [-.26,.227,.183,navy],[-.25,.216,.175,navy],[-.225,.17,.162,shell],
+      [-.20,.154,.15,fold],[-.19,.15,.148,ink],[-.18,.145,.143,ink]],28);
+    loft([[-.59,.012,.008,ink,0,-.18],[-.30,.012,.008,navy,0,-.19],
+      [-.25,.012,.008,ink,0,-.175],[-.22,.012,.008,slate,0,-.16],
+      [-.20,.012,.008,ink,0,-.15]],10);
+  });
+  group.chest.receiveShadow=true;
 }
 
 // Both sports were sculpted around the skier's resting stance.
