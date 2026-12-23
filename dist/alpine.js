@@ -192,7 +192,8 @@ export function alpineSnow(noise,shade){
     `+shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
       vec2 p=snowPos.xz;
       float depth=length(vViewPosition);
-      float trail=max(0.,pisteInfo.z), powder=1.-trail;
+      float trail=clamp(pisteInfo.z,0.,1.), powder=1.-trail;
+      float shaped=max(0.,pisteInfo.z-1.);
       float drift=noiseAt(p*.073)*.18+noiseAt(p*.24)*.092+noiseAt(p*1.27)*.053;
       float glint=0., crag=0., ice=0., sunlightMask=1.;
       vec2 folds=vec2(p.x*.75+p.y*.55,-snowPos.y+.18*p.x-.15*p.y);
@@ -224,7 +225,7 @@ export function alpineSnow(noise,shade){
         vec3 rut=texture2D(cuts,worn/24.).rgb;
         vec3 carve=texture2D(cuts,turns/vec2(28.,33.)+.34).rgb;
         float ruts=(rut.b-.315)*.82+(carve.b-.315)*.88;
-        float cut=trail*nearSnow;
+        float cut=trail*nearSnow*(1.-shaped);
         float beaten=smoothstep(.03,.34,ruts);
         float depthFade=1.-smoothstep(55.,540.,depth);
         float strength=nearSnow*(.47+powder*1.04);
@@ -285,7 +286,7 @@ export function alpineSnow(noise,shade){
       float ridge=abs(fract(lane.x/4.86+.5)-.5);
       float seam=(smoothstep(.004,.015,ridge)-smoothstep(.018,.036,ridge))*.061;
       float mogul=sin(lane.y*1.93+sin(lane.x*1.62)*1.5)*cos(lane.x*1.61+drift)*.23;
-      float lines=(seam-.112*exp(-ridge*140.)+.018*cos(lane.x*1.293))*trail;
+      float lines=(seam-.112*exp(-ridge*140.)+.018*cos(lane.x*1.293))*trail*(1.-shaped);
       diffuseColor.rgb*=1.+drift*(.42+.69*powder)+nearSnow*(grainy+stable*(lines+mogul*max(0.,-pisteInfo.z)));
       // Crystals live in the snow, not on the screen. The viewing angle
       // changes which of them light up as we pass.

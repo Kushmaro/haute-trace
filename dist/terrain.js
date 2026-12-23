@@ -8,6 +8,8 @@ import { colors, residences } from './atlas.js';
 import { wallDistance } from './footprints.js';
 import { clamp } from './course.js';
 import { SNOW } from './parks.js';
+import { parkSigns } from './park-signs.js';
+import { freestyleLines } from './park-view.js';
 
 const size=400, nearStep=4, rings=phone?6:8;   // 20 m tiles out to 2.6 or 3.4 km, then horizon strips
 const {floor,cos,sin,hypot}=Math;
@@ -94,8 +96,11 @@ export function terrainTile(world,shadeAt,left,top,step,edge=-1){
     const noise=sin(x*.23+z*.044)*.07+cos(z*.14+x*.056)*.064+sin(x*.67+z*.4)*.06;
     let powder=.66+noise;
     if(!horizon && step<20){
-      const path=world.nearest(x,z,24);
-      if(path){
+      const lane=world.parkAt?.(x,z), path=!lane&&world.nearest(x,z,24);
+      if(lane){
+        powder=.07;
+        piste.set([lane.u,lane.s,1,0],4*k);
+      }else if(path){
         const width=world.pisteWidth(path,x,z);
         powder*=clamp((path.distance-width+3)/5,.08,1);
         piste[4*k]=(x-path.x)*cos(path.yaw)+(z-path.z)*sin(path.yaw);
@@ -159,13 +164,16 @@ function markers(world,scene){
     for(let i=1;i<line.length;i++){
       const [x,z]=line[i-1],[a,b]=line[i], len=hypot(a-x,b-z);
       for(;next<s+len;next+=31){
+        if(world.sparkEntrance?.piste===piste&&next<30)continue;
         const t=(next-s)/len, yaw=Math.atan2(a-x,z-b);
         for(const side of [-1,1]){
           const px=x+(a-x)*t,pz=z+(b-z)*t,dx=side*cos(yaw),dz=side*sin(yaw);
           const edge=world.clearDistance(px,pz,dx,dz,width,.75);
           if(edge<2)continue;
           const u=px+dx*edge,v=pz+dz*edge;
-          points.push({x:u,z:v,y:world.ground(u,v),piste,yaw,right:side===1,sign:edge===width&&side===1&&piste.name&&(next-23)%248===0});
+          if(world.parkAt(u,v))continue;
+          const sign=edge===width&&side===1&&piste.name&&(next-23)%248===0&&piste.park!=='park';
+          points.push({x:u,z:v,y:piste.park?world.surface(u,v):world.ground(u,v),piste,yaw,right:side===1,sign});
         }
       }
       s+=len;
@@ -229,28 +237,33 @@ function markers(world,scene){
   };
 }
 
-// The real terrain parks, drawn at 1 m along and 1.5 m across so kickers,
-// rollers and banked turns keep their shape. One mesh per park.
+// The freestyle lines use individual quarter-metre grids. Follow the
+// mapped bends with continuous ribbons for boardercross and fun slopes.
 function parks(world,scene,noise,shade,shadeAt){
   const surface=alpineSnow(noise,shade);
   surface.polygonOffset=true;surface.polygonOffsetFactor=-1;surface.polygonOffsetUnits=-2;
+  parkSigns(world,scene);
+  const update=freestyleLines(world,scene,surface,shadeAt);
   for(const piste of world.parks||[]){
-    const {points:p,at,length,width}=piste, w=width+2, cols=Math.ceil(2*w/1.5)+1, rows=Math.floor(length)+1;
+    const entry=world.sparkEntrance?.piste===piste?world.sparkEntrance:null;
+    if(piste.park==='park'&&piste.sources&&!entry)continue;
+    const start=entry?.start||0,end=entry?.end||piste.length;
+    const {points:p,at,width}=piste, w=width+2, cols=Math.ceil(2*w)+1, rows=Math.ceil((end-start)*2)+1;
     const verts=new Float32Array(rows*cols*3), sunlight=new Float32Array(rows*cols), tints=new Float32Array(rows*cols*3);
     const marks=new Float32Array(rows*cols*4), faces=new Uint32Array((rows-1)*(cols-1)*6);
     let seg=1;
     for(let r=0,k=0,f=0;r<rows;r++){
-      const s=Math.min(length,r);
+      const s=Math.min(end,start+r*.5);
       while(seg<p.length-1&&at[seg]<s)seg++;
       const [x0,z0]=p[seg-1],[x1,z1]=p[seg], t=(s-at[seg-1])/Math.max(1e-6,at[seg]-at[seg-1]);
       const yaw=Math.atan2(x1-x0,z0-z1), cx=x0+(x1-x0)*t, cz=z0+(z1-z0)*t;
       for(let c=0;c<cols;c++,k++){
         const across=-w+c*2*w/(cols-1), x=cx+across*cos(yaw), z=cz+across*sin(yaw);
-        verts.set([x,world.surface(x,z)+.04,z],k*3);
+        verts.set([x,world.surface(x,z)+.006,z],k*3);
         sunlight[k]=1-shadeAt(x,z,verts[k*3+1]);
         tints.set([.97,.98,1],k*3);
         marks.set([across,s,clamp((width-Math.abs(across)+1)/4,0,1),0],k*4);
-        if(r<rows-1&&c<cols-1)faces.set([k,k+cols,k+1,k+1,k+cols,k+cols+1],(f++)*6);
+        if(r<rows-1&&c<cols-1)faces.set([k,k+1,k+cols,k+1,k+cols+1,k+cols],(f++)*6);
       }
     }
     const geo=new T.BufferGeometry();
@@ -266,6 +279,7 @@ function parks(world,scene,noise,shade,shadeAt){
     mesh.receiveShadow=true;
     scene.add(mesh);
   }
+  return update;
 }
 
 export function buildTerrain(world,scene,noise,light){
@@ -275,7 +289,7 @@ export function buildTerrain(world,scene,noise,light){
   const lifts=buildLifts(world,scene,models), posts=markers(world,scene), venues=createVenues(world,scene);
   const tiles=new Map(), material=alpineSnow(noise,shade);
   material.addEventListener('dispose',()=>shade.map.dispose());
-  parks(world,scene,noise,shade,shadeAt);
+  const parkView=parks(world,scene,noise,shade,shadeAt);
   let ix,iz;
   function refresh(){
     const keep=new Set();
@@ -304,7 +318,7 @@ export function buildTerrain(world,scene,noise,light){
     if(a!==ix||b!==iz){ix=a;iz=b;refresh();}
     if(run.powder&&!run.air&&!run.ride)shade.boots.set(run.x,run.z,sin(run.yaw),-cos(run.yaw));
     else shade.boots.set(0,0,0,0);
-    land(run);posts(run);lifts(run);venues(run);
+    land(run);posts(run);lifts(run);venues(run);parkView(run);
   }
   update.driftAt=(x,z)=>{
     const a=floor(x/size),b=floor(z/size),tile=tiles.get(a+','+b+',true');

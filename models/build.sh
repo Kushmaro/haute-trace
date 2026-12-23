@@ -1,7 +1,7 @@
 #!/bin/sh
 # Rebuilds the game's models from their Blender scripts, then packs them into dist/models.
 #   models/build.sh            everything
-#   models/build.sh trees      one group: riders, rocks, trees, buildings, snow, lifts, spray or panorama
+#   models/build.sh trees      one group: riders, rocks, trees, buildings, snow, park, lifts, spray or panorama
 #   models/build.sh pack       only repack, for example after editing a .blend by hand
 # Set BLENDER if it isn't in the usual macOS place.
 set -e
@@ -11,7 +11,7 @@ BLENDER=${BLENDER:-/Applications/Blender.app/Contents/MacOS/Blender}
 run() { script=$1; shift; echo "== $script $*"; "$BLENDER" -b --python-exit-code 3 -P "src/$script.py" -- "$@"; }
 want() { [ "$group" = all ] || [ "$group" = "$1" ]; }
 group=${1:-all}
-case $group in all|riders|rocks|trees|buildings|snow|lifts|spray|panorama|pack) ;; *) sed -n '2,6p' build.sh; exit 2;; esac
+case $group in all|riders|rocks|trees|buildings|snow|park|lifts|spray|panorama|pack) ;; *) sed -n '2,6p' build.sh; exit 2;; esac
 
 if want riders; then
   node src/dump_poses.mjs
@@ -25,6 +25,7 @@ fi
 if want trees; then run trees twig; run trees tree; fi
 if want buildings; then run tiles; run hotels; fi
 if want snow; then run snow; fi
+if want park; then run park; fi
 if want lifts; then run lifts; fi
 if want spray; then run spray puff; run spray fan; fi
 if want panorama; then run panorama; fi

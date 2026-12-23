@@ -4,7 +4,7 @@ import { prepareLifts } from './lifts.js';
 import { chalets, placeVenues } from './venues.js';
 import { contains, wallDistance, firstWall, blocksLine } from './footprints.js';
 import { slopeTraffic } from './traffic.js';
-import { prepareParks, snowLayer } from './parks.js';
+import { parkPoint, prepareParks, snowLayer } from './parks.js';
 import { addFunSlopes } from './funslopes.js';
 
 export const resorts={
@@ -194,7 +194,7 @@ export function makeResort(id,data,heights) {
     }
     return world.nearest(x,z,32);
   };
-  world.cleared=(x,z)=>world.water(x,z)||world.houseAt(x,z,1.3)||corridor(x,z);
+  world.cleared=(x,z)=>world.water(x,z)||world.houseAt(x,z,1.3)||corridor(x,z)||!!world.parkAt(x,z);
   // Sample actual lines around the terminal. Prefer a nearby downhill exit
   // with enough space behind the rider for the chase camera.
   world.exit=lift=>{
@@ -225,8 +225,19 @@ export function makeResort(id,data,heights) {
     return {x:a+16*sin(yaw),z:b-16*cos(yaw),yaw};
   };
   prepareParks(world);
+  // The portal is rendered by the park kit. Only the two timber walls
+  // belong in the collision and camera index, leaving a 7 m passage.
+  if(world.sparkEntrance)for(const side of [-4,4]){
+    const {piste}=world.sparkEntrance, {x,z}=parkPoint(piste,20,side);
+    const ring=[[17,-.5],[17,.5],[23,.5],[23,-.5]].map(([s,u])=>{
+      const p=parkPoint(piste,s,side+u);
+      return [p.x,p.z];
+    });
+    insert(blocks,{x,z,rings:[ring],detailed:true,radius:3.1},x-36,z-36,x+36,z+36);
+  }
   snowLayer(world);
-  world.venues=placeVenues(world,venues);
+  // Use existing buildings beside the park for the viewing terraces.
+  world.venues=placeVenues(world,world.parkLodge?[...venues,world.parkLodge]:venues);
   return world;
 }
 
@@ -256,7 +267,7 @@ export class FreeRide extends RiderMotion {
   locate(){
     const {course:c,x,z}=this;
     const path=c.nearest(x,z);
-    this.piste=path && path.distance<=c.pisteWidth(path,x,z) ? path.piste : c.area(x,z);
+    this.piste=c.parkAt?.(x,z)?.line || (path && path.distance<=c.pisteWidth(path,x,z) ? path.piste : c.area(x,z));
     if(this.piste && c.houseAt(x,z))this.piste=null;
     this.powder=!this.piste||this.piste.surface==='backcountry';
     this.altitude=(c.surface||c.ground)(x,z)+this.air;
@@ -342,9 +353,10 @@ export class FreeRide extends RiderMotion {
       this.yaw+=yawRate*dt;
       if(this.speed<3)this.heading=this.yaw;
       else{
-        // Without input the skis drift toward the fall line on a traverse.
+        // Hold the chosen line in a shaped park lane. Sampling five metres
+        // either side there would steer the rider off a rail or twin kicker.
         const rx=cos(this.heading), rz=sin(this.heading);
-        const lateral=(height(x-rx*5,z-rz*5)-height(x+rx*5,z+rz*5))/10;
+        const lateral=this.piste?.features?0:(height(x-rx*5,z-rz*5)-height(x+rx*5,z+rz*5))/10;
         const drift=lateral*.22*Math.max(0,1-abs(this.turn)*3)*dt;
         this.yaw+=drift; this.heading+=drift;
         // Holding the carve key locks the edges: the skis follow their own line,

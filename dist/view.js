@@ -506,7 +506,7 @@ export class View {
     const fast=ride?0:paceAt(speed);
     this.pace=init?fast:ease(this.pace,fast,4,dt);
     const strength=this.reduced?0:this.pace;
-    const {back:desired,rise,fov}=lens(ride?0:mode,strength,camera.aspect<.87);
+    let {back:desired,rise,fov}=lens(ride?0:mode,strength,camera.aspect<.87);
     if(ride){
       const size=[1,.72,.82,1.65][mode];
       const px=x-(9*u+6*v)*size,pz=z+(9*v-6*u)*size;
@@ -517,6 +517,11 @@ export class View {
       // Sculpted roofs and balconies reach out past the walls.
       const back=run.free&&!helmet?c.clearDistance(x,z,-u,v,desired,kit.ready?1.3:.4):desired;
       const px=x-u*back,pz=z+v*back;
+      if(mode===3&&c.sparkEntrance){
+        // Ease the high camera under the timber lintel.
+        const portal=c.sparkEntrance.portal;
+        rise-=1.6*(1-T.MathUtils.smoothstep(Math.hypot(px-portal.x,pz-portal.z),5,17));
+      }
       this.camPitch=init?refPitch:ease(this.camPitch,refPitch,helmet?9:7,dt);
       this.camJump=init?0:ease(this.camJump,air*(helmet?1:.64),helmet?20:10,dt);
       this.lean=ease(this.lean,turn*(this.reduced?0:helmet?.13:.043+.046*strength),6,dt)+thud*.03*sin(run.time*41);
@@ -704,8 +709,11 @@ export class View {
     const slope=d=>(h(x+fx*d,z+fz*d)-h(x-fx*d,z-fz*d))/(2*d);
     // The terrain is bilinear over a 20 m grid, so its slope jumps at cell edges.
     // Sample wider and ease the board's tilt so the rider rolls over them.
-    const rawPitch=atan(slope(3)), rawRoll=atan((h(x-fz*3,z+fx*3)-h(x+fz*3,z-fx*3))/6*cos(rawPitch));
-    this.tilt=snap?{x,z,pitch:rawPitch,roll:rawRoll}:{x,z,pitch:ease(this.tilt.pitch,rawPitch,9,dt),roll:ease(this.tilt.roll,rawRoll,9,dt)};
+    // On a park feature, follow the snow under the ski tips and tails.
+    // The wider terrain sample would reach across to the next takeoff.
+    const span=run.piste?.features ? .8 : 3, rate=span<1?24:9;
+    const rawPitch=atan(slope(span)), rawRoll=atan((h(x-fz*span,z+fx*span)-h(x+fz*span,z-fx*span))/(2*span)*cos(rawPitch));
+    this.tilt=snap?{x,z,pitch:rawPitch,roll:rawRoll}:{x,z,pitch:ease(this.tilt.pitch,rawPitch,rate,dt),roll:ease(this.tilt.roll,rawRoll,rate,dt)};
     const {pitch,roll}=this.tilt;
     const trickRise=Math.min(1,air*2);
     pivot.visible=!ride;

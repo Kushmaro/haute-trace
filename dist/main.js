@@ -228,15 +228,15 @@ const tips=[
     'The real Kästle race track: race the parallel slalom against the clock, then the tunnels and bells below.':
     'The real Animaux Super-Héros slope: bends, whoops and tunnels, with the mountain animals watching from the side.'},
   {id:'park',when:()=>!!run.piste?.park&&run.piste.park!=='fun',text:()=>run.piste.park==='park'?
-    'This is the real '+run.piste.name+'. The kickers throw you on their own: add a trick or a grab in the air.':
-    run.piste.name+' is a real boardercross: rollers, banked turns and a step-up. Stay on the line and pump for speed.'},
+    'Pick a line by its colour and size. Ride straight over the blue lip to take off, then try a trick or grab.':
+    'Follow the gates on '+run.piste.name+'. Ride the banked turns and carry speed over the rollers.'},
   {id:'venue',when:()=>venueNear(),text:()=>{const v=venueNear();return v.name+' is a real '+(v.kind==='party'?'après-ski bar':'mountain restaurant')+' in '+course.name+'.';}},
 ];
 let tipUntil=0,tipNext=0,venueCheck=0,venueSeen=null;
 function venueNear(){
   if(run.time>=venueCheck){
     venueCheck=run.time+1;
-    venueSeen=course.venues?.find(v=>Math.hypot((v.terrace??v).x-run.x,(v.terrace??v).z-run.z)<70)||null;
+    venueSeen=course.venues?.find(v=>v.kind!=='park'&&Math.hypot((v.terrace??v).x-run.x,(v.terrace??v).z-run.z)<70)||null;
   }
   return venueSeen;
 }
@@ -697,7 +697,8 @@ function help(){
     <h3>With friends</h3>
     <p>Press F, or With friends on the main menu, and send the invite link. Everyone with the same room code rides the same mountain. Press J to race: pick a lift below you as the finish, and everyone gets 15 seconds to join. Keys 1 to 4 shout Hey, Follow me, Wait up or Race you. Friends show on the map (M) and the minimap, and an arrow at the edge of the screen points to anyone out of sight. Tap a friend on the map to go to them.</p>
     <h3>On the mountain</h3>
-    <p>The snow parks and boardercross runs are the real ones too, with kickers, rollers and banked turns. In Tignes the two fun slopes are there as well: Animaux Super-Héros off the Bollin chair at Val Claret, and the Kästle race track at the foot of Palafour, with a timed parallel slalom. Groomed pistes sit lower than the deep snow beside them; in powder you ride lower and slower. Ride over a low rock fast and it pops you up; jump high enough and you clear it. Piste poles are the run's colour, and the ones on your right going down have an orange top.</p>
+    <p>Open the mountain map and choose Pistes to start on an Alpha Park line in Tignes or a SPARK line in Les Arcs. Follow the colour and size signs for jumps, rails and boxes. Boardercross gates mark the banked turns. The layouts approximate the resorts’ seasonal builds.</p>
+    <p>In Tignes the two fun slopes are there as well: Animaux Super-Héros off the Bollin chair at Val Claret, and the Kästle race track at the foot of Palafour, with a timed parallel slalom. Groomed pistes sit lower than the deep snow beside them; in powder you ride lower and slower. Ride over a low rock fast and it pops you up; jump high enough and you clear it. Piste poles are the run's colour, and the ones on your right going down have an orange top.</p>
     <p>Restaurants and après-ski bars are the real ones, where they really are. In menus, the letter on a button is its shortcut, and the arrow keys move between buttons.</p></div>
     </div>`+action('okay','Got it')+'<div class="actions"><button id="tips-again" class="secondary">Show the tips again</button></div>',leave,true);
   $('okay').onclick=leave;
