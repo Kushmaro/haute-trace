@@ -140,10 +140,31 @@ function rockFace(name,material){
   return {geometry,material};
 }
 
+// A branch can pass between the boom and rider at full speed. Dissolve
+// just the foreground obstruction instead of snapping the camera forward.
+// The shadow pass and the other side of the tree remain intact.
+function clearSight(shader,noise){
+  shader.uniforms.sight=noise.userData.sight;
+  shader.fragmentShader='uniform vec4 sight;\n'+shader.fragmentShader
+    .replace('#include <opaque_fragment>',`
+      if(vViewPosition.z<sight.w+1.4 && sight.w>.01){
+        vec3 axis=mat3(viewMatrix)*sight.xyz/sight.w;
+        float along=-dot(vViewPosition,axis);
+        float gap=sight.w-along;
+        float offset=length(vViewPosition+axis*along);
+        float radius=.61+.57*clamp(along/sight.w,0.,1.);
+        float fade=(1.-smoothstep(radius,radius+.8,offset))*smoothstep(-1.,-.36,gap);
+        float dither=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+        if(fade>dither)discard;
+      }
+      #include <opaque_fragment>`);
+}
+
 function rockMaterial(noise){
   const material=new T.MeshLambertMaterial({vertexColors:true});
   material.onBeforeCompile=shader=>{
     applyMountainAir(shader,noise);
+    clearSight(shader,noise);
     shader.uniforms.cliff={value:kit.maps.cliff_color};
     shader.uniforms.relief={value:kit.maps.cliff_normal};
     const seam='varying vec3 ledge; varying float cover, sunlight;\n';
@@ -184,6 +205,7 @@ function hillside(source,noise){
   material.onBeforeCompile=shader=>{
     source.onBeforeCompile(shader);
     applyMountainAir(shader,noise);
+    clearSight(shader,noise);
     if(!tree&&!phone){
       shader.uniforms.cliff={value:kit.maps.cliff_color};
       shader.uniforms.relief={value:kit.maps.cliff_normal};

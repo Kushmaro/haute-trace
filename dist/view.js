@@ -196,6 +196,7 @@ export class View {
     this.lightOffset=c.forest?new T.Vector3(22,8.6,-88):new T.Vector3(-64,34,-32);
     this.pass=speedPass(this.renderer,this.lightOffset,this.graphics.tier);
     this.noise=c.free||kit.ready?atmosphere(scene,this.lightOffset,c.forest,!c.free):snowNoise();
+    if(c.free)this.noise.userData.sight={value:new T.Vector4(0,0,0,0)};
     this.weather=c.free?{noise:this.noise,coating:{value:0},sunlit:{value:1}}:null;
     this.snowfall=c.free?snowfall(scene,c.forest,phone):null;
     this.mountain=c.free?buildTerrain(c,scene,this.noise,this.lightOffset):buildMountain(c,scene,this.noise);
@@ -403,6 +404,14 @@ export class View {
       const lead=mode===0?(.32+1.18*wide)*this.lean:0;
       const bias=(this.orbit*(.20+.14*wide)-lead)*min(1,back/3);
       camera.rotation.set(pitch,-bearing+bias,-this.lean,'YXZ');
+    }
+    // Keep the focus relative to the lens even high on the far glacier.
+    // In first person and on lifts the camera is free of the chase rig.
+    const sight=this.noise.userData.sight?.value;
+    if(sight){
+      const {x:a,y:b,z:d}=camera.position;
+      const h=y+air+.8;
+      sight.set(x-a,h-b,z-d,helmet||ride?0:Math.hypot(x-a,h-b,z-d));
     }
     camera.fov=init?fov:ease(camera.fov,fov,10,dt);
     camera.updateProjectionMatrix();

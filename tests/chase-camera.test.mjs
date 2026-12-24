@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Group, PerspectiveCamera, Vector3 } from '../dist/vendor/three.module.js';
+import { Group, PerspectiveCamera, Vector3, Vector4 } from '../dist/vendor/three.module.js';
 import { View } from '../dist/view.js';
 import { FreeRide } from '../dist/resort.js';
 
@@ -25,6 +25,21 @@ function scene({aspect=1.6,reduced=false,ground=()=>2200}={}){
   }
   return {run,camera,draw,view};
 }
+
+test('branch clearance follows the airborne rider and switches off inside the helmet',()=>{
+  const {run,view,camera,draw}=scene({ground:(x,z)=>2650+.33*z});
+  const target=new Vector4();
+  view.noise.userData.sight={value:target};
+  run.x=4362;run.z=-1737;run.air=1.5;
+  for(const mode of [0,2,3]){
+    draw(mode);
+    const expected=new Vector3(run.x,run.course.ground(run.x,run.z)+run.air+.8,run.z).sub(camera.position);
+    assert.ok(expected.distanceTo(target)<1e-6);
+    assert.ok(Math.abs(target.w-expected.length())<1e-6);
+  }
+  draw(1);
+  assert.equal(target.w,0);
+});
 
 function drift(){
   const {run,view}=scene();
