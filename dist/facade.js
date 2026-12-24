@@ -134,7 +134,11 @@ function builder(shadeAt,ground){
   }
   function done(){
     const geometry=new T.BufferGeometry();
-    const pack=(list,type,size,scale)=>new T.BufferAttribute(type.from(list,v=>round(min(1,v)*scale)),size,true);
+    function pack(list,type,size,scale){
+      const data=new type(list.length);
+      for(let i=0;i<list.length;i++)data[i]=round(min(1,list[i])*scale);
+      return new T.BufferAttribute(data,size,true);
+    }
     geometry.setAttribute('position',new T.Float32BufferAttribute(position,3));
     geometry.setAttribute('normal',pack(normal,Int8Array,3,127));
     geometry.setAttribute('uv',pack(uv,Uint16Array,2,65535));
