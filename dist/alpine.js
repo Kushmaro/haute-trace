@@ -300,6 +300,11 @@ export function alpineSnow(noise,shade){
         float rippleLight=.5+.5*cos(phase);
         vec3 rut=texture2D(cuts,worn/24.).rgb;
         vec3 carve=texture2D(cuts,turns/vec2(28.,33.)+.34).rgb;
+        // Wind fills the two generations of tracks at different rates.
+        // Fade both the trough and its normal across each drift.
+        vec3 filled=vec3(.5,.5,.315);
+        rut=mix(filled,rut,smoothstep(-.36,.06,sheet-.46*patchwork));
+        carve=mix(filled,carve,smoothstep(-.37,.11,-sheet-.52*patchwork));
         float ruts=(rut.b-.315)*.82+(carve.b-.315)*.88;
         float cut=trail*nearSnow*(1.-shaped)*wear*(1.-.75*traffic);
         float beaten=smoothstep(.03,.34,ruts);

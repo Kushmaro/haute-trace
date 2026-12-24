@@ -81,9 +81,17 @@ height = np.zeros((side, side), dtype='f')
 packing = np.zeros_like(height)
 for i in range(10):
     a, b, c = rng.uniform(0, 2*np.pi, 3)
-    bend = np.sin(angle+a+.29*np.sin(angle+b))
-    line = i*metres/10+rng.uniform(1.3, 3.8)*bend+.24*np.sin(2*angle+c)
-    strength = (.58+.40*np.sin(2*angle+b)) * rng.uniform(.68, 1.)
+    # Mix long traverses, short turns and swept stops. Pressure builds
+    # through the apex and falls away as the rider changes edges.
+    freq = 2 if i in (0, 6, 9) else 1
+    arc = freq*angle+a+.32*np.sin(angle+b)+.08*np.sin(3*angle+c)
+    bend = np.sin(arc)
+    width = (.34 if i in (1, 5) else 1.) / freq
+    line = i*metres/10+rng.uniform(1.3, 3.8)*width*bend+.19*np.sin(2*angle+c)
+    scrape = sst(.64, .96, np.sin(angle+c))
+    load = sst(.07, .86, abs(np.sin(arc-.34)))
+    strength = (.10+.86*load) * (.63+.37*np.cos(angle+b)) * rng.uniform(.68, 1.)
+    strength += .26*scrape
     drift = np.sqrt(1+(np.gradient(line[:, 0])*side/metres)**2)[:, None]
     board = i % 4 == 2
     for sign in ([0] if board else [-1, 1]):
@@ -91,7 +99,8 @@ for i in range(10):
         col = np.floor(centre*side/metres).astype(int)+np.arange(-44, 45)
         d = ((col+.5)*metres/side-centre)/drift
         d += rng.normal(0, .0028, d.shape)
-        half = (.065 if board else .035)+(.092 if board else .022)*strength
+        half = (.041 if board else .027)+(.075 if board else .016)*strength
+        half += (.127 if board else .067)*scrape
         outside = np.tanh(bend*8)
         cut = 1-sst(half*.56, half+.022, abs(d))
         bank = np.exp(-((abs(d)-half-.023)/.024)**2)*(1+outside*np.sign(d)*.7)
