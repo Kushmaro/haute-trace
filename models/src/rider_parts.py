@@ -134,9 +134,12 @@ for s in S:
         if board:
             index=cone(q,(.021,.038,.033),(.008,.039,.061),.017,.014)
             d=smin(d,index,.006)
+        # Keep the board thumb clear of the index even after voxel
+        # smoothing, so it can oppose the fingers as they hook the edge.
+        tip=(-.046,.064,.026) if board else (-.043,.044,.036)
         thumb=smin(cone(q,(.002,.036,-.018),(-.030,.056,.005),.019,.017),
-                   cone(q,(-.030,.056,.005),(-.043,.044,.036),.017,.014),.008)
-        d=smin(d,thumb,.010)
+                   cone(q,(-.030,.056,.005),tip,.017,.014),.008)
+        d=smin(d,thumb,.008 if board else .010)
         # Cinched wrist strap and flared, rolled cuff around the sleeve.
         a=np.stack([q[...,0],q@axis,q[...,1]*axis[2]-q[...,2]*axis[1]],-1)
         c=loft(a,[(.021,.031,.046,0),(.055,.041,.045,0),(.085,.041,.044,0),

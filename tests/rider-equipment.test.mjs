@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DoubleSide, Mesh, MeshLambertMaterial, Raycaster, Vector3 } from '../dist/vendor/three.module.js';
 import { kit, readGLB } from '../dist/kit.js';
 import { createRider } from '../dist/rider.js';
-import { deckPoint } from '../dist/body.js';
+import { createBody, deckPoint } from '../dist/body.js';
 import { moves } from '../dist/freestyle.js';
 
 for(const kind of ['rider_board','rider_ski']){
@@ -141,5 +141,56 @@ test('mittens open on approach and hook under the held edge on all three decks',
     const open=reach(.45),held=reach(1);
     assert.ok(open>held+.004);
     assert.ok(Math.abs(reach(.45)-open)<1e-7);
+  }
+});
+
+for(const board of [false,true])test((board?'Board':'Skis')+' · the hem and cuffs compress, recoil and rewind without moving the rig',()=>{
+  const {rig}=createRider(board),body=createBody(board,{jacket:0x00aabb});
+  const meshes=body.group.children.filter(m=>m.geometry.groups.length);
+  for(const mesh of meshes){
+    const {bones}=mesh.skeleton,{skinIndex:index,skinWeight:w}=mesh.geometry.attributes;
+    const folds=['hem','foreLFold','foreRFold','shinLFold','shinRFold'];
+    const point=i=>mesh.getVertexPosition(i,new Vector3());
+    // Hold all IK targets still to isolate cloth motion at each detail level.
+    body.update(rig,{});
+    const vertices=[];
+    for(let i=0;i<w.count;i++)for(let k=0;k<4;k++){
+      const name=bones[index.getComponent(i,k)].name;
+      if(folds.includes(name)&&w.getComponent(i,k)>.05)vertices.push({i,name,rest:point(i)});
+    }
+    const hit={impact:1,touchdownAge:.047};
+    body.update(rig,hit);
+    const strongest=new Map();
+    for(const v of vertices){
+      const delta=point(v.i).sub(v.rest);
+      if(delta.length()>(strongest.get(v.name)?.delta.length()||0))strongest.set(v.name,{...v,delta});
+    }
+    assert.equal(strongest.size,folds.length);
+    for(const {i,rest,delta} of strongest.values()){
+      assert.ok(delta.length()>.003&&delta.length()<.015);
+      body.update(rig,{...hit,touchdownAge:.155});
+      assert.ok(point(i).sub(rest).dot(delta)<0);
+      body.update(rig,{...hit,speed:30,time:.12,charge:1,reduced:true});
+      assert.ok(point(i).distanceTo(rest)<1e-6);
+      body.update(rig,hit);
+      assert.ok(point(i).sub(rest).distanceTo(delta)<1e-6);
+    }
+  }
+});
+
+test('the board thumb stays separate from the fingertips when simplified for distance',()=>{
+  for(const suffix of ['','_lod1','_lod2'])for(const side of ['L','R']){
+    const {geometry:g}=kit.meshes['rider_board'+suffix];
+    const hand=kit.joints.rider_board.indexOf('hand'+side);
+    const {position:p,skinIndex:index}=g.attributes;
+    const points=new Set();
+    let corners=0;
+    for(const i of g.index.array)if(index.getX(i)===hand){
+      points.add([p.getX(i),p.getY(i),p.getZ(i)].join(','));
+      corners++;
+    }
+    // A solid closed mitten has Euler characteristic 2. A fused thumb
+    // creates a tunnel around an imaginary ski pole and drops it to 0.
+    assert.equal(points.size-corners/6,2,suffix+' '+side);
   }
 });

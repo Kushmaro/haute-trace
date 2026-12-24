@@ -91,7 +91,9 @@ export function poseArms(group,run,eye,lean,aspect,reduced,rig){
     const depth=(board?.59+.045*jump-.055*trailing-.03*s*turn:.55-.061*s*turn+.08*plant)+.065*narrow+.038*tuck;
     const width=.83*aspect*depth;
     const lift=board?-.395-.05*s*turn-.052*load-.09*trailing+.035*jump+.055*counter:-.36-.064*s*turn-.067*load+.056*plant;
-    arm.position.set(clamp(s*spread-.085*turn,-width,width),Math.max(-.82*depth,lift+.056*narrow+.052*tuck+swing),-depth);
+    // Leave room for the speed readout and touch controls in portrait.
+    const clearance=(board?.158:i?.136:.197)*narrow;
+    arm.position.set(clamp(s*spread-.085*turn,-width,width),Math.max(-.82*depth,lift+clearance+.052*tuck+swing),-depth);
     arm.rotation.set(1+.12*s*turn-.1*plant-.19*tuck,s*(.63+.42*tuck),s*(.24+.17*jump),'YXZ');
     // The board and its grip rotate under the fixed gaze. Follow the posed
     // joints in world space, including switch, spin, the goofy mirror and flex.

@@ -85,6 +85,7 @@ const now=blank(), k0=V(), k1=V(), axis=V();
 // Reuse the boarder's spare pole bones for the deck tips. Its mittens
 // bend independently of the sewn cuffs. Ski gloves stay on the poles.
 const mount=.40, tipWeight=z=>Math.min(1,(Math.abs(z)-mount)/.42);
+const beltLine=.035;
 function weightRider(geometry,joints,board){
   if(geometry.userData.flex)return;
   const {position,skinIndex,skinWeight}=geometry.attributes;
@@ -94,6 +95,17 @@ function weightRider(geometry,joints,board){
   const left=joints.indexOf('handL'), right=joints.indexOf('handR');
   const mitt=s=>[joints.indexOf('palm'+s),joints.indexOf('digits'+s),joints.indexOf('thumb'+s)];
   const mittL=mitt('L'),mittR=mitt('R');
+  const hem=joints.indexOf('hem'), folds=[];
+  function gather(name,from,to,sleeve){
+    const axis=V().subVectors(to,from);
+    axis.divideScalar(axis.lengthSq());
+    folds[joints.indexOf(name)]={from,axis,sleeve,joint:joints.indexOf(name+'Fold')};
+  }
+  for(const s of sides){
+    const o=rest[s];
+    gather('fore'+s,o.elbow,o.hand,true);
+    gather('shin'+s,o.knee,o.ankle,false);
+  }
   const jacket=new Uint8Array(position.count),fabric=geometry.groups[0];
   for(let i=fabric.start;i<fabric.start+fabric.count;i++)jacket[geometry.index.getX(i)]=1;
   for(let i=0;i<position.count;i++){
@@ -108,8 +120,25 @@ function weightRider(geometry,joints,board){
         skinWeight.setXY(i,1-w,w);
       }
     }
-    if(!board)continue;
     const index=skinIndex.getX(i);
+    // Gather the fabric above the boots and between elbow and glove. Use
+    // the free weight slot, leaving both the wrist seal and the boot fixed.
+    const slot=folds[index]?0:1, fold=folds[skinIndex.getComponent(i,slot)];
+    if(fold&&skinWeight.getW(i)===0){
+      const t=a.fromBufferAttribute(position,i).sub(fold.from).dot(fold.axis);
+      const smooth=T.MathUtils.smoothstep;
+      const pinch=fold.sleeve?smooth(t,.11,.39)*(1-smooth(t,.46,.68)):smooth(t,.46,.97);
+      const w=skinWeight.getComponent(i,slot);
+      if(pinch&&w){
+        skinIndex.setW(i,fold.joint);
+        skinWeight.setW(i,pinch*w).setComponent(i,slot,(1-pinch)*w);
+      }
+    }
+    const skirt=jacket[i]&&a.fromBufferAttribute(position,i).applyMatrix4(rest.torsoInverse).y<beltLine;
+    if(!board){
+      if(skirt)for(let k=0;k<3;k++)if(skinIndex.getComponent(i,k)===torso)skinIndex.setComponent(i,k,hem);
+      continue;
+    }
     if(index===left||index===right){
       // Softly blend from the wrist seam through the palm to the thumb
       // web and insulated finger pouch. Share these weights in both views.
@@ -119,8 +148,11 @@ function weightRider(geometry,joints,board){
       const x=p.dot(o.normal), y=p.dot(o.pole), z=p.dot(o.fingers);
       const smooth=T.MathUtils.smoothstep;
       const flex=smooth(p.dot(o.fore),-.075,-.014);
-      const thumb=flex*smooth(y,.016,.047)*smooth(-x,.002,.023)*(1-smooth(z,.031,.047));
-      const fingers=(flex-thumb)*smooth(z,.006,.043);
+      // A plane between the two opposed tips keeps the thumb's leather
+      // from stretching towards the index as the hand opens.
+      const web=.76*(y-.050)-.36*(x+.0395)-.53*(z-.036);
+      const thumb=flex*smooth(y,.016,.047)*smooth(-x,.002,.023)*smooth(web,-.003,.003);
+      const fingers=(flex-thumb)*smooth(z+.42*Math.max(0,-x),.006,.043);
       skinIndex.setXYZW(i,index,palm,digits,opposed);
       skinWeight.setXYZW(i,1-flex,flex-thumb-fingers,fingers,thumb);
       continue;
@@ -131,7 +163,7 @@ function weightRider(geometry,joints,board){
     if(belt&&skinWeight.getW(i)===0)for(let k=0;k<3;k++){
       if(skinIndex.getComponent(i,k)!==torso)continue;
       const w=skinWeight.getComponent(i,k);
-      skinIndex.setW(i,pelvis);
+      skinIndex.setW(i,skirt?hem:pelvis);
       skinWeight.setW(i,belt*w).setComponent(i,k,(1-belt)*w);
       break;
     }
@@ -203,13 +235,18 @@ function mitten(bones,s,turn,hand,grip,state,deck,shape){
   // Open on approach, then cup the board on contact. A loaded crouch
   // tightens both hands slightly. Everything is a function of this pose.
   const load=Math.max(state.chargePose??state.charge??0,state.landing||0);
-  const curl=(-.52+.22*load-.19*Math.sin(Math.PI*grip))*(1-touch)+.13*touch;
+  const curl=(-.64+.28*load-.15*Math.sin(Math.PI*grip))*(1-touch)+.13*touch;
   about(digits,q.setFromAxisAngle(o.pole,side*curl),o.knuckle,o.knuckle);
   digits.premultiply(base);
-  q.setFromAxisAngle(o.pole,side*(-.06+.44*touch));
-  q.premultiply(swing.setFromAxisAngle(o.normal,side*(.42-.56*touch)));
+  q.setFromAxisAngle(o.pole,side*(-.13+.35*touch));
+  q.premultiply(swing.setFromAxisAngle(o.normal,side*(.12-.36*touch)));
   about(thumb,q,o.thumb,o.thumb);
   thumb.premultiply(base);
+}
+
+function shiftFold(matrix,base,from,to,amount){
+  a.subVectors(to,from).setLength(amount);
+  matrix.copy(base).setPosition(a.add(b.setFromMatrixPosition(base)));
 }
 
 function skin(rig,bones,board,state){
@@ -249,6 +286,13 @@ function skin(rig,bones,board,state){
     span(bones['thigh'+s],q,o.hip,n.hip,o.knee,n.knee);
     aim(q2,q,o.knee,o.ankle,n.knee,n.ankle);
     span(bones['shin'+s],q2,o.knee,n.knee,o.ankle,n.ankle);
+    // Each side catches the air at a different phase. On impact the
+    // sleeves fall towards the wrists and the pants bunch above the boots.
+    const ripple=pace*(.73*Math.sin(17.6*time+o.side)+.27*Math.sin(27.5*time-o.side));
+    shiftFold(bones['fore'+s+'Fold'],bones['fore'+s],n.elbow,n.hand,
+      reduced?0:.005*ripple+.010*hit-.004*pop);
+    shiftFold(bones['shin'+s+'Fold'],bones['shin'+s],n.ankle,n.knee,
+      reduced?0:.004*ripple+.015*hit+.009*(state.charge||0));
 
     if(board){
       // The front bone carries the deck. The back one is that boot, which steps out to push.
@@ -266,6 +310,14 @@ function skin(rig,bones,board,state){
     bones.poleL.multiplyMatrices(bones.gearL,deck.nose);
     bones.poleR.multiplyMatrices(bones.gearL,deck.tail);
   }
+  // Hinge the drop tail along the lumbar belt. This shear is exactly
+  // zero on the sewn edge and strongest at the bottom of the jacket.
+  const gust=pace*(.58+.28*Math.sin(time*15.1)+.14*Math.sin(time*23.4));
+  const lift=reduced?0:.082*gust-.094*hit+.058*pop;
+  const drag=reduced?0:.059*pace+.041*gust+.034*pop;
+  const lean=reduced?0:2.6*sway;
+  m.set(1,-lean,0,beltLine*lean, 0,1-lift,0,beltLine*lift, 0,-drag,1,beltLine*drag, 0,0,0,1);
+  bones.hem.copy(board?bones.pelvis:bones.torso).multiply(A.torso).multiply(m).multiply(A.torsoInverse);
 }
 
 // Extract first-person pieces using their original Blender bone weights.
@@ -277,7 +329,7 @@ function limbs(kind,geometry,joints,partName){
   const keep=new Uint8Array(position.count),board=kind==='rider_board',sleeve=partName.startsWith('fore');
   const visible=joints.map(joint=>{
     if(partName==='legs')return /^(gear|shin|thigh)/.test(joint)||board&&joint.startsWith('pole');
-    if(sleeve)return joint===partName;
+    if(sleeve)return joint===partName||joint===partName+'Fold';
     return joint==='hand'+partName||(!board?joint==='pole'+partName:
       joint==='palm'+partName||joint==='digits'+partName||joint==='thumb'+partName);
   });
@@ -408,12 +460,13 @@ const identity=new T.Matrix4(), bounds=new T.Sphere(new T.Vector3(0,.8,0),2.3);
 function riderJoints(kind,board){
   const joints=[...kit.joints[kind]];
   if(board)joints.push('pelvis','palmL','digitsL','thumbL','palmR','digitsR','thumbR');
-  joints.push('pack','hood');
+  joints.push('hem','foreLFold','foreRFold','shinLFold','shinRFold','pack','hood');
   return joints;
 }
 function makeSkeleton(joints,bones){
   return new T.Skeleton(joints.map(name=>{
     const bone=new T.Bone();
+    bone.name=name;
     bones[name]=bone.matrixWorld;
     return bone;
   }),joints.map(()=>identity));
