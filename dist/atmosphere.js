@@ -82,24 +82,26 @@ export const cloudBank=`
     // unresolved octaves, then stagger the ray positions within each slice.
     float reach=h*float(samples);
     float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-    float phase=.5+(jitter-.5)*(.84-.52*smoothstep(.72,3.8,reach));
-    float detail=smoothstep(.48,2.2,reach);
+    float phase=.5+(jitter-.5)*(.29-.18*smoothstep(.72,3.8,reach));
+    float close=smoothstep(.40,1.48,reach);
+    float detail=smoothstep(1.26,3.72,reach);
+    travel.xz*=.30+.7*close;
     float fringe=vapour(origin*9.+elapsed*.012);
-    float curl=vapour(origin*29.+fringe)+.52*vapour(origin*73.+fringe);
+    float curl=(vapour(origin*29.+fringe)+.52*vapour(origin*73.+fringe))*smoothstep(.085,.29,h);
     for(int i=0;i<14;i++){
       if(i>=samples||transmitted<.018)break;
       float t=(float(i)+phase)/float(samples);
       vec3 p=vec3(origin.x,0.,origin.y)+travel*(t-.18);
       vec3 q=p*vec3(.39,.91,.39);
-      float billow=lobe(q)+.51*lobe(2.46*q+1.7)+.35*detail*lobe(6.71*q+.27);
-      float weather=cloudField(p.xz)+.11*fringe+.076*curl;
-      float profile=.133+.52*t*t+.15*exp(-15.*t);
+      float billow=lobe(q)+(.16+.35*close)*lobe(2.46*q+1.7)+.35*detail*lobe(6.71*q+.27);
+      float weather=cloudField(p.xz)+.119*fringe+.084*curl;
+      float profile=.117+.51*t*t+.14*exp(-15.*t);
       float density=smoothstep(-.092,.27,weather+.34*billow-profile);
       if(density<.001)continue;
       float sunDepth=cloudField(p.xz+skySun.xz*.113)+.32*lobe(q+skySun*vec3(.045,.1,.045))-profile-.11*t;
-      float light=exp(-5.1*max(0.,sunDepth));
-      float dim=1.-exp(-density*2.7/(h*float(samples)));
-      vec3 scatter=shade*(.54+.70*t)+sun*light*(.415+.82*t+.39*forward);
+      float light=exp(-6.3*max(0.,sunDepth));
+      float dim=1.-exp(-density*2.7/reach);
+      vec3 scatter=shade*(.42+.76*t)+sun*light*(.50+.97*t+.69*forward);
       color+=transmitted*dim*scatter;
       transmitted*=1.-dim;
     }
