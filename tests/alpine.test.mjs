@@ -1,9 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Vector3 } from '../dist/vendor/three.module.js';
+import { Vector3, Scene, MeshBasicMaterial } from '../dist/vendor/three.module.js';
 import { reliefShadows } from '../dist/alpine.js';
-import { driftHeight, groomingMask, terrainTile } from '../dist/terrain.js';
+import { driftHeight, groomingMask, terrainTile, terrainTiles } from '../dist/terrain.js';
 import { SNOW } from '../dist/parks.js';
+
+test('moving across a corner swaps complete terrain rings and keeps the shared snow intact',()=>{
+  const scene=new Scene(),material=new MeshBasicMaterial(),range={position:new Vector3()};
+  const map={ground:(x,z)=>2000+.15*x-.02*z,water:()=>false,nearest:()=>null,area:()=>null};
+  const {tiles,stream}=terrainTiles(map,scene,()=>0,material,material,range);
+  stream(200,200);
+  const count=scene.children.length,shared=tiles.get('1,1,true');
+  let removed=0;
+  tiles.get('-1,-1,true').geometry.addEventListener('dispose',()=>removed++);
+  for(let i=0;i<300;i++)stream(395+i%10,399);
+  assert.equal(removed,0);
+  assert.equal(scene.children.length,count);
+  stream(448,448);
+  assert.equal(removed,1);
+  assert.equal(tiles.get('1,1,true'),shared);
+  assert.equal(tiles.size,count);
+  assert.equal(scene.children.length,count);
+  assert.deepEqual(range.position.toArray(),[600,0,600]);
+  const next=tiles.get('2,2,true').geometry;
+  assert.ok(next.boundingSphere,'neighbour was prepared before crossing');
+  assert.deepEqual(next.attributes.position.array,terrainTile(map,()=>0,800,800,4).attributes.position.array);
+  stream(-3020,1830);
+  assert.equal(scene.children.length,count);
+  assert.ok(tiles.has('-8,4,true'));
+  assert.equal(tiles.has('1,1,true'),false);
+});
 
 test('powder banks meet across tiles and stay off packed snow, water and cliffs', () => {
   const world = {

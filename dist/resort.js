@@ -5,7 +5,7 @@ import { railAt, lockRail, rideRail } from './grind.js';
 import { clamp } from './course.js';
 import { prepareLifts } from './lifts.js';
 import { chalets, placeVenues, venueRows } from './venues.js';
-import { contains, wallDistance, firstWall, blocksLine } from './footprints.js';
+import { areaTest, wallDistance, firstWall, blocksLine } from './footprints.js';
 import { slopeTraffic } from './traffic.js';
 import { parkPoint, prepareParks, snowLayer } from './parks.js';
 import { addFunSlopes } from './funslopes.js';
@@ -124,12 +124,10 @@ export function makeResort(id,data,heights) {
       grid.get(key).push(item);
     }
   }
-  const bounds=new Map();
   for(const area of data.areas){
     const xs=area.points.map(p=>p[0]), zs=area.points.map(p=>p[1]);
     const box=[Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs)];
-    bounds.set(area,box);
-    insert(polygons,area,...box);
+    insert(polygons,{area,test:areaTest(area.points)},...box);
   }
   for(const line of [...data.pistes,...data.lifts]){
     if(line.underground)continue;
@@ -161,10 +159,7 @@ export function makeResort(id,data,heights) {
     return best;
   }
   world.nearest=(x,z,limit=32)=>nearest(limit>32?segments:paths.get(cell(x,z)),x,z,limit);
-  world.area=(x,z)=>polygons.get(cell(x,z))?.find(area=>{
-    const [west,north,east,south]=bounds.get(area);
-    return x>=west && x<=east && z>=north && z<=south && contains(area.points,x,z);
-  });
+  world.area=(x,z)=>polygons.get(cell(x,z))?.find(item=>item.test(x,z))?.area;
   const stops=new Map(), queues=new Map();
   // Village carpets and tows have no station building to keep clear.
   for(const lift of data.lifts){

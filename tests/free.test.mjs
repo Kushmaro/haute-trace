@@ -6,6 +6,7 @@ import { liftKind } from '../dist/lifts.js';
 import { snapshot, placeOf } from '../dist/net.js';
 import { slot, finishOptions } from '../dist/race.js';
 import { footprintGeometry } from '../dist/scenery.js';
+import { contains } from '../dist/footprints.js';
 import { Mesh, Raycaster, Vector3 } from '../dist/vendor/three.module.js';
 
 const dt = 1/60;
@@ -22,6 +23,22 @@ for (const [id, first, altitude] of [['tignes','Double M',2822], ['les-arcs','Ai
   const lakes=JSON.parse(readFileSync(new URL('../dist/data/lakes.json',import.meta.url)))[id];
   const venues=JSON.parse(read('-venues.json'));
   const world = makeResort(id, {...JSON.parse(read('.json')),buildings,lakes,venues}, heights);
+
+  test(id+' · fast snow sampling keeps mapped boundaries and overlapping area priority',()=>{
+    const areas=world.areas.map(area=>{
+      const xs=area.points.map(p=>p[0]),zs=area.points.map(p=>p[1]);
+      return {area,l:Math.min(...xs),r:Math.max(...xs),t:Math.min(...zs),b:Math.max(...zs)};
+    });
+    function check(x,z){
+      const original=areas.find(a=>x>=a.l&&x<=a.r&&z>=a.t&&z<=a.b&&contains(a.area.points,x,z));
+      assert.equal(world.area(x,z),original?.area);
+    }
+    for(const {area} of areas)for(const [x,z] of area.points){
+      check(x,z);
+      check(x+.01,z-.01);
+      check(x-10,Math.floor(z/20)*20);
+    }
+  });
 
   test(id+' · surveyed walls leave a rideable lane along every mapped piste',()=>{
     assert.ok(world.houses.length>400);

@@ -119,6 +119,16 @@ function shapeTerrain(geo,world,left,top,n,forms){
 // Near tiles subdivide the same 20 m height cells as distant tiles.
 // Both resolutions meet at every edge without skirts or vertical seams.
 export function terrainTile(world,shadeAt,left,top,step,edge=-1){
+  const task=buildTile(world,shadeAt,left,top,step,edge);
+  let result;
+  do result=task.next();while(!result.done);
+  return result.value;
+}
+
+// Yield between batches of rows so a fast lift can prepare the next valley
+// without blocking a complete frame. Teleports use the same generator to
+// completion, never exposing a partly tessellated slope.
+function* buildTile(world,shadeAt,left,top,step,edge){
   const horizon=edge>=0;
   const depth0=(rings+.5)*size,half=depth0/20;
   const n=horizon?2*half+1:size/step+1, rows=horizon?65:n;
@@ -134,6 +144,7 @@ export function terrainTile(world,shadeAt,left,top,step,edge=-1){
   // edges, which follow the same 20 m samples so neighbouring tiles always meet.
   const loose=new Float32Array(n*rows), banks=new Float32Array(n*rows), at20=(x,z)=>world.snow?.(x,z)||0;
   if(!horizon||world.snow)for(let j=0,k=0;j<(horizon?1:rows);j++)for(let i=0;i<n;i++,k++){
+    if(!i&&near&&j%10===9)yield;
     if(horizon){
       const depth=depth0,side=(i-half)*20;
       loose[k]=at20(left+[side,depth,-side,-depth][edge],top+[depth,-side,-depth,side][edge]);
@@ -146,6 +157,7 @@ export function terrainTile(world,shadeAt,left,top,step,edge=-1){
     loose[k]=t?at20(p[0],p[1])*(1-t)+at20(p[2],p[3])*t:at20(p[0],p[1]);
   }
   for(let j=0,k=0,f=0;j<rows;j++)for(let i=0;i<n;i++,k++){
+    if(!i&&(near||horizon)&&j%4===3)yield;
     let x=left+i*step,z=top+j*step;
     if(horizon){
       // The four outer strips share the 20 m seam, then widen towards the horizon.
@@ -329,6 +341,72 @@ function parks(world,scene,noise,shade,shadeAt){
   return update;
 }
 
+export function terrainTiles(map,scene,shadeAt,material,distant,range){
+  let ix,iz,wx,wz,pending;
+  const tiles=new Map(),staged=new Map();
+  function plan(list,cx,cz){
+    for(let edge=0;edge<4;edge++){
+      list.set('sky'+cx+','+cz+','+edge,[(cx+.5)*size,(cz+.5)*size,20,edge]);
+    }
+    for(let j=-rings;j<=rings;j++)for(let i=-rings;i<=rings;i++){
+      const a=cx+i,b=cz+j, near=Math.max(Math.abs(i),Math.abs(j))<=1;
+      list.set(a+','+b+','+near,[a*size,b*size,near?nearStep:20,-1]);
+    }
+  }
+  function* prepare(list){
+    for(const [key,args] of list)if(!tiles.has(key)&&!staged.has(key)){
+      const geometry=yield* buildTile(map,shadeAt,...args);
+      geometry.computeBoundingSphere();
+      staged.set(key,geometry);
+      yield;
+    }
+  }
+  function refresh(){
+    const keep=new Map();
+    plan(keep,ix,iz);
+    if(range)range.position.set((ix+.5)*size,0,(iz+.5)*size);
+    for(const [key,args] of keep){
+      if(tiles.has(key))continue;
+      const geo=staged.get(key)||terrainTile(map,shadeAt,...args);
+      staged.delete(key);
+      const tile=new T.Mesh(geo,args[3]>=0?distant:material);
+      tile.receiveShadow=args[2]===nearStep;
+      scene.add(tile);
+      tiles.set(key,tile);
+    }
+    for(const [key,tile] of tiles)if(!keep.has(key)){
+      tile.geometry.dispose();scene.remove(tile);tiles.delete(key);
+    }
+    wx=wz=undefined;
+  }
+  // Keep the resident ring while carving back and forth across a grid line.
+  // Within 120 m of a boundary prebuild only its neighbours (three at a
+  // corner). Staged geometry has never been uploaded or added to the scene.
+  const offset=(u,k)=>u-(k+.5)*size;
+  const centre=(u,k)=>Math.abs(offset(u,k))<size/2+40?k:floor(u/size);
+  const side=(u,k)=>Math.abs(offset(u,k))>size/2-120?Math.sign(offset(u,k)):0;
+  function stream(x,z){
+    const a=centre(x,ix),b=centre(z,iz);
+    if(a!==ix||b!==iz){ix=a;iz=b;refresh();}
+    const dx=side(x,ix),dz=side(z,iz);
+    if(dx!==wx||dz!==wz){
+      wx=dx;wz=dz;
+      const list=new Map();
+      if(dx)plan(list,ix+dx,iz);
+      if(dz)plan(list,ix,iz+dz);
+      if(dx&&dz)plan(list,ix+dx,iz+dz);
+      for(const key of staged.keys())if(!list.has(key))staged.delete(key);
+      pending=list.size?prepare(list):null;
+    }
+    if(!pending)return;
+    const until=performance.now()+2;
+    do{
+      if(pending.next().done){pending=null;break;}
+    }while(performance.now()<until);
+  }
+  return {tiles,stream};
+}
+
 export function buildTerrain(world,scene,noise,light){
   const shade=snowShade(light), shadeAt=reliefShadows(world,light), models=makeScenery();
   shade.boots=new T.Vector4();
@@ -339,39 +417,15 @@ export function buildTerrain(world,scene,noise,light){
   spindrift(world,scene,noise,light);
   const range=hasAlps()?addRange(world,scene,light,noise,phone):null;
   const map=range?survey(world):world;
-  const tiles=new Map(), material=alpineSnow(noise,shade);
+  const material=alpineSnow(noise,shade);
   const distant=range?matchRange(alpineSnow(noise,shade),range):material;
+  const {tiles,stream}=terrainTiles(map,scene,shadeAt,material,distant,range);
   material.addEventListener('dispose',()=>{shade.map.dispose();shade.wear.map.dispose();});
   const parkView=parks(world,scene,noise,shade,shadeAt);
-  let ix,iz;
-  function refresh(){
-    const keep=new Set();
-    if(range)range.position.set((ix+.5)*size,0,(iz+.5)*size);
-    for(let edge=0;edge<4;edge++){
-      const key='sky'+ix+','+iz+','+edge;
-      const geo=terrainTile(map,shadeAt,(ix+.5)*size,(iz+.5)*size,20,edge);
-      const tile=new T.Mesh(geo,distant);
-      scene.add(tile);tiles.set(key,tile);keep.add(key);
-    }
-    for(let j=-rings;j<=rings;j++)for(let i=-rings;i<=rings;i++){
-      const a=ix+i,b=iz+j, near=Math.max(Math.abs(i),Math.abs(j))<=1;
-      const key=a+','+b+','+near;
-      keep.add(key);
-      if(tiles.has(key))continue;
-      const tile=new T.Mesh(terrainTile(map,shadeAt,a*size,b*size,near?nearStep:20),material);
-      tile.receiveShadow=near;
-      scene.add(tile);
-      tiles.set(key,tile);
-    }
-    for(const [key,tile] of tiles)if(!keep.has(key)){
-      tile.geometry.dispose();scene.remove(tile);tiles.delete(key);
-    }
-  }
   function update(run,helmet=false){
     shade.session.value=run.snowSession||0;
     shade.wear.update(run);
-    const a=floor(run.x/size),b=floor(run.z/size);
-    if(a!==ix||b!==iz){ix=a;iz=b;refresh();}
+    stream(run.x,run.z);
     if(run.powder&&!run.air&&!run.ride)shade.boots.set(run.x,run.z,sin(run.yaw),-cos(run.yaw));
     else shade.boots.set(0,0,0,0);
     land(run);posts(run);lifts(run,helmet,update.driftAt);venues(run);parkView(run);
