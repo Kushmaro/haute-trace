@@ -364,7 +364,7 @@ function plumes(scene,light,evening,count,sunlit,wear,focus){
         // Cold, dense undersides and forward-scattered light at the rim.
         float lit=brightness*(1.-.47*smoothstep(.28,.99,coord.y))*(1.-.21*opacity);
         vec3 snow=mix(vec3(.274,.364,.552),tint,lit);
-        snow*=mix(vec3(.49,.62,.86),vec3(1.),sunlit);
+        snow=mix(vec3(.080,.16,.34)*(1.+lit),snow,sunlit);
         snow+=sunlit*shimmer*tint*(.48-.34*opacity);
         gl_FragColor=vec4(snow,opacity);
         #include <colorspace_fragment>
@@ -514,7 +514,7 @@ function crystals(scene,evening,local,sunlit){
         }
         float a=1.-smoothstep(.15+.40*clump,1.,radius);
         vec3 snow=mix(1.46*tint,vec3(.18,.34,.57),smoothstep(-.13,.53,gl_PointCoord.y*2.-1.));
-        snow*=mix(vec3(.39,.55,.80),vec3(1.),sunlit);
+        snow=mix(vec3(.13,.25,.49)*(1.2-.56*gl_PointCoord.y),snow,sunlit);
         gl_FragColor=vec4(snow+sunlit*glint*1.25*tint,opacity*a);
         #include <colorspace_fragment>
       }`
@@ -609,11 +609,17 @@ export function snowSpray(scene,sun,evening,small,sunlit={value:1},wear){
       if(!run.ride&&!run.rail&&!run.air&&(impact||!crashed&&run.speed>2)){
         const w=wake(run,y),step=dt*(small?.62:1);
         flakes+=Math.min(1700,run.speed*(6+w.force*83))*step;
-        puffs+=Math.min(42,run.speed*(w.cloud*1.34+w.edge*.85+w.skid*1.02))*step;
-        sheets=!kit.ready||w.edge<.1&&w.cloud<.47?0:sheets+Math.min(35,10+(w.edge+w.cloud*.6)*run.speed*1.54)*step;
+        const dust=Math.min(42,run.speed*(w.cloud*1.34+w.edge*.85+w.skid*1.02));
+        const fan=!kit.ready||w.edge<.1&&w.cloud<.47?0:Math.min(35,10+(w.edge+w.cloud*.6)*run.speed*1.54);
+        // Keep a thin, continuous veil on groomers. Divide the same snow
+        // among more particles per metre to avoid separated bursts at speed.
+        const spacing=run.powder?0:Math.min(55,run.speed*2.9);
+        const dustRate=Math.max(dust,.73*spacing),fanRate=Math.max(fan,spacing);
+        puffs=dust?puffs+dustRate*step:0;
+        sheets=fan?sheets+fanRate*step:0;
         for(;flakes>=1;flakes--)chips.emit(run,w,0);
-        for(;puffs>=1;puffs--)mist.emit(run,w,false,0);
-        for(;sheets>=1;sheets--)mist.emit(run,w,true,0);
+        for(;puffs>=1;puffs--)mist.emit(run,w,false,0,dust/dustRate);
+        for(;sheets>=1;sheets--)mist.emit(run,w,true,0,fan/fanRate);
         if(impact){
           const kick=impact*(.83+.47*w.cloud-.37*(run.snow?.firm||0));
           for(let i=0;i<kick*13;i++)mist.emit(run,w,kit.ready&&i%3===0,kick);

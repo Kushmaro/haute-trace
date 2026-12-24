@@ -23,7 +23,7 @@ function crossing(edge,small=false){
     }
     return {fans,count:chips.geometry.drawRange.count};
   }
-  return {travel,ice:chips.geometry};
+  return {travel,ice:chips.geometry,mist:mist.geometry};
 }
 
 test('powder hugs a flat base and curls on each loaded edge during a reversal',t=>{
@@ -44,6 +44,25 @@ test('powder hugs a flat base and curls on each loaded edge during a reversal',t
       assert.ok(next.fans.length&&next.fans.every(n=>n>0));
     }
   }finally{kit.ready=ready;}
+});
+
+test('a fast groomed carve sheds an overlapping veil, even with a smaller particle budget',t=>{
+  t.mock.method(Math,'random',()=>.5);
+  for(const small of [false,true]){
+    const {travel,mist}=crossing(.42,small);
+    travel(86,{powder:false,snow:{loose:.085,firm:.27},speed:20,sink:0});
+    const {shape,centre}=mist.attributes;
+    let count=0,last;
+    for(let i=0;i<mist.instanceCount;i++){
+      if(shape.getZ(i)||centre.getW(i)>.75)continue;
+      const z=centre.getZ(i);
+      if(count)assert.ok(Math.abs(last-z)<1);
+      assert.ok(shape.getY(i)<.2);
+      count++;
+      last=z;
+    }
+    assert.ok(count>=15);
+  }
 });
 
 test('the finest airborne crystals drift downwind after denser grains settle',t=>{
