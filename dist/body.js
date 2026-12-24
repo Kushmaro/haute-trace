@@ -1,6 +1,4 @@
-// Puts the sculpted skier and snowboarder on the game's own articulated rig.
-// rider.js still decides every pose. This turns its joint positions into bone
-// matrices, the same maths as models/src/posing.py.
+// Retarget the blended action and contact pose onto Blender's skinned riders.
 import * as T from './vendor/three.module.js';
 import { kit } from './kit.js';
 
@@ -16,7 +14,7 @@ function frame(rig,out){
   out.head.multiplyMatrices(out.torso,head.matrix);
   limbs.forEach(({gear,boot,thigh,shin,sleeve,glove,pole},i)=>{
     const g=i?1:-1, o=out[sides[i]];
-    o.hip.set(.109*g,0,0).applyQuaternion(qt).add(torso.position);
+    o.hip.set(.109*g,0,0).applyQuaternion(rig.pelvis).add(torso.position);
     o.shoulder.set(.218*g,.437,0).applyQuaternion(qt).add(torso.position);
     o.knee.copy(thigh.position);o.ankle.copy(shin.position);
     o.elbow.copy(sleeve.position);o.hand.copy(glove.position);
@@ -74,11 +72,22 @@ const now=blank(), k0=V(), k1=V(), axis=V();
 // bones unused, so drive its nose and tail with them. Weight the shared deck
 // once, starting beyond the bindings so neither boot slides when it bends.
 const mount=.40, tipWeight=z=>Math.min(1,(Math.abs(z)-mount)/.42);
-function weightDeck(geometry,joints){
+function weightBoarder(geometry,joints){
   if(geometry.userData.flex)return;
   const {position,skinIndex,skinWeight}=geometry.attributes;
   const deck=joints.indexOf('gearL'), nose=joints.indexOf('poleL'), tail=joints.indexOf('poleR');
+  const torso=joints.indexOf('torso'), pelvis=joints.indexOf('pelvis');
   for(let i=0;i<position.count;i++){
+    // The exported rig has a single trunk. Split the vest from the hips,
+    // feathering through the waist. The packer leaves the fourth slot free.
+    const belt=1-T.MathUtils.smoothstep(position.getY(i),.99,1.30);
+    if(belt&&skinWeight.getW(i)===0)for(let k=0;k<3;k++){
+      if(skinIndex.getComponent(i,k)!==torso)continue;
+      const w=skinWeight.getComponent(i,k);
+      skinIndex.setW(i,pelvis);
+      skinWeight.setW(i,belt*w).setComponent(i,k,(1-belt)*w);
+      break;
+    }
     const z=position.getZ(i);
     if(skinIndex.getX(i)!==deck || Math.abs(z)<=mount)continue;
     const w=tipWeight(z);
@@ -153,6 +162,7 @@ function skin(rig,bones,board){
   }
   if(board){
     const deck=rig.limbs[0].gear;
+    bones.pelvis.compose(rig.torso.position,rig.pelvis,one).multiply(A.torsoInverse);
     bones.poleL.multiplyMatrices(bones.gearL,deck.nose);
     bones.poleR.multiplyMatrices(bones.gearL,deck.tail);
   }
@@ -248,7 +258,8 @@ function outfitMaterial(kind,look){
 const frozen=new Map();
 const identity=new T.Matrix4(), bounds=new T.Sphere(new T.Vector3(0,.8,0),2.3);
 export function createBody(board,look){
-  const kind=board?'rider_board':'rider_ski', joints=kit.joints[kind], bones={};
+  const kind=board?'rider_board':'rider_ski', bones={};
+  const joints=board?[...kit.joints[kind],'pelvis']:kit.joints[kind];
   const skeleton=new T.Skeleton(joints.map(name=>{
     const bone=new T.Bone();
     bones[name]=bone.matrixWorld;
@@ -266,7 +277,7 @@ export function createBody(board,look){
   };
   const levels=['','_lod1','_lod2'].map(l=>{
     const {geometry}=kit.meshes[kind+l];
-    if(board)weightDeck(geometry,joints);
+    if(board)weightBoarder(geometry,joints);
     return add(geometry,materials);
   });
   const gear=add(limbs(kind,levels[0].geometry,joints,'legs'),rest);

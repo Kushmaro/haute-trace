@@ -1,3 +1,5 @@
+import { snowfall } from './weather.js';
+import { Graphics } from './graphics.js';
 import { lens, paceAt, speedPass } from './speed.js';
 import { helmetEye, setEye, poseArms } from './helmet.js';
 import { forearms } from './body.js';
@@ -13,6 +15,8 @@ import { phone } from './landscape.js';
 import { buildMountain } from './mountain.js';
 import { rampHeight } from './course.js';
 import { kit, loadKit, release } from './kit.js';
+import { tracks, snowSpray } from './snow-contact.js';
+export { TRACK, tracks } from './snow-contact.js';
 
 const tau=2*Math.PI;
 const aerialLift=type=>/chair|gondola|cable_car|mixed_lift/.test(type||'');
@@ -32,6 +36,7 @@ function freestylePose(s){
   return {charge:s.chargePose??s.charge,wind:s.wind,pop:s.pop,spot:s.spot,landing:s.landing,rebound:s.rebound,
     crashProgress:s.crash?1-s.crash:0,crashSide:s.crashSide,slam:s.slam,landingGrade:s.landingGrade,catchTurn:s.catchTurn,
     switchStance:s.stance,reversed:!!s.switchStance,tweak:s.tweak,grind:s.grind,slide:s.slide,press:s.press,balance:s.balance,
+    steer:s.turn,pump:s.pump,lip:s.lip,impact:s.impact,touchdownAge:s.time-s.touchdown,
     goofy:!!s.goofy,boardType:s.boardType,flex:s.flex,release:s.release,slip:s.slip,butter:s.butter,butterSpin:s.butterSpin,popFoot:s.popFoot};
 }
 
@@ -39,7 +44,7 @@ function freestylePose(s){
 function reflections(renderer){
   const room=new T.Scene();
   room.fog=new T.FogExp2(0xdce9fc);
-  const noise=atmosphere(room,new T.Vector3(-64,42,-32),false);
+  const noise=atmosphere(room,new T.Vector3(-64,34,-32),false);
   const maker=new T.PMREMGenerator(renderer), target=maker.fromScene(room,.02,.1,12000);
   maker.dispose();
   noise.dispose();
@@ -52,93 +57,6 @@ function immersion(bank,speed,boardType){
   const pace=Math.min(1,speed/22);
   const sink=T.MathUtils.smoothstep(bank,0,.11)*(.30-.18*pace)+bank*(.61-.23*pace);
   return boardType==='powder'?sink*(1-.38*pace):sink;
-}
-
-// The snow leaves the ski tail with some forward momentum, then flies
-// outwards from the loaded edge. A skid digs out more snow than a clean carve.
-function wake(run,y){
-  const {x,speed,turn,slip=0,course}=run, z=run.free?run.z:-run.s;
-  const yaw=run.yaw+tau*(run.butterSpin||0),u=Math.sin(yaw),v=Math.cos(yaw);
-  const load=Math.abs(run.edge??turn)*.54+Math.abs(slip)*2.1+(run.brakeAmount??+run.brake)*.84+
-    Math.abs(run.catchTurn||0)*5+.46*(run.butter||0);
-  const spray=run.snowSession?1+.35*run.snow.loose-.64*run.snow.firm:1;
-  const edge=Math.min(1,load*spray)*Math.min(1,speed/10);
-  const side=Math.abs(slip)>.045?-Math.sign(slip):Math.abs(turn)>.1?-Math.sign(turn):0;
-  // Fit a tangent plane once at the boots, so spray follows the slope even
-  // on a steep traverse. Spray breaks out at the top of the loose snow.
-  const h=run.free?(course.surface||course.ground):(x,z)=>course.ground(x,-z);
-  const dx=(h(x+1,z)-h(x-1,z))*.5, dz=(h(x,z+1)-h(x,z-1))*.5;
-  const rise=dx*v+dz*u, pitch=dx*u-dz*v;
-  const deep=run.powder?T.MathUtils.smoothstep(y-run.altitude,0,.4):0;
-  return {x,z,y,u,v,rise,pitch,edge,side,deep};
-}
-
-// Ballistic fragments are sharper and settle faster than the fine mist.
-function powder(scene) {
-  const count=560, flakes=new Float32Array(count*3), grains=new Float32Array(count*2);
-  const geo=new T.BufferGeometry();
-  geo.setAttribute('position',new T.BufferAttribute(flakes,3).setUsage(T.DynamicDrawUsage));
-  geo.setAttribute('grain',new T.BufferAttribute(grains,2).setUsage(T.DynamicDrawUsage));
-  const material=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{height:{value:1}},
-    vertexShader:`attribute vec2 grain; uniform float height; varying float opacity;
-      void main(){
-        vec4 mv=modelViewMatrix*vec4(position,1.);
-        gl_Position=projectionMatrix*mv;
-        float px=grain.x*.5*height*projectionMatrix[1][1]/max(.1,-mv.z);
-        opacity=grain.y*smoothstep(.55,1.9,-mv.z)*min(1.,px);
-        gl_PointSize=clamp(px,1.,9.);
-      }`,
-    fragmentShader:`varying float opacity;
-      void main(){
-        vec2 p=gl_PointCoord*2.-1.;
-        float a=1.-smoothstep(.15,1.,dot(p,p));
-        gl_FragColor=vec4(mix(vec3(1.3,1.25,1.15),vec3(.23,.41,.69),smoothstep(-.13,.53,p.y)),opacity*a);
-        #include <colorspace_fragment>
-      }`});
-  const particles=new T.Points(geo,material);
-  particles.onBeforeRender=renderer=>{material.uniforms.height.value=renderer.domElement.height;};
-  particles.frustumCulled=false;
-  particles.renderOrder=3;
-  scene.add(particles);
-  const velocity=Array.from({length:count},()=>new T.Vector3());
-  let n=0, debt=0;
-  return (run,y,dt)=>{
-    if(run.rewinding){particles.visible=false;grains.fill(0);return;}
-    const {speed,air,ride,crash,powder}=run;
-    if(!air&&!ride&&!crash&&!run.rail&&speed>2){
-      const w=wake(run,y), force=w.edge+(powder?.42+.36*w.deep:0);
-      debt+=Math.min(1450,speed*(6+force*57))*dt;
-      for(;debt>=1;debt--){
-        n=(n+1)%count;
-        const side=w.side||((n&1)?1:-1);
-        const offset=side*((run.board?.09:.17)+Math.random()*.06);
-        const back=.22+Math.random()*.52;
-        flakes[3*n]=w.x+offset*w.v-back*w.u;
-        flakes[3*n+1]=w.y+.055+w.rise*offset-w.pitch*back;
-        flakes[3*n+2]=w.z+offset*w.u+back*w.v;
-        const out=side*(.35+Math.random()*(.65+force*7.7));
-        const forward=speed*(.16+Math.random()*.45);
-        const lift=(.25+Math.random()*.75)*(.55+force*4.55);
-        velocity[n].set(w.v*out+w.u*forward,lift+w.pitch*forward+w.rise*out,w.u*out-w.v*forward);
-        grains[2*n]=.009+.035*Math.random()**3;
-        grains[2*n+1]=1;
-      }
-    }
-    const drag=Math.exp(-1.9*dt);
-    let active=false;
-    for(let i=0;i<count;i++){
-      if(grains[2*i+1]<=0)continue;
-      active=true;
-      const v=velocity[i];
-      v.multiplyScalar(drag);v.y-=9.81*dt;
-      flakes[3*i]+=v.x*dt;
-      flakes[3*i+1]+=v.y*dt;
-      flakes[3*i+2]+=v.z*dt;
-      grains[2*i+1]=Math.max(0,grains[2*i+1]-dt*1.95);
-    }
-    particles.visible=active;
-    geo.attributes.position.needsUpdate=geo.attributes.grain.needsUpdate=active;
-  };
 }
 
 // A small turntable of your rider for the Your rider screen. It has its own
@@ -178,217 +96,6 @@ export function riderPreview(canvas){
   };
 }
 
-// Tracks pressed into the snow behind free riders: two grooves for skis, one
-// wide one for a board, deeper and darker in powder. They darken the snow
-// beneath, so they read the same in sun and shade. A ring of quads, so the
-// oldest track gives way to the newest.
-export const TRACK={segments:1600,step:.7,gap:3};
-export function tracks(scene,driftAt=()=>0){
-  const {segments}=TRACK, quads=segments*2;
-  const positions=new Float32Array(quads*12), colors=new Float32Array(quads*12), index=new Uint32Array(quads*6);
-  for(let q=0;q<quads;q++)index.set([q*4,q*4+1,q*4+2,q*4+1,q*4+3,q*4+2],q*6);
-  const geo=new T.BufferGeometry();
-  geo.setAttribute('position',new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage));
-  geo.setAttribute('color',new T.BufferAttribute(colors,3).setUsage(T.DynamicDrawUsage));
-  geo.setIndex(new T.BufferAttribute(index,1));
-  const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({vertexColors:true,transparent:true,blending:T.MultiplyBlending,fog:false,depthWrite:false,
-    polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4}));
-  mesh.frustumCulled=false;
-  // Vertex pairs span each groove from lip to lip. The packed centre is
-  // shallower than the cuts at the edges, which fade into untouched snow.
-  mesh.material.onBeforeCompile=shader=>{
-    shader.vertexShader='varying float across;\n'+shader.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\n across=float(gl_VertexID % 2)*2.-1.;');
-    shader.fragmentShader='varying float across;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-      float edge=abs(across);
-      float groove=(.44+.56*smoothstep(.35,.68,edge))*(1.-smoothstep(.68,1.,edge));
-      diffuseColor.rgb=mix(vec3(1.),diffuseColor.rgb,groove);`);
-  };
-  mesh.renderOrder=1;
-  scene.add(mesh);
-  let last=null, next=0;
-  const when=new Float64Array(segments);
-  return run=>{
-    const {x,z,course:c}=run;
-    // Pull up tracks from the abandoned line, including on marker retry.
-    let erased=false;
-    while(when[(next+segments-1)%segments]>run.time){
-      next=(next+segments-1)%segments;
-      positions.fill(0,next*24,next*24+24);
-      when[next]=0;
-      erased=true;
-    }
-    if(erased){
-      geo.attributes.position.clearUpdateRanges();
-      geo.attributes.position.needsUpdate=true;
-      last=null;
-    }
-    if(run.rewinding){last=null;return;}
-    if(run.air||run.ride||run.rail||run.speed<1.5||run.crash){last=null;return;}
-    if(!last){last={x,z};return;}
-    const d=Math.hypot(x-last.x,z-last.z);
-    if(d<TRACK.step)return;
-    if(d>TRACK.gap){last={x,z};return;}
-    const nx=-(z-last.z)/d, nz=(x-last.x)/d, deep=run.powder;
-    // A skid smears the groove wide; a carve cuts thin, sharp lines.
-    const smear=run.carving?.7:1+Math.min(2.5,Math.abs(run.slip||0)*7+Math.abs(run.butterSpin||0)*5);
-    const lines=run.board?[[0,(deep?.33:.16)*Math.min(smear,2)]]:[[-.13,(deep?.125:.05)*smear],[.13,(deep?.125:.05)*smear]];
-    const shade=deep?[.50,.61,.80]:run.carving?[.60,.69,.84]:[.68,.76,.88];
-    for(let l=0;l<2;l++){
-      const q=next*2+l, line=lines[l];
-      if(!line){positions.fill(0,q*12,q*12+12);continue;}
-      const [off,half]=line;
-      let k=q*12;
-      // Reuse both endpoints of the previous cut so turns cannot open
-      // triangular gaps or double the darkening at segment joins.
-      const join=last.board===run.board && last.slot!==undefined;
-      if(join){
-        const prev=last.slot*24+l*12+6;
-        positions.copyWithin(k,prev,prev+6);
-        colors.copyWithin(k,prev,prev+6);
-        k+=6;
-      }
-      for(const {x:px,z:pz} of join?[run]:[last,run])for(const side of [-1,1]){
-        const u=px+nx*(off+side*half), v=pz+nz*(off+side*half);
-        positions[k]=u;positions[k+1]=(c.surface||c.ground)(u,v)+driftAt(u,v)+.03;positions[k+2]=v;
-        colors.set(shade,k);
-        k+=3;
-      }
-    }
-    for(const name of ['position','color']){
-      const attr=geo.attributes[name];
-      attr.clearUpdateRanges();
-      attr.addUpdateRange(next*24,24);
-      attr.needsUpdate=true;
-    }
-    last={x,z,board:run.board,slot:next};
-    when[next]=run.time;
-    next=(next+1)%segments;
-  };
-}
-
-// Soft clouds of powder: a rooster tail off-piste, puffs on hard edging and a
-// burst when landing or crashing. Each puff grows and fades over its life.
-function cloud(scene,evening){
-  const count=260;
-  const position=new Float32Array(count*3), size=new Float32Array(count), alpha=new Float32Array(count);
-  const velocity=Array.from({length:count},()=>new T.Vector3()), life=new Float32Array(count), age=new Float32Array(count).fill(9);
-  // Which flipbook a puff plays, and how far through it is: 0 for a cloud,
-  // -1 or 1 for a sheet of snow thrown to the left or right of an edge.
-  const sheet=new Float32Array(count), progress=new Float32Array(count), density=new Float32Array(count);
-  const geo=new T.BufferGeometry();
-  geo.setAttribute('position',new T.BufferAttribute(position,3));
-  geo.setAttribute('size',new T.BufferAttribute(size,1));
-  geo.setAttribute('alpha',new T.BufferAttribute(alpha,1));
-  geo.setAttribute('sheet',new T.BufferAttribute(sheet,1));
-  geo.setAttribute('progress',new T.BufferAttribute(progress,1));
-  const material=kit.ready?new T.ShaderMaterial({transparent:true,depthWrite:false,
-    uniforms:{scale:{value:600},fan:{value:kit.maps.spray_fan},fanAlpha:{value:kit.maps.spray_fan_alpha},
-      puff:{value:kit.maps.spray_puff},tint:{value:new T.Color().setRGB(...(evening?[1.14,.90,.77]:[1.09,1.11,1.15]),T.LinearSRGBColorSpace)},puffAlpha:{value:kit.maps.spray_puff_alpha}},
-    vertexShader:`attribute float size, alpha, sheet, progress; varying float fade, side, frame; uniform float scale;
-      void main(){ vec4 mv=modelViewMatrix*vec4(position,1.); fade=alpha*smoothstep(1.2,3.8,-mv.z);
-        if(fade<.001){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;return;}
-        side=sheet; frame=abs(sheet)>.5?3.4+progress*10.6:1.5+progress*12.5;
-        gl_PointSize=min(.86,size*projectionMatrix[1][1]/max(1.,-mv.z))*scale; gl_Position=projectionMatrix*mv;
-        // Sort each sprite a little nearer, so the snow doesn't slice it in a straight line.
-        vec4 nearer=projectionMatrix*(mv+vec4(0.,0.,min(size*.14,-mv.z*.5),0.)); gl_Position.z=nearer.z/nearer.w*gl_Position.w; }`,
-    fragmentShader:`varying float fade, side, frame; uniform vec3 tint;
-      uniform sampler2D fan, fanAlpha, puff, puffAlpha;
-      void main(){
-        vec2 p=gl_PointCoord;
-        if(side<-.5)p.x=1.-p.x;
-        p=(p*.98+.01)*.25;
-        float f=floor(frame), g=min(f+1.,15.);
-        vec2 a=p+vec2(mod(f,4.),floor(f/4.))*.25, b=p+vec2(mod(g,4.),floor(g/4.))*.25;
-        bool thrown=abs(side)>.5;
-        vec4 u=thrown?vec4(texture2D(fan,a).rgb,texture2D(fanAlpha,a).r):vec4(texture2D(puff,a).rgb,texture2D(puffAlpha,a).r);
-        vec4 v=thrown?vec4(texture2D(fan,b).rgb,texture2D(fanAlpha,b).r):vec4(texture2D(puff,b).rgb,texture2D(puffAlpha,b).r);
-        vec4 c=mix(u,v,frame-f);
-        // Cool, dense interior and sunlit crystals along the outside of the plume.
-        float light=smoothstep(.23,.98,c.r)*(1.-.55*smoothstep(.35,.91,gl_PointCoord.y));
-        vec3 snow=mix(vec3(.27,.44,.69),tint,light);
-        gl_FragColor=vec4(snow,c.a*fade);
-        #include <colorspace_fragment>
-      }`}):new T.ShaderMaterial({transparent:true,depthWrite:false,
-    uniforms:{scale:{value:600}},
-    vertexShader:`attribute float size; attribute float alpha; varying float fade; uniform float scale;
-      void main(){ vec4 mv=modelViewMatrix*vec4(position,1.); fade=alpha; gl_PointSize=min(.8,size*projectionMatrix[1][1]/max(1.,-mv.z))*scale; gl_Position=projectionMatrix*mv; }`,
-    fragmentShader:`varying float fade;
-      void main(){ vec2 p=gl_PointCoord-.5; float r=dot(p,p)*4.; if(r>1.)discard;
-        // Lit tops, cool shaded undersides: white powder still reads against white snow.
-        float soft=(1.-r)*(1.-r), lit=clamp(.5-p.y*1.6,0.,1.);
-        gl_FragColor=vec4(mix(vec3(.66,.75,.88),vec3(1.),lit*(1.-r*.5)),soft*fade); }`});
-  const points=new T.Points(geo,material);
-  points.frustumCulled=false;
-  points.renderOrder=2;
-  scene.add(points);
-  let n=0, debt=0, sheets=0, airborne=0, crashed=false;
-  // Start at the buried edge. The fan atlas's origin is near the bottom
-  // corner of each frame. Its top curls into a slower, drifting powder cloud.
-  const emit=(run,w,fan,burst=false)=>{
-    n=(n+1)%count;
-    const side=(!burst&&w.side)||((n&1)?1:-1);
-    const deep=run.powder, power=burst?1:w.edge;
-    const reach=(1.+power*1.25+(deep?.54:0))*(.8+Math.random()*.38);
-    const back=.26+Math.random()*.44;
-    const out=side*(.13+(fan?.39*reach:Math.random()*(burst?1.1:.46)));
-    sheet[n]=fan?side:0;
-    position[3*n]=w.x-w.u*back+w.v*out;
-    position[3*n+1]=w.y+w.rise*out-w.pitch*back+(fan?.41*reach:.19);
-    position[3*n+2]=w.z+w.v*back+w.u*out;
-    const launch=side*(.6+power*(1.9+Math.random()*2.2));
-    const forward=run.speed*((fan?.4:.18)+.22*w.deep);
-    const lift=(fan?.85:(.8+Math.random())*(.55+power*1.6))+.68*w.deep;
-    velocity[n].set(w.v*launch+w.u*forward,lift+w.pitch*forward+w.rise*launch,w.u*launch-w.v*forward);
-    size[n]=reach;
-    density[n]=burst?.62:deep?.54+.32*w.deep:.38;
-    life[n]=fan?.36+Math.random()*.15:.68+Math.random()*.55;
-    age[n]=0;
-  };
-  return (run,y,dt,height)=>{
-    if(run.rewinding){
-      points.visible=false;
-      age.fill(2);
-      airborne=debt=sheets=0;
-      crashed=false;
-      return;
-    }
-    material.uniforms.scale.value=height*.5;
-    const landing=airborne>.35&&!run.air;
-    airborne=run.air?airborne+dt:0;
-    const burst=landing||run.crash>0&&!crashed;
-    crashed=run.crash>0;
-    if(!run.ride&&!run.rail&&!run.air&&(burst||!run.crash&&run.speed>3)){
-      const w=wake(run,y);
-      const rate=(run.powder?16+run.speed*(1.2+w.deep):0)+w.edge*run.speed*.8;
-      debt+=rate*dt;
-      for(;debt>=1;debt--)emit(run,w,false);
-      if(kit.ready){
-        sheets=w.edge<.12?0:sheets+Math.min(43,12+w.edge*run.speed*1.6)*dt;
-        for(;sheets>=1;sheets--)emit(run,w,true);
-      }
-      if(burst)for(let i=0;i<(run.crash?17:5+18*run.impact);i++)emit(run,w,false,true);
-    }
-    const drag=Math.exp(-2.2*dt);
-    let active=false;
-    for(let i=0;i<count;i++){
-      age[i]+=dt;
-      const t=age[i]/life[i];
-      if(t>=1){alpha[i]=0;continue;}
-      active=true;
-      progress[i]=t;
-      const v=velocity[i];
-      v.multiplyScalar(drag);v.y-=(sheet[i]?3.1:.95)*dt;
-      position[3*i]+=v.x*dt;position[3*i+1]+=v.y*dt;position[3*i+2]+=v.z*dt;
-      if(sheet[i]){alpha[i]=.79*Math.min(1,t*10)*Math.min(1,(1-t)*2.5);continue;}
-      size[i]=.6+2*Math.sqrt(t);
-      alpha[i]=density[i]*(1-t)**1.5*Math.min(1,t*8);
-    }
-    points.visible=active;
-    if(active)for(const name of ['position','size','alpha','sheet','progress'])geo.attributes[name].needsUpdate=true;
-  };
-}
-
 // Lets the page draw and respond. A hidden page gets no animation frames.
 const breath=()=>new Promise(done=>{
   requestAnimationFrame(()=>setTimeout(done));
@@ -396,20 +103,62 @@ const breath=()=>new Promise(done=>{
 });
 
 export class View {
-  constructor(canvas,sky) {
+  constructor(canvas,sky,quality) {
+    this.graphics=new Graphics(quality,phone);
     this.sky=sky;
     this.crew=new Map();
     this.others=[];
     this.reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'high-performance'});
+    this.renderer=new T.WebGLRenderer({canvas,antialias:false,alpha:true,powerPreference:'high-performance'});
     this.renderer.shadowMap.enabled=true;
     this.renderer.shadowMap.type=T.PCFShadowMap;
     this.camera=new T.PerspectiveCamera(57,1,.08,360);
     this.resize();
   }
 
+  setGraphics(quality){
+    this.graphics=new Graphics(quality,phone);
+    if(this.scene){
+      this.pass.dispose();
+      this.pass=speedPass(this.renderer,this.lightOffset,this.graphics.tier);
+      this.sun.shadow.dispose();
+      this.sun.shadow.map=null;
+      this.configureShadows();
+    }
+    this.resize();
+  }
+
+  configureShadows(){
+    const {shadow}=this.sun;
+    const resolution=Math.min(this.graphics.shadows,this.renderer.capabilities.maxTextureSize);
+    const reach=[28,37,48,62][this.graphics.tier];
+    shadow.mapSize.set(resolution,resolution);
+    this.texel=2*reach/resolution;
+    this.shadowRight=new T.Vector3().crossVectors(this.sun.up,this.lightOffset).normalize();
+    this.shadowUp=new T.Vector3().crossVectors(this.lightOffset,this.shadowRight).normalize();
+    Object.assign(shadow.camera,{left:-reach,right:reach,top:reach,bottom:-reach,near:.1,far:220});
+    shadow.camera.updateProjectionMatrix();
+    shadow.normalBias=.014;
+    shadow.bias=-.000032;
+  }
+
+  // Move the shadow projection by whole texels. A planted edge or a lift
+  // cable then has the same coverage as the camera slides across a slope.
+  aimSun(x,y,z){
+    const target=this.sun.target.position.set(x,y,z);
+    for(const axis of [this.shadowRight,this.shadowUp]){
+      const cell=axis.dot(target)/this.texel;
+      target.addScaledVector(axis,(Math.round(cell)-cell)*this.texel);
+    }
+    this.sun.position.copy(this.lightOffset).add(target);
+  }
+
+  adapt(dt){
+    if(this.graphics.sample(dt))this.resize();
+  }
+
   resize() {
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.7,Math.sqrt(2350000/(innerWidth*innerHeight))));
+    this.renderer.setPixelRatio(this.graphics.ratio(innerWidth,innerHeight,window.devicePixelRatio));
     this.renderer.setSize(innerWidth,innerHeight,false);
     this.camera.aspect=innerWidth/innerHeight;
     this.camera.updateProjectionMatrix();
@@ -435,30 +184,26 @@ export class View {
       scene.environment=(this.shine ||= reflections(this.renderer)).texture;
       scene.environmentIntensity=.64;
     }
-    scene.fog=new T.FogExp2(c.forest?0xb7abc3:0x88b6e6,c.free?(phone?.000149:.000113):.0068);
-    this.camera.far=c.free?(phone?12500:14000):360;
-    this.lightOffset=c.forest?new T.Vector3(22,8.6,-88):new T.Vector3(-64,42,-32);
-    this.pass=speedPass(this.renderer,this.lightOffset,phone);
+    scene.fog=new T.FogExp2(c.forest?0xb7abc3:0x99bce0,c.free?.000090:.0068);
+    this.camera.far=c.free?70000:360;
+    this.lightOffset=c.forest?new T.Vector3(22,8.6,-88):new T.Vector3(-64,34,-32);
+    this.pass=speedPass(this.renderer,this.lightOffset,this.graphics.tier);
     this.noise=c.free||kit.ready?atmosphere(scene,this.lightOffset,c.forest,!c.free):snowNoise();
+    this.snowfall=c.free?snowfall(scene,c.forest,phone):null;
     this.mountain=c.free?buildTerrain(c,scene,this.noise,this.lightOffset):buildMountain(c,scene,this.noise);
-    const sun=this.sun=new T.DirectionalLight(c.forest?0xffb869:0xffefd7,c.forest?7.3:4.08);
+    const sun=this.sun=new T.DirectionalLight(c.forest?0xffb869:0xffe3bd,c.forest?7.3:4.65);
     sun.castShadow=true;
-    const resolution=phone?1536:3072;
-    sun.shadow.mapSize.set(resolution,resolution);
-    Object.assign(sun.shadow.camera,{left:-36,right:36,top:36,bottom:-36,near:.1,far:190});
-    sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.normalBias=.012;
-    sun.shadow.bias=-.000036;
-    scene.add(sun,sun.target,new T.HemisphereLight(c.forest?0x8cafff:0x8fc2ff,0xdbeaff,1.17));
+    this.configureShadows();
+    const skyLight=new T.HemisphereLight(c.forest?0x8cafff:0x9ec8ff,0xdbeaff,c.forest?1.12:1.04);
+    scene.add(sun,sun.target,skyLight);
     this.pivot=new T.Group();
     this.rider=null;   // a new scene gets a new rider
     this.arms=null;
     this.dress(board,look);
     scene.add(this.pivot);
-    this.spray=powder(scene);
-    this.trail=c.free?tracks(scene,this.mountain.driftAt):null;
+    this.spray=snowSpray(scene,this.lightOffset,c.forest,phone);
+    this.trail=c.free?tracks(scene,this.mountain.driftAt,this.mountain.snowTopAt,this.lightOffset):null;
     this.fun=c.free?funProps(c,scene):null;
-    this.puffs=c.free||kit.ready?cloud(scene,c.forest):null;
     this.sky.classList.toggle('forest',!!c.forest);
     this.reset();
   }
@@ -513,6 +258,7 @@ export class View {
   }
 
   reset() {
+    this.graphics.reset();
     this.camYaw=0; this.lean=0; this.pace=0; this.camJump=0;
     this.camPitch=0; this.camX=null; this.tilt=null;
     this.flight=this.kick=0;
@@ -547,7 +293,7 @@ export class View {
     this.onLift=!!ride;
     this.camX=x;this.camZ=z;
     const delta=heading-this.camYaw;
-    this.camYaw=init?heading:this.camYaw+ease(0,atan2(sin(delta),cos(delta)),mode===1?16:10,dt);
+    this.camYaw=init?heading:this.camYaw+ease(0,atan2(sin(delta),cos(delta)),helmet?16:this.reduced?10:6.5,dt);
     const u=sin(this.camYaw),v=cos(this.camYaw);
     this.rider.show(!helmet,!run.flip&&!run.cork&&!run.crash);
     this.contact.visible=!air&&!run.rail;
@@ -576,32 +322,40 @@ export class View {
       camera.lookAt(x+u*3,run.altitude+.9,z-v*3);
       this.lean=0;
     }else{
-      // Sculpted roofs and balconies reach out past the walls.
-      const back=run.free?c.clearDistance(x,z,-u,v,desired,kit.ready?1.3:.4):desired;
-      const px=x-u*back,pz=z+v*back;
+      // Follow off the leading shoulder, letting the board rotate across the
+      // image. Ease back in line for aerials, narrow screens and village stops.
+      const spot=run.start?.view;
+      const travel=spot?T.MathUtils.smoothstep(Math.hypot(x-spot.x,z-spot.z),0,11):1;
+      const stance=run.board?(run.goofy?-1:1):0;
+      const wide=T.MathUtils.smoothstep(camera.aspect,.55,1.48);
+      const side=mode===0?travel*(.16+.84*wide)*(.325*stance+(this.reduced?0:.094*turn))*
+        (1-.5*T.MathUtils.smoothstep(air,.4,2.5)):0;
+      this.orbit=init?side:ease(this.orbit,side,4.2,dt);
+      const bearing=this.camYaw+this.orbit,dx=-sin(bearing),dz=cos(bearing);
+      const back=run.free?c.clearDistance(x,z,dx,dz,desired,kit.ready?1.3:.4):desired;
+      const px=x+dx*back,pz=z+dz*back;
       if(mode===3&&c.sparkEntrance){
         // Ease the high camera under the timber lintel.
         const portal=c.sparkEntrance.portal;
         rise-=1.6*(1-T.MathUtils.smoothstep(Math.hypot(px-portal.x,pz-portal.z),5,17));
       }
       this.camPitch=init?refPitch:ease(this.camPitch,refPitch,7,dt);
-      const followAir=max(air*.64,air-1.45);
+      const followAir=max(air*.72,air-1.15);
       this.camJump=init?followAir:ease(this.camJump,followAir,13,dt);
-      this.lean=ease(this.lean,turn*(this.reduced?0:.043+.046*strength),6,dt)+thud*.03*sin(run.time*41);
-      const dip=run.charge*.16+run.tuck*.09+thud*.7;
+      this.lean=ease(this.lean,turn*(this.reduced?0:.027+.03*strength),6,dt)+thud*.03*sin(run.time*41);
+      const dip=run.charge*.12+run.tuck*.08+thud*.28;
       const bumps=this.reduced?0:.009+.055*(run.snow?.rough||0)*min(1,speed/9);
       const hum=strength*(air?0:bumps)*(sin(run.time*37)+.5*sin(run.time*62));
       const ground=run.free?c.surface(px,pz)+this.mountain.driftAt(px,pz):c.ground(px,-pz);
       let py=max(ground+.94,y+rise-Math.tan(this.camPitch)*back+this.camJump+hum-dip);
       // Keep the skyline in frame on steep descents without raising the camera.
-      const skyline=run.free?T.MathUtils.smoothstep(-this.camPitch,.12,.58):0;
+      const skyline=run.free?T.MathUtils.smoothstep(-this.camPitch,.105,.52):0;
       const aim=y+rise*.66+this.camJump+min(.42,this.camJump*.14)-dip+back*(.13*skyline+(run.free?.062:.026));
       let pitch=atan2(aim-py,back);
       // Frame tall village landmarks on arrival. Blend back to the normal
       // chase view as soon as the rider turns away or pushes off.
-      const spot=run.start?.view;
       if(mode===0&&spot?.target){
-        const weight=(1-T.MathUtils.smoothstep(Math.hypot(x-spot.x,z-spot.z),0,11))*
+        const weight=(1-travel)*
           T.MathUtils.smoothstep(cos(this.camYaw-spot.yaw),.6,1);
         const [a,b]=run.start.points[0];
         py+=(max(ground+.94,y+1.6)-py)*weight;
@@ -609,12 +363,17 @@ export class View {
         fov+=weight*12;
       }
       camera.position.set(px,py,pz);
-      camera.rotation.set(pitch,-this.camYaw,-this.lean,'YXZ');
+      const bias=this.orbit*(.20+.14*wide)*min(1,back/3);
+      camera.rotation.set(pitch,-bearing+bias,-this.lean,'YXZ');
     }
     camera.fov=init?fov:ease(camera.fov,fov,10,dt);
     camera.updateProjectionMatrix();
     if(!run.free)this.sky.style.transform='translate3d('+(-this.camYaw*25)+'%, '+((this.camPitch+.3)*46+this.camJump*1.6)+'%, 0) rotate('+this.lean+'rad)';
-    this.pass.render(this.scene,camera,strength,turn,helmet);
+    const storm=run.snowSession===2;
+    const time=this.reduced?0:run.time;
+    this.noise.userData.elapsed.value=time;
+    this.snowfall?.(time,this.renderer.domElement.height,storm&&!this.reduced);
+    this.pass.render(this.scene,camera,strength,turn,helmet,storm);
   }
 
   // Friends in the same room. Each gets its own rider model and a name tag that
@@ -774,14 +533,19 @@ export class View {
       this.camX=null;
       return this.renderer.render(this.tunnel.scene,this.tunnel.camera);
     }
-    const {pivot,sun}=this, {sin,cos,atan}=Math;
+    const {pivot}=this, {sin,cos,atan}=Math;
     this.mountain(run,mode===1);
     // In deep powder you ride in the snow, not on it, rising as you pick up speed.
     const h=c.surface, bank=this.mountain.driftAt(x,z);
     const snap=!this.tilt||Math.hypot(x-this.tilt.x,z-this.tilt.z)>12;
     const sink=air?0:(run.powder?immersion(bank,run.speed,run.board&&run.boardType):0)-bank;
     this.sink=snap?sink:ease(this.sink,sink,8,dt);
-    const base=h(x,z), top=base+bank, y=base-this.sink, fx=sin(yaw), fz=-cos(yaw);
+    const base=h(x,z), fx=sin(yaw), fz=-cos(yaw);
+    // Keep the rigid section between the upturned tips in contact with
+    // the rendered triangles. Allow soft snow to swallow the edges.
+    const park=run.piste?.park, snow=this.mountain.snowTopAt;
+    const top=park?Math.max(snow(x,z),base+bank):snow(x,z);
+    let y=base-this.sink;
     const slope=d=>(h(x+fx*d,z+fz*d)-h(x-fx*d,z-fz*d))/(2*d);
     // The terrain is bilinear over a 20 m grid, so its slope jumps at cell edges.
     // Sample wider and ease the board's tilt so the rider rolls over them.
@@ -792,6 +556,17 @@ export class View {
     this.tilt=run.rail?{x,z,pitch:atan(run.rail.f.pitch),roll:0}:
       snap?{x,z,pitch:rawPitch,roll:rawRoll}:{x,z,pitch:ease(this.tilt.pitch,rawPitch,rate,dt),roll:ease(this.tilt.roll,rawRoll,rate,dt)};
     const {pitch,roll}=this.tilt;
+    if(!ride&&!air&&!run.powder&&!run.rail){
+      const along=(run.board?.58:.76)*cos(pitch);
+      const touch=d=>{
+        const a=x+d*fx,b=z+d*fz;
+        const surface=park?Math.max(h(a,b),snow(a,b)):snow(a,b);
+        return surface-d*Math.tan(pitch);
+      };
+      // Ignore a large step onto a bank, box or rail. These are resolved
+      // by the simulation rather than lifting the rider on approach.
+      y=Math.max(top,Math.min(top+.072,Math.max(touch(along),touch(-along))));
+    }
     pivot.visible=!ride;
     pivot.position.set(x,y+air+.87,z);
     orientRider(pivot,run,pitch,roll);
@@ -807,9 +582,7 @@ export class View {
     this.drawGate(run);
     this.spray(run,top,dt);
     this.trail?.(run);
-    this.puffs?.(run,top,dt,this.renderer.domElement.height);
-    sun.target.position.set(x+fx*10,run.altitude-3,z+fz*10);
-    sun.position.copy(this.lightOffset).add(sun.target.position);
+    this.aimSun(x+fx*10,run.altitude-3,z+fz*10);
     this.follow(run,dt,mode,y,atan(slope(10)),run.heading??yaw);
   }
 
@@ -822,7 +595,7 @@ export class View {
   draw(run,dt,mode=0,ghost){
     if(run.free)return this.drawFree(run,dt,mode);
     const {course:c,s,x,turn,yaw,time,air}=run;
-    const {pivot,sun}=this;
+    const {pivot}=this;
     const ramp=c.ramps[run.nextRamp];
     const y=c.ground(x,s)+rampHeight(ramp,x,s);
     const grade=(c.ground(x,s+1)-c.ground(x,s-1))*.5;
@@ -834,12 +607,10 @@ export class View {
     if(ghost && ghost.s>run.s-2 && Math.hypot(ghost.x-x,ghost.s-s)>1.65) this.drawGhost(ghost,run);
     else if(this.ghost) this.ghost.group.visible=false;
     this.spray(run,y,dt);
-    this.puffs?.(run,y,dt,this.renderer.domElement.height);
     this.mountain(s,time);
     const refPitch=Math.atan((c.base(s+16)-c.base(s-8))/24);
     const path=Math.atan((c.center(s+15)-c.center(s))/15);
-    sun.target.position.set(x,y-4,-s-16);
-    sun.position.copy(this.lightOffset).add(sun.target.position);
+    this.aimSun(x,y-4,-s-16);
     this.follow(run,dt,mode,mode===1?y:c.ground(x,s),refPitch,path+(mode===1?.44:.22)*turn);
   }
 }

@@ -26,6 +26,8 @@ export class MountainAudio {
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
       this.pan = ctx.createStereoPanner();
       this.pan.connect(this.master);
+      this.stagePan=ctx.createStereoPanner();
+      this.stagePan.connect(this.master);
       this.wind = this.layer(this.master);
       this.gusts = [-0.75, 0.75].map(side => {
         const pan = ctx.createStereoPanner();
@@ -65,6 +67,7 @@ export class MountainAudio {
 
   update({ speed, turn = 0, air = 0, brake, board, active, ride, powder, party = 0, carve = false,
     grind = '', slide = 0, balance = 0, firm = 0, loose = 0,
+    partyPan = 0, behind = 0, glance = 0,
     helmet = false, edge = turn, gait = '', stride = 0, cadence = 0, slip = 0, butter = 0 }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
@@ -81,6 +84,8 @@ export class MountainAudio {
       return;
     }
     this.active = true;
+    if(party || this.music)this.stagePan?.pan.setTargetAtTime(partyPan,t,.08);
+    this.behind=behind;
     this.ride = ride;
     this.powder = powder;
     this.peak = air > 0 ? Math.max(this.peak || 0, air) : 0;
@@ -144,7 +149,9 @@ export class MountainAudio {
     this.edge.filter.frequency.setTargetAtTime(scrape * (powder ? 0.62 : 1), t, 0.05);
     this.edge.gain.setTargetAtTime(contact * (0.045 + 0.21*cut) * chatter * (powder ? 0.38 : 1) * (carve ? 0.75 : 1), t, 0.018);
     // The loaded outside ski moves farther from the ears than a board edge.
-    this.pan.pan.setTargetAtTime(close ? -lean * (board ? 0.32 : 0.68) : -turn * 0.52, t, 0.06);
+    const across=close ? -lean * (board ? 0.32 : 0.68) : -turn * 0.52;
+    const pan=across*Math.cos(glance)-.48*Math.sin(glance);
+    this.pan.pan.setTargetAtTime(pan, t, 0.06);
     this.party(party, t);
   }
 
@@ -156,12 +163,12 @@ export class MountainAudio {
       muffle.type = 'lowpass';
       muffle.frequency.value = 900;
       gain.gain.value = 0;
-      gain.connect(muffle).connect(this.master);
+      gain.connect(muffle).connect(this.stagePan||this.master);
       this.music = { gain: gain.gain, input: gain, muffle, next: Math.ceil(t * 2.1) / 2.1, step: 0 };
     }
     const m = this.music, beat = 60 / 126;
     m.gain.setTargetAtTime(level * 0.42, t, 0.25);
-    m.muffle.frequency.setTargetAtTime(500 + 2200 * level, t, 0.25);
+    m.muffle.frequency.setTargetAtTime((500 + 2200 * level)*(1-.42*this.behind), t, 0.25);
     if (level < 0.01) { m.next = t + beat; return; }
     const notes = [55, 43.65, 65.4, 49];
     // Resume on the current beat without replaying missed beats after a pause.

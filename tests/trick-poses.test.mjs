@@ -7,6 +7,30 @@ import { moves } from '../dist/freestyle.js';
 for (const board of [false,true]) {
   const sport = board ? 'Snowboard' : 'Skis';
 
+  test(sport+' · the legs absorb rollers while the bindings stay on the surface',()=>{
+    const {pose,rig,equipment}=createRider(board);
+    const height=state=>{
+      pose({time:.7,speed:14,...state});
+      for(const gear of equipment)assert.equal(gear.position.y,0);
+      return rig.torso.position.y;
+    };
+    const level=height({});
+    assert.ok(height({pump:1,lip:1})<level-.075);
+    assert.ok(height({pump:1})>level+.03);
+  });
+
+  test(sport+' · the wrists follow through after impact and rewind to exactly the same point',()=>{
+    const {pose,rig}=createRider(board);
+    const wrist=touchdownAge=>{
+      pose({speed:15,landing:.8,impact:1,touchdownAge});
+      return rig.limbs[1].glove.position.clone();
+    };
+    const early=wrist(.10);
+    assert.ok(early.distanceTo(wrist(.23))>.12);
+    assert.ok(wrist(.10).distanceTo(early)<1e-8);
+    assert.ok(wrist(.67).distanceTo(wrist(undefined))<1e-8);
+  });
+
   test(sport+' · load, pop, retract, spot, absorb and recover without stretching the limbs', () => {
     const {pose,rig,equipment} = createRider(board);
     const frame = state => {

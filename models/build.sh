@@ -14,6 +14,7 @@ group=${1:-all}
 case $group in all|riders|rocks|trees|buildings|landmarks|snow|park|lifts|spray|panorama|pack) ;; *) sed -n '2,6p' build.sh; exit 2;; esac
 
 if want riders; then
+  run rider_motion
   node src/dump_poses.mjs
   run rider_geo jacket; run rider_geo pants
   run rider_build ski; run rider_build board

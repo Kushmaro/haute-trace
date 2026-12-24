@@ -6,8 +6,8 @@ const smooth=(v,a,b)=>T.MathUtils.smoothstep(v,a,b);
 export const paceAt=speed=>.23*smooth(speed,5,18)+.37*smooth(speed,15,24)+.40*smooth(speed,21,30);
 
 export function lens(mode,pace,portrait){
-  const back=[5.55,.22,3.8,10][mode],rise=[2.5,1.56,1.92,4.7][mode];
-  const base=mode===1?87:mode===3?55:57;
+  const back=[5.18,.22,3.8,10][mode],rise=[2.14,1.56,1.92,4.7][mode];
+  const base=mode===1?87:mode===0?51:mode===3?55:57;
   return {
     back:mode===1?back:back*(1-.28*pace),
     rise:rise*(1-(mode===1?.12:.38)*pace),
@@ -17,29 +17,41 @@ export function lens(mode,pace,portrait){
 
 // A short virtual shutter projects the snow's motion from the depth buffer.
 // Keep the rider, trail ahead and distant landmarks legible at full speed.
-export function speedPass(renderer,light,phone){
-  const frame=new T.WebGLRenderTarget(1,1,{depthTexture:new T.DepthTexture(1,1),samples:2});
-  frame.texture.colorSpace=T.SRGBColorSpace;
+export function speedPass(renderer,light,tier){
+  const hdr=tier>0&&renderer.extensions.has('EXT_color_buffer_float');
+  const bloom=hdr&&tier>=2;
+  // Half-float rendering and multisampling have separate device limits.
+  const gl=renderer.getContext();
+  const msaa=tier>=2&&gl.getInternalformatParameter(gl.RENDERBUFFER,hdr?gl.RGBA16F:gl.SRGB8_ALPHA8,gl.SAMPLES)?.some(n=>n>=2);
+  const frame=new T.WebGLRenderTarget(1,1,{depthTexture:new T.DepthTexture(1,1),
+    type:hdr?T.HalfFloatType:T.UnsignedByteType,samples:msaa?2:0});
+  if(!hdr)frame.texture.colorSpace=T.SRGBColorSpace;
   const screen=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,0,1);
   const size=new T.Vector2();
+  const vertexShader=`
+    varying vec2 coord;
+    void main(){coord=uv; gl_Position=vec4(position.xy,0.,1.);}
+  `;
+  // Extract light above diffuse snow white at quarter resolution. Blurring
+  // only the excess keeps the piste texture sharp and dark goggles dark.
+  const glow=bloom?new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,depthBuffer:false}):null;
+  const highlights=new T.Scene();
   const uniforms={
-    colorMap:{value:frame.texture},depthMap:{value:frame.depthTexture},
+    colorMap:{value:frame.texture},glowMap:{value:glow?.texture},pixel:{value:new T.Vector2()},depthMap:{value:frame.depthTexture},
     clip:{value:new T.Vector2()},shutter:{value:0},focus:{value:new T.Vector2()},
-    projection:{value:new T.Vector2()},sun:{value:new T.Vector3()},helmet:{value:false}
+    projection:{value:new T.Vector2()},sun:{value:new T.Vector3()},helmet:{value:false},storm:{value:false}
   };
   const shader=new T.ShaderMaterial({
-    uniforms,depthTest:false,depthWrite:false,defines:phone?{}:{CONTACT:1},
-    vertexShader:`
-      varying vec2 coord;
-      void main(){coord=uv; gl_Position=vec4(position.xy,0.,1.);}
-    `,
+    uniforms,depthTest:false,depthWrite:false,vertexShader,
+    defines:{...(tier>0?{CONTACT:1}:{}),...(bloom?{BLOOM:1}:{})},
     fragmentShader:`
       varying vec2 coord;
-      uniform sampler2D colorMap, depthMap;
+      uniform sampler2D colorMap, depthMap, glowMap;
+      uniform vec2 pixel;
       uniform vec2 clip, focus, projection;
       uniform vec3 sun;
       uniform float shutter;
-      uniform bool helmet;
+      uniform bool helmet,storm;
       float distanceAt(vec2 uv){
         float z=texture2D(depthMap,uv).r;
         return 1./mix(clip.x,clip.y,z);
@@ -89,11 +101,31 @@ export function speedPass(renderer,light,phone){
           }
           color.rgb+=vec3(1.,.55,.22)*air*halo*halo*.025;
         }
-        // Gentle contrast through the midtones and optical falloff at
-        // the corners. The HUD is drawn separately and stays crisp.
+        #ifdef BLOOM
+          vec2 offset=vec2(4.5,1.5)*pixel;
+          vec3 haloLight=texture2D(glowMap,coord).rgb*2.;
+          haloLight+=texture2D(glowMap,coord+offset).rgb+texture2D(glowMap,coord-offset).rgb;
+          offset=vec2(-1.5,4.5)*pixel;
+          haloLight+=texture2D(glowMap,coord+offset).rgb+texture2D(glowMap,coord-offset).rgb;
+          color.rgb+=haloLight*.023;
+        #endif
+        // Visibility drops through successive layers of airborne crystals.
+        if(storm){
+          float mist=1.-exp(-.0017*depth);
+          vec3 diffuse=vec3(.54,.65,.79)+.13*max(0.,coord.y-.36);
+          color.rgb=mix(color.rgb,diffuse,mist*.91);
+        }
         vec2 lens=coord-.5;
-        color.rgb*=1.-.52*dot(lens,lens);
-        color.rgb=mix(color.rgb,smoothstep(vec3(0.),vec3(1.),color.rgb),.2);
+        color.rgb*=1.-.42*dot(lens,lens);
+        // Keep low-light blacks, then compress the shoulder in linear
+        // light, after glare and reflections, just before display conversion.
+        vec3 radiance=max(color.rgb,vec3(0.));
+        radiance*=1.14-.27*exp(-9.*radiance);
+        vec3 excess=max(radiance-.54,vec3(0.));
+        color.rgb=radiance-excess+.46*(1.-exp(-excess/.46));
+        float luma=dot(color.rgb,vec3(.2126,.7152,.0722));
+        color.rgb=mix(vec3(luma),color.rgb,1.065);
+        color.rgb+=vec3(.001,.002,.004)*(1.-smoothstep(.0,.09,luma));
         if(helmet){
           // A lightly amber lens with a cool reflected sky at grazing angles.
           // Leave the middle neutral so piste colours remain easy to read.
@@ -111,18 +143,50 @@ export function speedPass(renderer,light,phone){
   });
   const quad=new T.Mesh(new T.PlaneGeometry(2,2),shader);
   quad.frustumCulled=false;screen.add(quad);
+  if(bloom){
+    const material=new T.ShaderMaterial({
+      vertexShader,uniforms:{colorMap:uniforms.colorMap,pixel:uniforms.pixel},
+      depthTest:false,depthWrite:false,
+      fragmentShader:`
+        varying vec2 coord;
+        uniform vec2 pixel;
+        uniform sampler2D colorMap;
+        vec3 bright(vec2 at){
+          vec3 c=texture2D(colorMap,at).rgb;
+          return min(vec3(3.),c*smoothstep(.90,1.72,dot(c,vec3(.21,.72,.07))));
+        }
+        void main(){
+          vec3 light=vec3(0.);
+          for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
+            light+=bright(coord+pixel*vec2(float(i),float(j))*2.);
+          }
+          gl_FragColor=vec4(light/9.,1.);
+        }`
+    });
+    highlights.add(new T.Mesh(quad.geometry,material));
+  }
   return {
     frame,
-    compile(){renderer.compile(screen,camera);},
-    render(scene,eye,pace,turn,helmet=false){
+    compile(){
+      renderer.compile(screen,camera);
+      if(bloom)renderer.compile(highlights,camera);
+    },
+    render(scene,eye,pace,turn,helmet=false,storm=false){
       renderer.getDrawingBufferSize(size);
       frame.setSize(size.x,size.y);
       uniforms.shutter.value=.31*pace;
       uniforms.helmet.value=helmet;
+      uniforms.storm.value=storm;
       uniforms.clip.value.set(1/eye.near,1/eye.far);
       uniforms.focus.value.set(.5+.06*turn,.58);
       renderer.setRenderTarget(frame);
       renderer.render(scene,eye);
+      if(bloom){
+        uniforms.pixel.value.set(1/size.x,1/size.y);
+        glow.setSize(Math.ceil(size.x/4),Math.ceil(size.y/4));
+        renderer.setRenderTarget(glow);
+        renderer.render(highlights,camera);
+      }
       renderer.setRenderTarget(null);
       const projection=eye.projectionMatrix.elements;
       uniforms.projection.value.set(.5*projection[0],.5*projection[5]);
@@ -133,6 +197,6 @@ export function speedPass(renderer,light,phone){
       }
       renderer.render(screen,camera);
     },
-    dispose(){frame.dispose();quad.geometry.dispose();shader.dispose();}
+    dispose(){glow?.dispose();highlights.children[0]?.material.dispose();frame.dispose();quad.geometry.dispose();shader.dispose();}
   };
 }

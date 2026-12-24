@@ -2,7 +2,7 @@ import * as T from './vendor/three.module.js';
 import { landscapeModels, footprintGeometry } from './scenery.js';
 import { randomSeed } from './course.js';
 import { kit, model } from './kit.js';
-import { facadeGeometry, facadeSite } from './facade.js';
+import { facadeGeometry, facadeSite, villageMaterial } from './facade.js';
 import { addLandmarks, forecourt } from './landmarks.js';
 
 // Phones and tablets keep the shorter view; desktops see about a third further.
@@ -88,17 +88,66 @@ export function obstacleTop(p,x,z) {
 // Crags are drawn squashed or stretched; everything else at its model height.
 const stretch=p=>p.kind==='crag'?.55+.38*Math.sin(p.x*3.71+p.z):1;
 
+// The far rock GLBs are flat-shaded and have no UVs. Share a little of
+// each ridge normal with adjacent faces, then project the same fractured
+// schist as the terrain. Preserve the baked snow load on the upper ledges.
+function rockFace(name,material){
+  const geometry=kit.meshes[name+'_lod2'].geometry.clone();
+  geometry.userData={};
+  const {position,normal}=geometry.attributes, joined=new Map(), p=new T.Vector3(), n=new T.Vector3();
+  const sums=[];
+  for(let i=0;i<position.count;i++){
+    const key=p.fromBufferAttribute(position,i).toArray().join(',');
+    if(!joined.has(key))joined.set(key,new T.Vector3());
+    sums.push(joined.get(key).add(n.fromBufferAttribute(normal,i)));
+  }
+  for(let i=0;i<position.count;i++){
+    n.fromBufferAttribute(normal,i).lerp(sums[i].normalize(),.64).normalize();
+    normal.setXYZ(i,n.x,n.y,n.z);
+  }
+  return {geometry,material};
+}
+
+function rockMaterial(){
+  const material=new T.MeshLambertMaterial({vertexColors:true});
+  material.onBeforeCompile=shader=>{
+    shader.uniforms.cliff={value:kit.maps.cliff_color};
+    shader.uniforms.relief={value:kit.maps.cliff_normal};
+    const seam='varying vec3 ledge; varying float cover;\n';
+    shader.vertexShader=seam+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
+      ledge=(instanceMatrix*vec4(position,1.)).xyz;
+      cover=color.r;
+      #ifdef USE_INSTANCING_COLOR
+        vColor.xyz=instanceColor.xyz;
+      #else
+        vColor.xyz=vec3(1.);
+      #endif`);
+    shader.fragmentShader=seam+'uniform sampler2D cliff,relief;\n'+shader.fragmentShader
+      .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+        vec2 face=vec2(ledge.x*.76+ledge.z*.65,-ledge.y+.21*ledge.x-.14*ledge.z)/14.;
+        vec3 stone=texture2D(cliff,face).rgb;
+        vec2 split=texture2D(relief,face).xy-.5;
+        float cap=smoothstep(.42,.75,cover+split.y*.64+.59*(stone.r-.12));
+        diffuseColor.rgb*=mix(stone*vec3(.69,.78,.9),vec3(.7,.82,.96),cap);
+        normal=normalize(normal+mat3(viewMatrix)*vec3(split.x*.76,split.y,split.x*.65)*(1.-.84*cap));
+      `);
+  };
+  return material;
+}
+
 // Every kind has one or more looks, each with a near, middle and far model.
 function makeLooks(models,material) {
   const looks={};
   for(const [kind,levels] of Object.entries(landscapeModels(models)))
     looks[kind]=[levels.map(geometry=>({geometry,material}))];
   if(!kit.ready) return looks;
+  const rock=rockMaterial();
   const levels=(name,far)=>[model(name),model(name+'_lod1'),far||model(name+'_lod2')];
   const chalet=looks.chalet[0][2], block=looks.residence[0][2];
   return {
     pine:[levels('pine')], fir:[levels('fir'),levels('sapling',model('fir_lod2'))],
-    rock:['rock_a','rock_b','rock_c'].map(n=>levels(n)), crag:['crag_a','crag_b'].map(n=>levels(n)),
+    rock:['rock_a','rock_b','rock_c'].map(n=>levels(n,rockFace(n,rock))),
+    crag:['crag_a','crag_b'].map(n=>levels(n,rockFace(n,rock))),
     chalet:[levels('chalet',chalet)], residence:[levels('residence',block),levels('hotel',block)],
   };
 }
@@ -113,12 +162,65 @@ export function snowShade(light){
   const map=new T.DataTexture(pixels,size,size,T.RedFormat);
   map.magFilter=map.minFilter=T.LinearFilter;
   const length=Math.hypot(light.x,light.z), u=-light.x/length, v=-light.z/length;
+  // Sweep each wall in the direction opposite the sun. Rasterizing
+  // individual parallelograms retains inner courtyards and recessed wings.
+  function project(h,sunlight){
+    const reach=Math.min(65,h.height*length/light.y);
+    const dx=u*reach,dz=v*reach;
+    let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
+    for(const [x,z] of h.rings[0]){
+      x0=Math.min(x0,x);x1=Math.max(x1,x);
+      z0=Math.min(z0,z);z1=Math.max(z1,z);
+    }
+    x0=Math.floor(x0+Math.min(0,dx)-4);z0=Math.floor(z0+Math.min(0,dz)-4);
+    const w=Math.ceil(x1+Math.max(0,dx)+4)-x0,d=Math.ceil(z1+Math.max(0,dz)+4)-z0;
+    const mask=new Uint8Array(w*d);
+    for(const ring of h.rings)for(let k=0;k<ring.length;k++){
+      const [x,z]=ring[k],[a,b]=ring[(k+1)%ring.length];
+      const ex=a-x,ez=b-z,len=Math.hypot(ex,ez);
+      if(len<.1)continue;
+      const nx=ex/len,nz=ez/len;
+      const cx=x+.5*ex-x0-.5,cz=z+.5*ez-z0-.5;
+      const left=Math.max(0,Math.floor(cx-Math.abs(ex)*.5+Math.min(0,dx)-4));
+      const right=Math.min(w-1,cx+Math.abs(ex)*.5+Math.max(0,dx)+4);
+      const top=Math.max(0,Math.floor(cz-Math.abs(ez)*.5+Math.min(0,dz)-4));
+      const bottom=Math.min(d-1,cz+Math.abs(ez)*.5+Math.max(0,dz)+4);
+      const across=Math.abs(nx*dz-nz*dx)*.5, width=Math.abs(u*ez-v*ex)*.5;
+      for(let j=top;j<=bottom;j++)for(let i=left;i<=right;i++){
+        const px=i-cx,pz=j-cz;
+        const side=Math.abs(px*nz-pz*nx),end=Math.max(0,Math.abs(px*nx+pz*nz)-len*.5);
+        const contact=Math.max(0,1-(side*side+end*end)/16);
+        const edge=Math.max(Math.abs((px-dx*.5)*nz-(pz-dz*.5)*nx)-across,
+          Math.abs(px*v-pz*u)-width);
+        const cast=sunlight*Math.max(0,Math.min(1,.5-edge*.23))*.83;
+        const p=i+w*j;
+        mask[p]=Math.max(mask[p],255*Math.max(contact,cast));
+      }
+    }
+    return {x0,z0,w,d,mask,sunlight};
+  }
+  // Static sun, static walls. Cache only the previous neighbourhood,
+  // then copy the overlapping stamps as the 512 m map scrolls.
+  let previous,current=new Map();
   return {
     map,origin,
     clear(x,z){
+      previous=current;current=new Map();
       pixels.fill(0);
       origin.set(Math.floor(x)-size/2,Math.floor(z)-size/2);
       map.needsUpdate=true;
+    },
+    building(h,sunlight){
+      let cached=previous.get(h);
+      if(!cached||cached.sunlight!==sunlight)cached=project(h,sunlight);
+      current.set(h,cached);
+      const {x0,z0,w,d,mask}=cached;
+      const x=x0-origin.x,z=z0-origin.y;
+      const start=Math.max(0,-x),end=Math.min(w,size-x),last=Math.min(d,size-z);
+      for(let j=Math.max(0,-z);j<last;j++){
+        const row=(j+z)*size+x,src=j*w;
+        for(let i=start;i<end;i++)pixels[row+i]=Math.max(pixels[row+i],mask[src+i]);
+      }
     },
     stamp(p,d){
       const tree=p.kind==='pine'||p.kind==='fir';
@@ -141,6 +243,7 @@ export function snowShade(light){
 
 export function createLandscape(world,scene,models,shade,shadeAt) {
   const material=new T.MeshLambertMaterial({vertexColors:true});
+  const buildings=kit.ready?villageMaterial(kit.materials.Buildings,world.forest):null;
   const batches={}, matrix=new T.Matrix4();
   const budgets=phone?{pine:[140,860,3500],fir:[182,1120,4400],rock:[110,390,310],
     crag:[96,420,2100],chalet:[110,640,2400],residence:[60,420,1800]}:
@@ -151,7 +254,8 @@ export function createLandscape(world,scene,models,shade,shadeAt) {
   const shrink=kit.ready?{pine:.3,fir:.3}:{};
   for(const [kind,looks] of Object.entries(makeLooks(models,material))) {
     batches[kind]=looks.map(levels=>levels.map(({geometry,material},lod)=>{
-      const mesh=new T.InstancedMesh(geometry,material,budgets[kind][lod]);
+      const surface=material===kit.materials.Buildings?buildings:material;
+      const mesh=new T.InstancedMesh(geometry,surface,budgets[kind][lod]);
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.frustumCulled=false;
       mesh.castShadow=mesh.receiveShadow=lod===0;
@@ -165,7 +269,9 @@ export function createLandscape(world,scene,models,shade,shadeAt) {
   const custom=addLandmarks(world,scene);
   for(const house of world.houses){
     if(custom.has(house))continue;
-    if(!house.detailed){simple.push(house);continue;}
+    // A tall block needs its own storeys. Scaling a chalet up to the
+    // surveyed height stretches dormers and chimneys several floors high.
+    if(!house.detailed&&(!kit.ready||house.height<22)){simple.push(house);continue;}
     const block=kit.ready?200:400;
     const key=Math.floor(house.x/block)+512*Math.floor(house.z/block);
     if(!neighbourhoods.has(key))neighbourhoods.set(key,[]);
@@ -174,7 +280,7 @@ export function createLandscape(world,scene,models,shade,shadeAt) {
   const villages=[];
   for(const houses of neighbourhoods.values()){
     if(kit.ready){
-      const far=new T.Mesh(facadeGeometry(world,houses,true),kit.materials.Buildings);
+      const far=new T.Mesh(facadeGeometry(world,houses,true,shadeAt),buildings);
       scene.add(far);
       villages.push({houses,far,near:null});
       continue;
@@ -185,7 +291,7 @@ export function createLandscape(world,scene,models,shade,shadeAt) {
   }
   // Balconies, shutters and rounded snow only exist near the rider.
   function finish(v) {
-    v.near=new T.Mesh(v.site.done(),kit.materials.Buildings);
+    v.near=new T.Mesh(v.site.done(),buildings);
     v.site=null;
     v.near.castShadow=v.near.receiveShadow=true;
     scene.add(v.near);
@@ -211,7 +317,7 @@ export function createLandscape(world,scene,models,shade,shadeAt) {
     }
   }
   function construct(v) {
-    v.site ||= Object.assign(facadeSite(world),{next:0});
+    v.site ||= Object.assign(facadeSite(world,false,shadeAt),{next:0});
     v.site.add(v.houses[v.site.next++]);
     if(v.site.next<v.houses.length) return false;
     finish(v);
@@ -251,6 +357,10 @@ export function createLandscape(world,scene,models,shade,shadeAt) {
     shade.clear(x,z);
     for(const mesh of meshes) mesh.count=0;
     dress(x,z,jumped);
+    for(const h of world.houses){
+      if(Math.abs(x-h.x)>315+h.radius||Math.abs(z-h.z)>315+h.radius)continue;
+      shade.building(h,1-shadeAt(h.x,h.z,world.ground(h.x,h.z)+h.height));
+    }
 
     for(const house of simple){
       const {x:a,z:b,c,s,w,d,height}=house;
@@ -264,7 +374,11 @@ export function createLandscape(world,scene,models,shade,shadeAt) {
       if(lod===3)continue;
       const mesh=levels[lod];
       const sx=w/(block?12:4.8),sy=height/(block?15:6.6),sz=d/(block?7:3.6);
-      matrix.set(c*sx,0,s*sz,a, 0,sy,0,world.ground(a,b), -s*sx,0,c*sz,b, 0,0,0,1);
+      const y=world.ground(a,b);
+      const bottom=shadeAt(a,b,y),top=shadeAt(a,b,y+height);
+      if(mesh.material===buildings)mesh.setColorAt(mesh.count,tint.setRGB(bottom,top,vary(b,a)));
+      else mesh.setColorAt(mesh.count,tint.setRGB(1-.72*bottom,1-.56*bottom,1-.26*bottom));
+      matrix.set(c*sx,0,s*sz,a, 0,sy,0,y, -s*sx,0,c*sz,b, 0,0,0,1);
       mesh.setMatrixAt(mesh.count++,matrix);
     }
 

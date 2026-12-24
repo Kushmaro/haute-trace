@@ -7,6 +7,8 @@ import { FreeRide, loadResort, resorts, areaAt, areaStart, liftName } from './re
 import { inTunnel, liftKind } from './lifts.js';
 import { mountAtlas, drawRadar, colors } from './atlas.js';
 import { makeCourse, Run, trails } from './course.js';
+import { loadAlps } from './horizon.js';
+import { graphics } from './graphics.js';
 import { loadKit } from './kit.js';
 import { trailMap } from './map.js';
 import { MountainAudio } from './audio.js';
@@ -15,7 +17,7 @@ import { maxRiders } from './traffic.js';
 import { LOOKS, outfit, cleanLook } from './rider.js';
 import { record, playback } from './ghost.js';
 import { Crew, roomCode, cleanCode, cleanName, inviteLink, placeOf, SHOUTS } from './net.js';
-import { partyLevel } from './venues.js';
+import { terraceMix } from './venues.js';
 import { snowAt } from './snow-conditions.js';
 import { Race, raceId, finishOptions, slot, raceTime, ordinal, resumable, COUNTDOWN, ME } from './race.js';
 
@@ -29,7 +31,7 @@ function loading(text,part){
   bar.setAttribute('aria-valuenow',Math.round(part*100));
 }
 // The models arrive with the map. Without them the built-in shapes still work.
-const loadRide=async id=>(await Promise.all([loadResort(id),loadKit()]))[0];
+const loadRide=async id=>(await Promise.all([loadResort(id),loadKit(),loadAlps()]))[0];
 const panel = $('panel');
 const keys = new Set(), pads={Trick:'',Grab:'',Grind:''};
 const touch = [...document.querySelectorAll('#touch button')];
@@ -46,6 +48,7 @@ function save() {
   try { localStorage.setItem('haute-trace',JSON.stringify(prefs)); } catch {}
 }
 
+if(!Object.hasOwn(graphics,prefs.quality))prefs.quality='auto';
 let index=prefs.index??0, board=!!prefs.board, course;
 let run, view, mode=0, state='home', previous=0, countdown=0, noticeUntil=0, back;
 let samples, best;
@@ -64,7 +67,7 @@ function applySnow(r){
   r.snow=snowAt(r);
 }
 // Fetch the models and the chosen resort while the main menu is up.
-Promise.allSettled([loadKit(part=>loading(part<1?'Loading riders and scenery…':'Loading '+resorts[resortId].name+'…',part*.7)),loadResort(resortId)])
+Promise.allSettled([loadKit(part=>loading(part<1?'Loading riders and scenery…':'Loading '+resorts[resortId].name+'…',part*.7)),loadResort(resortId),loadAlps()])
   .then(()=>{if(state==='home'&&!$('start').disabled)loading('',1);});
 const paused=()=>state==='paused';
 const active=()=>state==='countdown'||state==='riding';
@@ -144,6 +147,7 @@ function mapCredits(id){
     <a href="https://openskimap.org/" target="_blank" rel="noopener">OpenSkiMap.org</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL),
     <a href="https://skimap.org/" target="_blank" rel="noopener">Skimap.org</a>, <a href="https://whosonfirst.org/" target="_blank" rel="noopener">Who’s On First</a>, © <a href="https://mapterhorn.com/" target="_blank" rel="noopener">Mapterhorn</a> ·
     Terrain © <a href="https://www.data.gouv.fr/datasets/rge-alti-r" target="_blank" rel="noopener">IGN RGE ALTI®</a> ·
+    <a href="./data/alps.txt" target="_blank" rel="noopener">Copernicus terrain credits</a> ·
     Buildings and lakes © <a href="https://www.data.gouv.fr/datasets/bd-topo-r" target="_blank" rel="noopener">IGN BD TOPO®</a> ·
     Download <a href="./data/tignes.json" download>Tignes – Val d’Isère</a> / <a href="./data/les-arcs.json" download>Les Arcs</a> data.
     For gameplay only. Routes, signs and elevation are approximate. SIM numbers are game markers only.</div>`;
@@ -241,7 +245,8 @@ function hints(standing,available){
     run.time<40?k('←','→')+' Turn'+k('V')+' Hold to carve'+k('Shift')+' '+shiftName()+k('↓')+' Brake':
     k('←','→')+' Carve'+k('↓')+' Brake'+k('Space')+' Jump'+k('Esc')+' Menu';
   if(html!==hintHtml){hintHtml=html;$('hints').innerHTML=html;}
-  $('hints').style.opacity=run.time<45||standing||available||!run.piste?1:.7;
+  const contextual=standing||available||run.crash||run.piste?.features||!run.piste;
+  $('hints').style.opacity=contextual||run.time<5||run.time>=14&&run.time<19?1:0;
 }
 
 // First rides: short tips, one at a time, each shown once (Show the tips again resets them).
@@ -800,6 +805,10 @@ $('settings').onclick=settings;
 function settings(){
   const leave=paused()?pauseMenu:dismiss;
   modal('Settings',`<div class="snow-choice">
+    <label for="quality">Graphics</label>
+    <select id="quality" aria-describedby="graphics-note">${Object.entries(graphics).map(([id,name])=>'<option value="'+id+'">'+name+'</option>').join('')}</select>
+    <p id="graphics-note">Auto adjusts resolution as you ride. Ultra prioritizes fine detail and extends the shadow range.</p>
+    </div><div class="snow-choice">
     <label for="conditions">Free Ride snow</label>
     <select id="conditions" aria-describedby="snow-note">${conditions.map((name,i)=>'<option value="'+i+'">'+name+'</option>').join('')}</select>
     <p id="snow-note"></p>
@@ -810,6 +819,14 @@ function settings(){
     <p id="rider-hint">Up to this many skiers and snowboarders share nearby pistes in Free Ride. Friends are counted separately.</p>
     </div>`+action('done','Done'),leave);
   const slider=$('riders'), output=$('rider-count');
+  const quality=$('quality');
+  quality.value=prefs.quality;
+  quality.onchange=()=>{
+    prefs.quality=quality.value;
+    view?.setGraphics(quality.value);
+    if(paused())view.draw(run,0,mode);
+    save();
+  };
   const snow=$('conditions');
   const describe=()=>$('snow-note').textContent=[
     'Crisp corduroy, reliable edges and powder beyond the piste.',
@@ -820,7 +837,10 @@ function settings(){
   describe();
   snow.onchange=()=>{
     snowSession=prefs.snow=+snow.value;
-    if(paused()&&run.free)applySnow(run);
+    if(paused()&&run.free){
+      applySnow(run);
+      view.draw(run,0,mode);
+    }
     describe();save();
   };
   output.value=riderCount||'Off';
@@ -858,7 +878,7 @@ function home(){
   view?.dispose();
 }
 function openView(){
-  try { view??=new View($('game'),$('sky')); }
+  try { view??=new View($('game'),$('sky'),prefs.quality); }
   catch { modal('Graphics unavailable','<p>Enable WebGL 2 and hardware acceleration in your browser, then reload to ride.</p>',dismiss); }
   return !!view;
 }
@@ -879,6 +899,9 @@ function start(selected,feature) {
   view.dress(board,outfit(board,myLook()));
   run=newRun(course,feature);
   practice=new Practice();
+  tipUntil=0;
+  $('coach').hidden=true;
+  $('hints').style.opacity='';
   samples=[];
   best=!run.free && prefs[recordKey(index,board)]?.samples;
   if(run.free){
@@ -1266,7 +1289,8 @@ function frame(now) {
       helmet:mode===1,edge:run.edge,gait:run.gait,stride:run.stride,cadence:run.cadence,slip:run.slip,butter:run.butter,
       grind:run.rail?.f.kind||'',slide:run.slide,balance:run.balance,
       firm:run.snow?.firm,loose:run.snow?.loose,
-      party:run.free?partyLevel(course,run.x,run.z):0});
+      ...(run.free?terraceMix(course,run.x,run.z,-view.camera.rotation.y):{}),
+      glance:mode===1?view.look?.yaw:0});
     if(!run.free)record(samples,run);
     hud();
   }
@@ -1275,6 +1299,7 @@ function frame(now) {
   raceHud();
   const ghost=best && !prefs.hideGhost && playback(best,run.time,course);
   view.look=lookAround.update(dt,controller?.glance);
+  view.adapt(dt);
   view.draw(run,dt,mode,ghost);
   funSlope(view.fun?.(run,dt));
   edges();

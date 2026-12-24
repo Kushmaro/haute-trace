@@ -13,15 +13,66 @@ const white=[1,1,1], shadow=[.55,.5,.48], tones=[[.95,.95,.95],[1,.93,.84],[.87,
 const village=[[1,.61,.22],[.74,.34,.19],[.59,.66,.47],[.98,.83,.62]];
 const shutters=[[.62,.10,.07],[.13,.30,.20],[.20,.33,.50]];
 
-function builder(){
-  const position=[],normal=[],uv=[],color=[],index=[];
+// The modelled villages and measured facades use the same atlas. Only the
+// glass in occupied bays emits light. Window bars and snowy sills stay dark.
+export function villageMaterial(source,evening){
+  const material=source.clone();
+  material.userData={shared:true};
+  material.onBeforeCompile=shader=>{
+    shader.uniforms.roomLight={value:evening?1.18:.21};
+    shader.vertexShader=`
+      varying float shadow;
+      #ifndef USE_INSTANCING
+        attribute float ridge;
+      #endif
+    `+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
+      #ifdef USE_INSTANCING
+        shadow=0.;
+        #ifdef USE_INSTANCING_COLOR
+          // Red and green hold the amount of shade at the base and roof.
+          shadow=mix(instanceColor.r,instanceColor.g,smoothstep(.0,13.,position.y));
+          float timber=instanceColor.b;
+          vColor.rgb=color.rgb*mix(vec3(.64,.74,.85),vec3(.99,.88,.76),timber);
+          vColor.rgb*=mix(vec3(.45,.55,.68),vec3(1.),smoothstep(-.4,2.,position.y));
+        #endif
+      #else
+        shadow=ridge;
+      #endif`);
+    shader.fragmentShader='varying float shadow; uniform float roomLight;\n'+shader.fragmentShader
+      .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+        vec2 cell=vec2(vMapUv.x,1.-vMapUv.y)*4.;
+        float panel=floor(cell.x)+4.*floor(cell.y);
+        bool windowPane=panel==6.||panel==7.||panel==8.||panel==9.||panel==13.;
+        if(windowPane){
+          float glass=smoothstep(.06,.3,max(sampledDiffuseColor.b,sampledDiffuseColor.r));
+          roughnessFactor=mix(roughnessFactor,.24,glass);
+          if(panel==6.||panel==8.||panel==13.){
+            float warm=smoothstep(.07,.41,sampledDiffuseColor.r-sampledDiffuseColor.b);
+            totalEmissiveRadiance+=vec3(1.,.51,.19)*roomLight*warm*glass;
+          }
+        }`)
+      .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+        reflectedLight.directDiffuse*=1.-shadow;
+        reflectedLight.directSpecular*=1.-shadow;`);
+  };
+  return material;
+}
+
+function builder(shadeAt){
+  const position=[],normal=[],uv=[],color=[],index=[],ridge=[];
+  // Bake ridge cover as each building is assembled over several frames.
+  // A sunlit roof can emerge while the stone base is still in shade.
+  function vertex(x,y,z){
+    position.push(x,y,z);
+    if(shadeAt)ridge.push(round(shadeAt(x,z,y)*255));
+  }
   let n=0;
   const cell=(tile,u,v)=>uv.push((tile%4)/4+.0012+.2476*u,1-(floor(tile/4)/4+.0012+.2476*v));
   // The rectangle o + aU + bV, facing U x V. `top` darkens the upper edge under an eave.
   function quad(o,U,V,tile,tint=white,w=1,h=1,top=1,from=0){
     const x=U[1]*V[2]-U[2]*V[1],y=U[2]*V[0]-U[0]*V[2],z=U[0]*V[1]-U[1]*V[0],l=hypot(x,y,z)||1;
     for(const [a,b] of [[0,0],[1,0],[1,1],[0,1]]){
-      position.push(o[0]+U[0]*a+V[0]*b,o[1]+U[1]*a+V[1]*b,o[2]+U[2]*a+V[2]*b);
+      vertex(o[0]+U[0]*a+V[0]*b,o[1]+U[1]*a+V[1]*b,o[2]+U[2]*a+V[2]*b);
       normal.push(x/l,y/l,z/l);
       cell(tile,from+a*w,b*h);
       const k=b?top:1;
@@ -46,7 +97,7 @@ function builder(){
     }
     P.forEach((p,k)=>{
       const l=hypot(sum[k*3],sum[k*3+1],sum[k*3+2])||1;
-      position.push(...p);
+      vertex(...p);
       normal.push(sum[k*3]/l,sum[k*3+1]/l,sum[k*3+2]/l);
       cell(SNOW,.5+.4*Math.sin(p[0]*.35),.5+.4*Math.sin(p[2]*.35));
       color.push(1,1,1);
@@ -60,6 +111,7 @@ function builder(){
     geometry.setAttribute('normal',pack(normal,Int8Array,3,127));
     geometry.setAttribute('uv',pack(uv,Uint16Array,2,65535));
     geometry.setAttribute('color',pack(color,Uint8Array,3,255));
+    if(shadeAt)geometry.setAttribute('ridge',new T.Uint8BufferAttribute(ridge,1,true));
     geometry.setIndex(index);
     return geometry;
   }
@@ -152,20 +204,21 @@ function roof(kit,ring,top,seed,far){
   kit.blanket(rings,cap);
 }
 
-export function facadeGeometry(world,houses,far=false){
-  const site=facadeSite(world,far);
+export function facadeGeometry(world,houses,far=false,shadeAt){
+  const site=facadeSite(world,far,shadeAt);
   for(const h of houses)site.add(h);
   return site.done();
 }
 
 // Add one building at a time, so the game can spread a village over many frames.
-export function facadeSite(world,far=false){
-  const kit=builder();
+export function facadeSite(world,far=false,shadeAt){
+  const kit=builder(shadeAt);
   function add(h){
     const seed=abs(floor(h.x*7+h.z*13)), random=randomSeed(seed), shutter=shutters[seed%3];
     const arc=world.id==='les-arcs'&&h.x>1250&&h.x<1430&&h.z>-1030&&h.z<-700;
     const hotel=world.id==='les-arcs'&&oursons(h);
     const tone=arc?village[h.x===1397.6?0:seed%village.length]:tones[seed%3];
+    const wood=[[.57,.65,.72],[.86,.79,.71],[.77,.68,.59],[.62,.52,.45]][seed%4];
     const rings=h.rings.map((ring,k)=>{
       const open=ring.filter(([x,z],i)=>i<ring.length-1||x!==ring[0][0]||z!==ring[0][1]);
       return (area(open)>0)===(k===0)?open.slice().reverse():open;
@@ -180,9 +233,9 @@ export function facadeSite(world,far=false){
       const above=floors.filter(y=>y>=high-.9);
       const stone=min(top-3,(above.length?min(...above):floors[0])+3);
       const plaster=hotel?stone:top-stone>5.5?stone+3*max(1,round((top-stone)/3*.45)):stone;
-      w.cover(base,stone,STONE,white);
+      w.cover(base,stone,STONE,[.63,.69,.76],.68);
       w.cover(stone,plaster,PLASTER,tone);
-      w.cover(plaster,top,PLANK,white,.55);
+      w.cover(plaster,top,PLANK,wood,.38);
       if(L<2.2)continue;
       w.bar(0,L,stone-.1,stone+.12,0,.14,BEAM,white);
       if(plaster>stone && !far)w.bar(0,L,plaster-.1,plaster+.1,0,.12,BEAM,white);
@@ -197,9 +250,18 @@ export function facadeSite(world,far=false){
       for(const y of floors){
         let doors=0;
         for(let j=0;j<bays;j++){
-          const x=L*(j+.5)/bays, lit=random()<.36, [px,,pz]=w.p(x,0,.5), snow=world.ground(px,pz);
+          const x=L*(j+.5)/bays, lit=random()<(world.forest?.39:.18), [px,,pz]=w.p(x,0,.5), snow=world.ground(px,pz);
           if(y<snow-.75)continue;
-          const open=(l,t,width,tile)=>w.panel(x-width/2,x+width/2,l,t,.03,tile,white,.8);
+          const open=(l,t,width,tile)=>{
+            const a=x-width/2,b=x+width/2;
+            if(!far&&(tile===WINDOW||tile===DARK_WINDOW)){
+              // Recessed timber trim and a projecting snow-capped sill.
+              w.panel(a-.09,b+.09,l-.06,t+.1,.018,BEAM,shadow);
+              w.bar(a-.15,b+.15,l-.09,l+.01,.03,.20,BEAM,white);
+              w.bar(a-.14,b+.14,l+.01,l+.075,.04,.19,SNOW,white);
+            }
+            w.panel(a,b,l,t,.03,tile,white,.73);
+          };
           if(y<stone-1){
             if(y<snow+2.2 && j%2)open(max(y,snow)+.15,max(y,snow)+2.35,2,SHOP);
             else open(y+.95,y+2.3,1.2,lit?WINDOW:DARK_WINDOW);
