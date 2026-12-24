@@ -1,0 +1,157 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Group, PerspectiveCamera, Vector3 } from '../dist/vendor/three.module.js';
+import { View } from '../dist/view.js';
+import { FreeRide } from '../dist/resort.js';
+
+// Exercise the real follow rig, including projection, without a WebGL context.
+function scene({aspect=1.6,reduced=false,ground=()=>2200}={}){
+  const start={points:[[0,0],[0,-500]]};
+  const course={start,ground,surface:ground,nearest:()=>null,area:()=>start,houseAt:()=>false,lifts:[],
+    clearDistance:(x,z,dx,dz,limit)=>limit};
+  const run=new FreeRide(course,true);
+  run.speed=15;
+  const camera=new PerspectiveCamera(57,aspect,.08,70000);
+  const view=Object.assign(Object.create(View.prototype),{camera,reduced,contact:{},mountain:{driftAt:()=>0},
+    graphics:{reset(){}},rider:{show(){}},noise:{userData:{elapsed:{}}},pass:{render(){}}});
+  view.reset();
+  function draw(mode=0,dt=1/60){
+    const {x,z,heading}=run;
+    const y=ground(x,z);
+    const sample=d=>ground(x+d*Math.sin(heading),z-d*Math.cos(heading));
+    view.follow(run,dt,mode,y,Math.atan((sample(10)-sample(-10))/20),heading);
+    camera.updateMatrixWorld();
+    return new Vector3(x,y+run.air+.8,z).project(camera);
+  }
+  return {run,camera,draw,view};
+}
+
+test('a jump from a deep drift follows the deck smoothly back into the snow',()=>{
+  const {run,view}=scene();
+  run.speed=18;
+  run.powder=true;
+  const mountain=Object.assign(()=>{},{driftAt:()=>.4,snowTopAt:()=>2200.48,shadeAt:()=>0});
+  Object.assign(view,{mountain, weather:{coating:{},sunlit:{}}, lightOffset:new Vector3(-64,34,-32),
+    pass:{adaptLight(){}}, pivot:new Group(), pose(){}, drawCrew(){},drawGate(){},spray(){},aimSun(){},follow(){}});
+  const draw=air=>{
+    run.air=air;
+    view.drawFree(run,1/60,0);
+    return view.pivot.position.y;
+  };
+  const start=draw(0);
+  assert.ok(Math.abs(draw(.02)-start)<.075,'takeoff');
+  for(let i=0;i<60;i++)draw(2);
+  const before=draw(.02),touch=draw(0);
+  assert.ok(Math.abs(touch-before)<.075,'touchdown');
+  assert.ok(Math.abs(touch-start)<.015,'same snow depth');
+});
+
+test('switch changes shoulders smoothly on landing, independent of trick rotation',()=>{
+  for(const goofy of [false,true])for(const aspect of [1.6,.46]){
+    const {run,camera,draw}=scene({aspect});
+    run.goofy=goofy;
+    const initial=draw().x,offset=camera.position.x;
+    assert.ok(Math.abs(offset)>.15);
+    for(let i=0;i<60;i++){
+      run.air=2*Math.sin(i*Math.PI/60);
+      run.spin=i/60;
+      assert.equal(Math.sign(draw().x),Math.sign(initial));
+    }
+    run.spin=run.air=0;
+    run.switchStance=true;
+    for(let i=0;i<90;i++){
+      const last=camera.rotation.y,person=draw();
+      assert.ok(Math.abs(camera.rotation.y-last)<.024);
+      assert.ok(Math.abs(person.x)<.3&&Math.abs(person.y)<.7);
+    }
+    assert.ok(Math.abs(camera.position.x+offset)<.04);
+  }
+});
+
+test('a fast rider sees the fall line beyond a crest before reaching it',()=>{
+  for(const mode of [0,1]){
+    const {run,camera,draw}=scene({ground:(x,z)=>2200+.5*Math.min(0,z+11)});
+    run.speed=0;
+    draw(mode);
+    const idle=camera.rotation.x;
+    run.speed=24;
+    for(let i=0;i<90;i++)draw(mode);
+    assert.ok(camera.rotation.x<idle-.035);
+  }
+});
+
+test('a steep descent keeps the ridge above the horizon and the board above the controls',()=>{
+  const {run,camera,draw}=scene({ground:(x,z)=>2200+.45*z});
+  run.speed=14;
+  draw();
+  const ridge=new Vector3(0,2300,-1000).project(camera);
+  const tail=new Vector3(0,2200+.45*.8,.8).project(camera);
+  assert.ok(ridge.y>.45&&ridge.y<.96);
+  assert.ok(tail.y>-.8);
+});
+
+test('a high speed carve over rollers keeps the rider in frame and the camera above the slope',()=>{
+  const ground=(x,z)=>2200+.36*z+.23*Math.sin(.53*z);
+  for(const aspect of [1.6,.46])for(const fps of [30,60,120]){
+    const {run,draw,camera}=scene({aspect,ground});
+    run.speed=32;
+    for(let i=0;i<4*fps;i++){
+      const last=camera.rotation.x;
+      run.edge=Math.cos(i/fps*3);
+      run.heading+=run.edge*.42/fps;
+      run.x+=Math.sin(run.heading)*30/fps;
+      run.z-=Math.cos(run.heading)*30/fps;
+      const body=draw(0,1/fps);
+      const {x,y,z}=camera.position;
+      assert.ok(y-ground(x,z)>.93);
+      assert.ok(Math.abs(body.x)<.45&&Math.abs(body.y)<.65);
+      if(i)assert.ok(Math.abs(camera.rotation.x-last)*fps<.95);
+    }
+  }
+});
+
+test('the chase camera absorbs a heavy landing without snapping its pitch at touchdown',()=>{
+  const {run,draw,camera}=scene();
+  draw();
+  run.launch(11,0);
+  let peak=0;
+  for(let i=0;i<180;i++){
+    const pitch=camera.rotation.x;
+    run.step(1/60,{});
+    const body=draw();
+    peak=Math.max(peak,run.air);
+    assert.ok(body.y>-.62&&body.y<.32);
+    assert.ok(Math.abs(camera.rotation.x-pitch)<.004);
+  }
+  assert.ok(peak>6);
+  assert.equal(run.landingGrade,'Heavy landing');
+  assert.equal(run.air,0);
+});
+
+test('releasing a building obstruction does not fling the camera back in one frame',()=>{
+  const {draw,run,camera}=scene();
+  draw();
+  const radius=()=>Math.hypot(camera.position.x,camera.position.z);
+  const full=radius(),clear=run.course.clearDistance;
+  run.course.clearDistance=()=>2.8;
+  draw();
+  assert.ok(radius()<=2.80001);
+  run.course.clearDistance=clear;
+  draw();
+  assert.ok(radius()>2.8&&radius()<3.15);
+  for(let i=0;i<60;i++)draw();
+  assert.ok(Math.abs(radius()-full)<.01);
+});
+
+test('reduced motion avoids shoulder sweeps, speed zoom and impact shake',()=>{
+  for(const mode of [0,1]){
+    const {draw,run,camera}=scene({reduced:true});
+    draw(mode);
+    const {fov}=camera,side=camera.position.x;
+    Object.assign(run,{speed:31,edge:1,switchStance:true,landing:1,impact:1});
+    for(let i=0;i<60;i++)draw(mode);
+    assert.equal(camera.fov,fov);
+    assert.equal(Math.abs(camera.rotation.z),0);
+    assert.equal(camera.position.x,side);
+  }
+});

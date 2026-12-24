@@ -1,6 +1,7 @@
 // Retarget the blended action and contact pose onto Blender's skinned riders.
 import * as T from './vendor/three.module.js';
 import { kit } from './kit.js';
+import { coatedMaterial } from './snow-coat.js';
 
 const V=()=>new T.Vector3(), Q=()=>new T.Quaternion();
 const sides=['L','R'];
@@ -257,7 +258,7 @@ function outfitMaterial(kind,look){
 
 const frozen=new Map();
 const identity=new T.Matrix4(), bounds=new T.Sphere(new T.Vector3(0,.8,0),2.3);
-export function createBody(board,look){
+export function createBody(board,look,weather){
   const kind=board?'rider_board':'rider_ski', bones={};
   const joints=board?[...kit.joints[kind],'pelvis']:kit.joints[kind];
   const skeleton=new T.Skeleton(joints.map(name=>{
@@ -265,7 +266,10 @@ export function createBody(board,look){
     bones[name]=bone.matrixWorld;
     return bone;
   }),joints.map(()=>identity));
-  const group=new T.Group(), rest=outfitMaterial(kind,look), materials=[jacketMaterial(kind,look.jacket),rest];
+  const group=new T.Group();
+  const materials=[jacketMaterial(kind,look.jacket),outfitMaterial(kind,look)];
+  if(weather)for(let i=0;i<materials.length;i++)materials[i]=coatedMaterial(materials[i],weather);
+  const rest=materials[1];
   const add=(geometry,material)=>{
     const mesh=new T.SkinnedMesh(geometry,material);
     mesh.bindMode=T.DetachedBindMode;

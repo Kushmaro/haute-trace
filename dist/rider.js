@@ -164,7 +164,7 @@ function span(mesh, from, to) {
 
 // `simple` riders are bare rigs for crowds. Others wear the sculpted body once
 // it has loaded, and the rig's own shapes stay hidden.
-export function createRider(board = false, jacket = 0xfa4124, {pants = navy, helmet = white, deck: tip = cyan, simple = false} = {}) {
+export function createRider(board = false, jacket = 0xfa4124, {pants = navy, helmet = white, deck: tip = cyan, simple = false} = {}, weather) {
   const sculpted = kit.ready && !simple;
   if(sculpted)simple = true;
   const group = new THREE.Group();
@@ -639,7 +639,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
   const rig = {torso,head,limbs,pelvis};
   if (!sculpted) return {group, pose, equipment, rig, lod(){},
     show(body,gear){ for(const part of group.children)part.visible=body||gear&&part!==torso; }};
-  const body = dress(rig,board,{jacket,pants,helmet,deck:tip});
+  const body = dress(rig,board,{jacket,pants,helmet,deck:tip},weather);
   for (const part of group.children) part.visible = false;
   group.add(body.group);
   body.update(rig);
@@ -689,12 +689,12 @@ export function jacketSleeves(group,jacket){
 }
 
 // Both sports were sculpted around the skier's resting stance.
-export function dress(rig,board,look) {
+export function dress(rig,board,look,weather) {
   if (!hasRest()) setRest(board ? createRider(false,look.jacket,{simple:true}).rig : rig);
   // The models already wear the default pants, helmet and deck.
   const picked = {jacket:look.jacket};
   for (const part of ['pants','helmet','deck']) if (look[part] !== LOOKS[part][0]) picked[part] = look[part];
-  return createBody(board,picked);
+  return createBody(board,picked,weather);
 }
 // A sculpted rider frozen in a chairlift seat, for drawing many at once.
 export function seatedRider(board,jacket,level) {

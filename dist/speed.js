@@ -39,7 +39,8 @@ export function speedPass(renderer,light,tier){
   const uniforms={
     colorMap:{value:frame.texture},glowMap:{value:glow?.texture},pixel:{value:new T.Vector2()},depthMap:{value:frame.depthTexture},
     clip:{value:new T.Vector2()},shutter:{value:0},focus:{value:new T.Vector2()},
-    projection:{value:new T.Vector2()},sun:{value:new T.Vector3()},helmet:{value:false},storm:{value:false}
+    projection:{value:new T.Vector2()},sun:{value:new T.Vector3()},helmet:{value:false},storm:{value:false},
+    exposure:{value:1}
   };
   const shader=new T.ShaderMaterial({
     uniforms,depthTest:false,depthWrite:false,vertexShader,
@@ -50,7 +51,7 @@ export function speedPass(renderer,light,tier){
       uniform vec2 pixel;
       uniform vec2 clip, focus, projection;
       uniform vec3 sun;
-      uniform float shutter;
+      uniform float shutter,exposure;
       uniform bool helmet,storm;
       float distanceAt(vec2 uv){
         float z=texture2D(depthMap,uv).r;
@@ -119,7 +120,7 @@ export function speedPass(renderer,light,tier){
         color.rgb*=1.-.42*dot(lens,lens);
         // Keep low-light blacks, then compress the shoulder in linear
         // light, after glare and reflections, just before display conversion.
-        vec3 radiance=max(color.rgb,vec3(0.));
+        vec3 radiance=max(color.rgb,vec3(0.))*exposure;
         radiance*=1.14-.27*exp(-9.*radiance);
         vec3 excess=max(radiance-.54,vec3(0.));
         color.rgb=radiance-excess+.46*(1.-exp(-excess/.46));
@@ -167,6 +168,13 @@ export function speedPass(renderer,light,tier){
   }
   return {
     frame,
+    adaptLight(light,dt,reset){
+      const current=uniforms.exposure.value, target=.98+.25*(1-light);
+      // Recover bright detail quickly on emerging from shade. Adapt more
+      // gradually on entering a shadow so the transition remains legible.
+      const rate=target<current?5.2:1.75;
+      uniforms.exposure.value=reset?target:target+(current-target)*Math.exp(-dt*rate);
+    },
     compile(){
       renderer.compile(screen,camera);
       if(bloom)renderer.compile(highlights,camera);

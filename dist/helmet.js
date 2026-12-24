@@ -2,21 +2,22 @@ import { clamp } from './course.js';
 
 // Keep the eye on the rider's side of the slope normal. Never rotate it
 // with the skis through a flip or a switch landing. The gaze stays on the exit.
-export function helmetEye(run,y,yaw,grade,rise,reduced,lookPitch=0,deckPitch=grade){
+export function helmetEye(run,y,yaw,grade,rise,reduced,lookPitch=0,deckPitch=grade,arc=run.edge??run.turn){
   const {speed,time,air,board}=run;
   const {sin,cos,min,abs,atan2}=Math;
   const moving=min(1,speed/8),edge=(run.edge??run.turn)*moving;
   const stride=run.stride||0,step=sin(run.cadence||0)*stride;
   const onSnow=1-min(1,air*2),load=run.chargePose??run.charge;
   const rough=.005+.024*(run.snow?.rough||0);
-  const vibration=reduced?0:moving*onSnow*rough*(sin(time*37)+.46*sin(time*63));
+  const vibration=reduced?0:moving*onSnow*rough*(.54*sin(time*37)+.26*sin(time*63));
   const compression=reduced?0:.22*run.landing-.043*run.rebound+.035*abs(step);
   const height=rise-.16*load-.125*run.tuck-.06*abs(edge)-compression+vibration;
-  const lateral=reduced?0:edge*(board?.17:.21)-.065*step+.10*run.balance;
+  const lateral=reduced?0:edge*.21-.065*step+.10*run.balance;
   // Lean over the bindings when glancing down at the tips.
   // Keep the eye ahead of the waist as the deck tips over a lip.
   // The horizon follows the longer slope to soften each bump.
-  const back=(board?.20:.13)+.34*min(0,lookPitch)-clamp(grade-deckPitch,0,.30)*onSnow;
+  const overEdge=board&&!reduced?.066*edge*edge:0;
+  const back=(board?.20:.13)-overEdge+.34*min(0,lookPitch)-clamp(grade-deckPitch,0,.30)*onSnow;
   const pitch=clamp(grade,-.85,.56)*(.36+.64*onSnow);
   const rear=back*cos(pitch)+height*sin(pitch);
   const x=run.x+cos(yaw)*lateral-sin(yaw)*rear;
@@ -25,14 +26,17 @@ export function helmetEye(run,y,yaw,grade,rise,reduced,lookPitch=0,deckPitch=gra
   // Look farther down the fall line as speed picks up. Keep the horizon
   // above the landing in view even on a steep black run.
   const landing=atan2(air,Math.max(9,speed*.62));
-  let aim=clamp(grade*.82-.325+.05*moving-.42*landing,-.69,.13);
+  // Spot the landing as the board drops, keeping a clear view of the
+  // approach while rising. Never pitch the head with the board's spin.
+  const drop=reduced?.42:.33+.26*clamp(-run.vy/10,0,1);
+  let aim=clamp(grade*.82-.325+.05*moving-drop*landing,-.69,.13);
   const spot=run.start?.view;
   if(spot&&speed<2&&Math.hypot(run.x-spot.x,run.z-spot.z)<4){
     const [a,b]=run.start.points[0];
     const angle=atan2((spot.target??y+2)-eyeY,Math.hypot(a-x,b-z));
     aim+=(clamp(angle,-.3,.29)-aim)*(1-speed/2)*Math.max(0,cos(yaw-spot.yaw));
   }
-  const lead=reduced?0:.105*edge+.055*run.balance-.08*run.wind;
+  const lead=reduced?0:.062*edge+.092*arc*moving+.055*run.balance-.06*run.wind;
   return {x,y:eyeY,z,yaw:yaw+lead,pitch:aim};
 }
 

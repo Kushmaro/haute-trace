@@ -17,6 +17,7 @@ const hook=`
       view.resize();
     }
     const park=id==='alpha-park';
+    mode=id==='helmet'?1:0;
     const feature=park?world.parkLines.find(l=>l.name.endsWith('L / XL')):world.start;
     start(world,feature);
     state='benchmark';
@@ -29,7 +30,7 @@ const hook=`
     const step=async ()=>new Promise(resolve=>requestAnimationFrame(resolve));
     const advance=(dt,input={})=>{
       for(let i=0;i<3;i++)run.step(dt/3,input);
-      view.draw(run,dt,id==='helmet'?1:0);
+      view.draw(run,dt,mode);
       hud();
     };
     for(let i=0;i<40;i++){
@@ -116,7 +117,8 @@ async function main(){
         console.log(phase,info[phase+"Check"]);
       }
       if(process.env.FRAMES){
-        const {timings,pixels}=await run(Number(process.env.FRAMES));
+        const {timings,pixels,falls}=await run(Number(process.env.FRAMES));
+        if(falls)throw Error(id+' benchmark ended in a fall');
         timings.sort((a,b)=>a-b);
         const percentile=p=>+timings[Math.floor(p*timings.length)].toFixed(1);
         console.log(id,pixels,'frame ms p50',percentile(.5),'p95',percentile(.95));

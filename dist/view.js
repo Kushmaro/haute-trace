@@ -1,4 +1,6 @@
 import { snowfall } from './weather.js';
+import { cloudShadow } from './atmosphere.js';
+import { snowPickup } from './snow-coat.js';
 import { Graphics } from './graphics.js';
 import { lens, paceAt, speedPass } from './speed.js';
 import { helmetEye, setEye, poseArms } from './helmet.js';
@@ -54,8 +56,8 @@ function reflections(renderer){
 
 // The tips plane higher at speed, while the rider still cuts through the drift.
 function immersion(bank,speed,boardType){
-  const pace=Math.min(1,speed/22);
-  const sink=T.MathUtils.smoothstep(bank,0,.11)*(.30-.18*pace)+bank*(.61-.23*pace);
+  const pace=T.MathUtils.smoothstep(speed,1,18);
+  const sink=T.MathUtils.smoothstep(bank,0,.11)*(.23-.205*pace)+bank*(.49-.43*pace);
   return boardType==='powder'?sink*(1-.38*pace):sink;
 }
 
@@ -189,6 +191,7 @@ export class View {
     this.lightOffset=c.forest?new T.Vector3(22,8.6,-88):new T.Vector3(-64,34,-32);
     this.pass=speedPass(this.renderer,this.lightOffset,this.graphics.tier);
     this.noise=c.free||kit.ready?atmosphere(scene,this.lightOffset,c.forest,!c.free):snowNoise();
+    this.weather=c.free?{noise:this.noise,coating:{value:0},sunlit:{value:1}}:null;
     this.snowfall=c.free?snowfall(scene,c.forest,phone):null;
     this.mountain=c.free?buildTerrain(c,scene,this.noise,this.lightOffset):buildMountain(c,scene,this.noise);
     const sun=this.sun=new T.DirectionalLight(c.forest?0xffb869:0xffe3bd,c.forest?7.3:4.65);
@@ -201,8 +204,8 @@ export class View {
     this.arms=null;
     this.dress(board,look);
     scene.add(this.pivot);
-    this.spray=snowSpray(scene,this.lightOffset,c.forest,phone);
-    this.trail=c.free?tracks(scene,this.mountain.driftAt,this.mountain.snowTopAt,this.lightOffset):null;
+    this.spray=snowSpray(scene,this.lightOffset,c.forest,phone,this.weather?.sunlit);
+    this.trail=c.free?tracks(scene,this.mountain.driftAt,this.mountain.snowTopAt,this.lightOffset,this.mountain.wear):null;
     this.fun=c.free?funProps(c,scene):null;
     this.sky.classList.toggle('forest',!!c.forest);
     this.reset();
@@ -261,7 +264,6 @@ export class View {
     this.graphics.reset();
     this.camYaw=0; this.lean=0; this.pace=0; this.camJump=0;
     this.camPitch=0; this.camX=null; this.tilt=null;
-    this.flight=this.kick=0;
   }
 
   drawGhost(frame,run) {
@@ -286,31 +288,45 @@ export class View {
     const {x,air,ride,speed,course:c}=run, turn=run.edge??run.turn;
     const z=run.free?run.z:-run.s;
     const {camera}=this, {sin,cos,atan2,max,min}=Math;
+    const {clamp,smoothstep}=T.MathUtils;
     const helmet=mode===1;
     const init=this.camX===null||this.onLift!==!!ride||this.helmet!==helmet||Math.hypot(x-this.camX,z-this.camZ)>12;
+    const along=init?0:(x-this.camX)*sin(heading)-(z-this.camZ)*cos(heading);
+    // Load builds as the edge bites. Follow the actual turn acceleration
+    // (speed × angular velocity), so a skid doesn't pull the lens off line.
+    const change=init?0:heading-this.lastHeading;
+    const load=init||!dt||run.rewinding||!run.free?turn:
+      .38*turn+.62*clamp(speed*atan2(sin(change),cos(change))/(10*dt),-1.2,1.2);
+    this.lastHeading=heading;
+    this.arc=init||ride||this.reduced?0:ease(this.arc,load*min(1,speed/7),5.5,dt);
     this.helmet=helmet;
     if(this.arms)this.arms.visible=helmet&&!run.crash;
     this.onLift=!!ride;
     this.camX=x;this.camZ=z;
     const delta=heading-this.camYaw;
-    this.camYaw=init?heading:this.camYaw+ease(0,atan2(sin(delta),cos(delta)),helmet?16:this.reduced?10:6.5,dt);
+    this.camYaw=init?heading:this.camYaw+ease(0,atan2(sin(delta),cos(delta)),helmet?16:this.reduced?10:6.8,dt);
     const u=sin(this.camYaw),v=cos(this.camYaw);
     this.rider.show(!helmet,!run.flip&&!run.cork&&!run.crash);
     this.contact.visible=!air&&!run.rail;
-    if(this.flight>.3&&!air&&!ride&&!run.rail)this.kick=run.crash?.9:run.impact*.72;
-    this.flight=air?(this.flight||0)+dt:0;
-    this.kick=max(0,(this.kick||0)-dt*2.6);
-    const thud=this.reduced?0:this.kick*this.kick;
     const fast=ride?0:paceAt(speed);
     this.pace=init?fast:ease(this.pace,fast,4,dt);
     const strength=this.reduced?0:this.pace;
     let {back:desired,rise,fov}=lens(ride&&!helmet?0:mode,strength,camera.aspect<.87);
+    // Read the surveyed slope ahead in the direction of travel. Individual
+    // bumps and jump lips belong under the board, not in the horizon.
+    if(run.free&&!ride){
+      const span=9+min(21,speed*.78);
+      const ahead=c.ground(x+span*sin(heading),z-span*cos(heading));
+      const grade=atan2(ahead-c.ground(x,z),span);
+      const weight=run.piste?.features ? .77 : .66*smoothstep(speed,1,16);
+      refPitch+=weight*clamp(grade-refPitch,-.36,.32);
+    }
+    this.camPitch=init?refPitch:ease(this.camPitch,refPitch,7,dt);
     if(helmet){
-      this.camPitch=init?refPitch:ease(this.camPitch,refPitch,7,dt);
-      const bank=ride||this.reduced?0:turn*(run.carving?.14:.093)*min(1,speed/7)+.09*run.balance;
+      const bank=ride||this.reduced?0:this.arc*.105+.07*run.balance;
       this.lean=init?bank:ease(this.lean,bank,7,dt);
       const eye=ride?liftEye(ride,run.altitude,this.mountain.driftAt(x,z)+(c.snow?.(x,z)||0)):
-        helmetEye(run,y,this.camYaw,this.camPitch,rise,this.reduced,this.look?.pitch,this.tilt?.pitch);
+        helmetEye(run,y,this.camYaw,this.camPitch,rise,this.reduced,this.look?.pitch,this.tilt?.pitch,this.arc);
       if(run.free&&!ride)eye.y=max(eye.y,c.surface(eye.x,eye.z)+this.mountain.driftAt(eye.x,eye.z)+.48);
       setEye(camera,eye,this.look,this.lean);
       if(this.arms&&eye.cabin)this.arms.visible=false;
@@ -325,32 +341,48 @@ export class View {
       // Follow off the leading shoulder, letting the board rotate across the
       // image. Ease back in line for aerials, narrow screens and village stops.
       const spot=run.start?.view;
-      const travel=spot?T.MathUtils.smoothstep(Math.hypot(x-spot.x,z-spot.z),0,11):1;
-      const stance=run.board?(run.goofy?-1:1):0;
-      const wide=T.MathUtils.smoothstep(camera.aspect,.55,1.48);
-      const side=mode===0?travel*(.16+.84*wide)*(.325*stance+(this.reduced?0:.094*turn))*
-        (1-.5*T.MathUtils.smoothstep(air,.4,2.5)):0;
-      this.orbit=init?side:ease(this.orbit,side,4.2,dt);
+      const travel=spot?smoothstep(Math.hypot(x-spot.x,z-spot.z),0,11):1;
+      const stance=run.board?(run.goofy?-1:1)*(run.switchStance&&!this.reduced?-1:1):0;
+      const wide=smoothstep(camera.aspect,.55,1.48);
+      // Wait until the feet actually change places on landing. Two stages
+      // give the shoulder transfer a soft start as well as a soft finish.
+      this.shoulder=init?stance:ease(this.shoulder,stance,4.6,dt);
+      const flight=this.reduced?0:smoothstep(air,.12,2.6);
+      this.camJump=init?flight:ease(this.camJump,flight,6,dt);
+      const side=mode===0?travel*(.16+.84*wide)*(.335*this.shoulder+.035*this.arc)*
+        (1-.58*this.camJump):0;
+      this.orbit=init?side:ease(this.orbit,side,5.2,dt);
       const bearing=this.camYaw+this.orbit,dx=-sin(bearing),dz=cos(bearing);
-      const back=run.free?c.clearDistance(x,z,dx,dz,desired,kit.ready?1.3:.4):desired;
+      // Allow room for the trick, then close up as the rider rolls out.
+      desired+=.32*this.camJump;
+      fov+=1.1*this.camJump;
+      const clearance=run.free?c.clearDistance(x,z,dx,dz,desired,kit.ready?1.3:.4):desired;
+      const back=this.back=init?clearance:min(clearance,ease(this.back,desired,7,dt));
       const px=x+dx*back,pz=z+dz*back;
       if(mode===3&&c.sparkEntrance){
         // Ease the high camera under the timber lintel.
         const portal=c.sparkEntrance.portal;
         rise-=1.6*(1-T.MathUtils.smoothstep(Math.hypot(px-portal.x,pz-portal.z),5,17));
       }
-      this.camPitch=init?refPitch:ease(this.camPitch,refPitch,7,dt);
-      const followAir=max(air*.72,air-1.15);
-      this.camJump=init?followAir:ease(this.camJump,followAir,13,dt);
-      this.lean=ease(this.lean,turn*(this.reduced?0:.027+.03*strength),6,dt)+thud*.03*sin(run.time*41);
-      const dip=run.charge*.12+run.tuck*.08+thud*.28;
-      const bumps=this.reduced?0:.009+.055*(run.snow?.rough||0)*min(1,speed/9);
-      const hum=strength*(air?0:bumps)*(sin(run.time*37)+.5*sin(run.time*62));
+      this.lean=init?0:ease(this.lean,this.arc*(.036+.014*strength),6,dt);
+      const dip=this.reduced?0:run.chargePose*.105+run.tuck*.085+.17*run.landing-.043*run.rebound;
+      // Carry the camera along the fall line and ease out vertical errors.
+      // In flight, tracking world altitude prevents the lip, knuckle and
+      // touchdown from sending three separate jolts through the camera.
+      const slope=Math.tan(this.camPitch);
+      const followY=y+air-.88*this.camJump;
+      this.camY=init?followY:clamp(ease(this.camY+along*slope,followY,12,dt),followY-.42,followY+.42);
       const ground=run.free?c.surface(px,pz)+this.mountain.driftAt(px,pz):c.ground(px,-pz);
-      let py=max(ground+.94,y+rise-Math.tan(this.camPitch)*back+this.camJump+hum-dip);
-      // Keep the skyline in frame on steep descents without raising the camera.
-      const skyline=run.free?T.MathUtils.smoothstep(-this.camPitch,.105,.52):0;
-      const aim=y+rise*.66+this.camJump+min(.42,this.camJump*.14)-dip+back*(.13*skyline+(run.free?.062:.026));
+      // Lower the boom over a steep roll so the skyline stays visible.
+      // Recover the higher sight line for spotting an airborne landing.
+      const skyline=run.free?smoothstep(-this.camPitch,.14,.475):0;
+      const lower=mode===0 ? .077*skyline*(1-this.camJump) : 0;
+      let py=this.camY+rise-(slope+lower)*back-dip;
+      // Round off the ground constraint over 20 cm. A hard clamp kicks
+      // the horizon on the far side of a roller at high speed.
+      const lift=ground+.94-py;
+      py+=.5*(lift+Math.sqrt(lift*lift+.04));
+      const aim=this.camY+.14*this.camJump+rise*.63-dip+back*(.123*skyline+(run.free?.06:.026));
       let pitch=atan2(aim-py,back);
       // Frame tall village landmarks on arrival. Blend back to the normal
       // chase view as soon as the rider turns away or pushes off.
@@ -363,7 +395,8 @@ export class View {
         fov+=weight*12;
       }
       camera.position.set(px,py,pz);
-      const bias=this.orbit*(.20+.14*wide)*min(1,back/3);
+      const lead=mode===0?(.32+1.18*wide)*this.lean:0;
+      const bias=(this.orbit*(.20+.14*wide)-lead)*min(1,back/3);
       camera.rotation.set(pitch,-bearing+bias,-this.lean,'YXZ');
     }
     camera.fov=init?fov:ease(camera.fov,fov,10,dt);
@@ -388,7 +421,7 @@ export class View {
       this.pivot.remove(this.rider.group);
       release(this.rider.group);
     }
-    this.rider=createRider(board,look.jacket,look);
+    this.rider=createRider(board,look.jacket,look,this.weather);
     if(kit.ready){
       this.arms=forearms(board);
       jacketSleeves(this.arms,look.jacket);
@@ -535,17 +568,27 @@ export class View {
     }
     const {pivot}=this, {sin,cos,atan}=Math;
     this.mountain(run,mode===1);
+    this.weather.coating.value=run.coating=snowPickup(run,dt);
+    const height=run.altitude+1;
+    const shade=this.mountain.shadeAt(x,z,height);
+    const cloud=cloudShadow(x,height,z,this.reduced?0:run.time,this.lightOffset);
+    const light=(1-shade)*(1-cloud)*(run.snowSession===2?.71:1);
+    this.weather.sunlit.value=light;
+    this.pass.adaptLight(light,dt,this.camX===null||this.reduced||run.rewinding);
     // In deep powder you ride in the snow, not on it, rising as you pick up speed.
     const h=c.surface, bank=this.mountain.driftAt(x,z);
     const snap=!this.tilt||Math.hypot(x-this.tilt.x,z-this.tilt.z)>12;
-    const sink=air?0:(run.powder?immersion(bank,run.speed,run.board&&run.boardType):0)-bank;
-    this.sink=snap?sink:ease(this.sink,sink,8,dt);
     const base=h(x,z), fx=sin(yaw), fz=-cos(yaw);
     // Keep the rigid section between the upturned tips in contact with
     // the rendered triangles. Allow soft snow to swallow the edges.
     const park=run.piste?.park, snow=this.mountain.snowTopAt;
     const top=park?Math.max(snow(x,z),base+bank):snow(x,z);
-    let y=base-this.sink;
+    let y=base;
+    if(run.powder&&!ride&&!run.rail){
+      // Bridge the visual drift and the physics surface at both ends of a jump.
+      const deck=top-immersion(bank,run.speed,run.board&&run.boardType);
+      y=T.MathUtils.lerp(deck,base,T.MathUtils.smoothstep(air,0,1.15));
+    }
     const slope=d=>(h(x+fx*d,z+fz*d)-h(x-fx*d,z-fz*d))/(2*d);
     // The terrain is bilinear over a 20 m grid, so its slope jumps at cell edges.
     // Sample wider and ease the board's tilt so the rider rolls over them.
@@ -580,8 +623,8 @@ export class View {
     this.traffic?.(run);
     this.drawCrew(run,this.others);
     this.drawGate(run);
+    this.trail?.(run,this.spray.crossing);
     this.spray(run,top,dt);
-    this.trail?.(run);
     this.aimSun(x+fx*10,run.altitude-3,z+fz*10);
     this.follow(run,dt,mode,y,atan(slope(10)),run.heading??yaw);
   }
