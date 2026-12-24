@@ -155,7 +155,7 @@ With Chrome and the Playwright Node package available, run `FRAMES=180 node tool
 
 Pass a build directory and graphics preset after the output directory to compare revisions, for example `dist ultra`. Use `MOBILE=1` for a 390 × 844 touch viewport or `SNOW=2` for fresh snow. Simulated touch does not measure phone hardware performance.
 
-`EXTENDED=1` adds a powder line beside Double M, maximum traffic, helmet view, a switch carve and tracked snow. Use `ONLY=powder,switch` to select scenes or `REDUCED=1` to test reduced motion. For a performance comparison run the same harness on each build three times at fixed quality (`dist high`), with `FRAMES=180`. Compare the median of the three p95 frame intervals for each scene and check that the pixel dimensions match.
+`EXTENDED=1` adds a powder line beside Double M, maximum traffic, helmet view, a switch carve, tracked snow, linked hard turns and a first-person nose grab through touchdown. Use `ONLY=powder,switch` to select scenes or `REDUCED=1` to test reduced motion. For a performance comparison run the same harness on each build three times at fixed quality (`dist high`), with `FRAMES=180`. Compare the median of the three p95 frame intervals for each scene and check that the pixel dimensions match.
 
 ## Map accuracy
 

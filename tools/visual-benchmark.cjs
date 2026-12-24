@@ -6,7 +6,7 @@ const fs=require('node:fs/promises'), path=require('node:path');
 const [out,root='dist',quality='auto']=process.argv.slice(2);
 const mobile=!!process.env.MOBILE;
 const routes=['double-m','la-daille','alpha-park','les-arcs'];
-if(process.env.EXTENDED)routes.push('powder','traffic','helmet','switch','tracked');
+if(process.env.EXTENDED)routes.push('powder','traffic','helmet','switch','tracked','edge-change','nose-grab');
 const hook=`
   const defaultSnow=snowSession;
   window.benchmark=async (id,frames)=>{
@@ -16,16 +16,22 @@ const hook=`
       view.graphics.scale=1;
       view.resize();
     }
-    const park=id==='alpha-park';
-    mode=id==='helmet'?1:0;
-    const feature=park?world.parkLines.find(l=>l.name.endsWith('L / XL')):world.start;
+    const park=id==='alpha-park', nose=id==='nose-grab', link=id==='edge-change';
+    mode=id==='helmet'||nose?1:0;
+    const feature=park||nose?world.parkLines.find(l=>l.name.endsWith(nose?'· M':'L / XL')):world.start;
     start(world,feature);
     state='benchmark';
     if(id==='la-daille')run.place(4818.74,-34.85,Math.atan2(59.09,47.49));
     if(id==='powder')run.place(-49.07,3207.93,.76535);
     if(id==='traffic')run.setRiders(maxRiders);
     if(id==='switch'){run.switchStance=true;run.stance=1;}
-    run.speed=park?15:id==='powder'?16:id==='switch'||id==='helmet'?21:11;
+    run.speed=park?15:id==='powder'?16:link?23:id==='switch'||id==='helmet'?21:11;
+    if(nose){
+      run.setRiders(0);
+      const start=feature.features[0].s-18;
+      run.place(feature.x+feature.fx*start,feature.z+feature.fz*start,feature.yaw);
+      run.speed=14;
+    }
     view.reset();
     const step=async ()=>new Promise(resolve=>requestAnimationFrame(resolve));
     const advance=(dt,input={})=>{
@@ -33,10 +39,19 @@ const hook=`
       view.draw(run,dt,mode);
       hud();
     };
+    const noseInput=()=>({
+      jump:(run.x-feature.x)*feature.fx+(run.z-feature.z)*feature.fz<feature.features[0].s-1,
+      grabDir:run.air&&run.airTime<.55?'up':''
+    });
     for(let i=0;i<40;i++){
       await step();
-      const carve=['double-m','helmet','powder','switch'].includes(id);
-      advance(1/30,{steer:carve&&i>=22?id==='powder'?-.72:-.9:0,carve:true});
+      const carve=link||['double-m','helmet','powder','switch'].includes(id);
+      if(nose)advance(1/60,noseInput());
+      else advance(1/30,{steer:carve&&i>=(link?26:22)?id==='powder'?-.72:-.9:0,carve:true});
+    }
+    if(nose&&!frames){
+      for(let i=0;i<120&&run.airTime<.45;i++){await step();advance(1/60,noseInput());}
+      if(run.grip<.99||run.air<.2)throw Error('Missing helmet grab');
     }
     if(id==='powder'&&!run.powder)throw Error('Missing off-piste powder');
     if(id==='traffic'&&run.riders.length<maxRiders)throw Error('Missing traffic');
@@ -70,16 +85,22 @@ const hook=`
       powder:run.powder,riders:run.riders.length,switch:run.switchStance};
     const timings=[];
     if(frames){
+      let left=0,right=0;
       let prev=await step();
       for(let i=0;i<frames;i++){
-        advance(1/60,id==='powder'&&i<6?{steer:-.72,carve:true}:{});
+        advance(1/60,nose?noseInput():link?{steer:i<60||i>=150?.93:-.93,carve:true}:
+          id==='powder'&&i<6?{steer:-.72,carve:true}:{});
+        if(link){left=Math.min(left,run.edge);right=Math.max(right,run.edge);}
         let t=await step();
         view.adapt?.((t-prev)/1000);
         timings.push(t-prev);
         prev=t;
       }
+      if(link&&frames>=180&&(left>-.95||right<.95))throw Error('Missing loaded edge change');
     }
+    if(nose&&frames>=180&&(!run.score||run.air))throw Error('Missing helmet landing');
     const c=view.renderer.domElement;
+    if(view.renderer.getContext().isContextLost())throw Error('Lost WebGL context');
     return {...result,falls:run.falls,pixels:[c.width,c.height],timings};
   };
 `;
@@ -90,7 +111,7 @@ async function main(){
     const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1440,height:900},hasTouch:mobile,deviceScaleFactor:2,
       reducedMotion:process.env.REDUCED?'reduce':'no-preference'});
     const errors=[];
-    page.on('console',m=>{if(m.type()==='error'||/unavailable|GL_INVALID|GLSL/.test(m.text())) errors.push(m.text());});
+    page.on('console',m=>{if(m.type()==='error'||/unavailable|GL_INVALID|GLSL|WebGL: INVALID|GL_.*ERROR/i.test(m.text())) errors.push(m.text());});
     page.on('pageerror',e=>errors.push(e.stack));
     await page.route('http://localhost/**',async route=>{
       const file=new URL(route.request().url()).pathname.slice(1)||'index.html';
