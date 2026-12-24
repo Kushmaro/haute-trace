@@ -6,8 +6,11 @@ const fs=require('node:fs/promises'), path=require('node:path');
 const [out,root='dist',quality='auto']=process.argv.slice(2);
 const mobile=!!process.env.MOBILE;
 const routes=['double-m','la-daille','alpha-park','les-arcs'];
+if(process.env.EXTENDED)routes.push('powder','traffic','helmet','switch','tracked');
 const hook=`
+  const defaultSnow=snowSession;
   window.benchmark=async (id,frames)=>{
+    snowSession=id==='powder'?2:id==='tracked'?1:defaultSnow;
     const world=await loadRide(id==='les-arcs'?'les-arcs':'tignes');
     if(view?.graphics?.auto&&view.graphics.scale<1){
       view.graphics.scale=1;
@@ -18,18 +21,24 @@ const hook=`
     start(world,feature);
     state='benchmark';
     if(id==='la-daille')run.place(4818.74,-34.85,Math.atan2(59.09,47.49));
-    run.speed=park?15:11;
+    if(id==='powder')run.place(-49.07,3207.93,.76535);
+    if(id==='traffic')run.setRiders(maxRiders);
+    if(id==='switch'){run.switchStance=true;run.stance=1;}
+    run.speed=park?15:id==='powder'?16:id==='switch'||id==='helmet'?21:11;
     view.reset();
     const step=async ()=>new Promise(resolve=>requestAnimationFrame(resolve));
     const advance=(dt,input={})=>{
       for(let i=0;i<3;i++)run.step(dt/3,input);
-      view.draw(run,dt,0);
+      view.draw(run,dt,id==='helmet'?1:0);
       hud();
     };
     for(let i=0;i<40;i++){
       await step();
-      advance(1/30,{steer:id==='double-m'&&i>=22?-.9:0,carve:true});
+      const carve=['double-m','helmet','powder','switch'].includes(id);
+      advance(1/30,{steer:carve&&i>=22?id==='powder'?-.72:-.9:0,carve:true});
     }
+    if(id==='powder'&&!run.powder)throw Error('Missing off-piste powder');
+    if(id==='traffic'&&run.riders.length<maxRiders)throw Error('Missing traffic');
     if(park){
       // A charged 360 and a grab on the medium line, released at its lip.
       window.jump=async phase=>{
@@ -56,12 +65,13 @@ const hook=`
         return {height:run.air,score:run.score,landing:run.landingGrade};
       };
     }
-    const result={piste:run.piste?.name,x:run.x,z:run.z,air:run.air,kmh:Math.round(run.speed*3.6)};
+    const result={piste:run.piste?.name,x:run.x,z:run.z,air:run.air,kmh:Math.round(run.speed*3.6),
+      powder:run.powder,riders:run.riders.length,switch:run.switchStance};
     const timings=[];
     if(frames){
       let prev=await step();
       for(let i=0;i<frames;i++){
-        advance(1/60);
+        advance(1/60,id==='powder'&&i<6?{steer:-.72,carve:true}:{});
         let t=await step();
         view.adapt?.((t-prev)/1000);
         timings.push(t-prev);
@@ -69,14 +79,15 @@ const hook=`
       }
     }
     const c=view.renderer.domElement;
-    return {...result,pixels:[c.width,c.height],timings};
+    return {...result,falls:run.falls,pixels:[c.width,c.height],timings};
   };
 `;
 async function main(){
   await fs.mkdir(out,{recursive:true});
   const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu']});
   try{
-    const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1440,height:900},hasTouch:mobile,deviceScaleFactor:2});
+    const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1440,height:900},hasTouch:mobile,deviceScaleFactor:2,
+      reducedMotion:process.env.REDUCED?'reduce':'no-preference'});
     const errors=[];
     page.on('console',m=>{if(m.type()==='error'||/unavailable|GL_INVALID|GLSL/.test(m.text())) errors.push(m.text());});
     page.on('pageerror',e=>errors.push(e.stack));
@@ -95,7 +106,7 @@ async function main(){
     await page.goto('http://localhost/');
     await page.locator('#loading').waitFor({state:'hidden',timeout:45000});
     for(const id of routes){
-      if(process.env.ONLY&&!process.env.ONLY.includes(id))continue;
+      if(process.env.ONLY&&!process.env.ONLY.split(',').includes(id))continue;
       const run=frames=>page.evaluate(([id,n])=>window.benchmark(id,n),[id,frames]);
       const info=await run(0);
       await page.screenshot({path:path.join(out,id+'.jpg'),quality:96,scale:'css'});
