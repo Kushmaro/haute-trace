@@ -76,6 +76,35 @@ const elevation=`
   }
 `;
 
+// Trace a reflected view out of a window against the same elevations as
+// the horizon. Only resolved panes need this, never the whole building.
+export function glassView(shader,noise){
+  const survey=noise.userData.range;
+  if(!survey)return;
+  Object.assign(shader.uniforms,survey);
+  shader.fragmentShader=elevation+`
+    #define REFLECT_RANGE
+    vec3 mountainReflection(vec3 point,vec3 ray,vec3 sun,float evening){
+      vec3 horizon=mix(vec3(.58,.8,1.),vec3(1.,.43,.22),evening);
+      vec3 blue=mix(vec3(.018,.19,.56),vec3(.113,.084,.31),evening);
+      vec3 color=mix(blue,horizon,exp(-max(0.,ray.y)*6.));
+      float crest=-1.;
+      vec2 ridge=point.xz;
+      for(float t=220.;t<14500.;t*=1.53){
+        vec2 p=point.xz+ray.xz*t;
+        float rise=(ground(p)-point.y)/t;
+        if(rise>crest){crest=rise;ridge=p;}
+      }
+      vec2 stepSun=sun.xz*78.;
+      float slope=(ground(ridge-stepSun)-ground(ridge+stepSun))/156.;
+      vec3 shade=mix(vec3(.058,.096,.18),vec3(.06,.046,.138),evening);
+      vec3 snow=mix(shade,horizon,smoothstep(-.17,.5,slope+sun.y*.43));
+      color=mix(snow,color,smoothstep(crest-.012,crest+.012,ray.y));
+      return mix(color,shade*2.7,1.-smoothstep(-.27,-.04,ray.y));
+    }
+  `+shader.fragmentShader;
+}
+
 const lighting=`
   uniform vec3 haze;
   uniform float density;
@@ -182,6 +211,7 @@ export function addRange(world,scene,light,grain,phone){
     material.addEventListener('dispose',()=>crests.dispose());
   }
   material.addEventListener('dispose',()=>dem.dispose());
+  if(grain)grain.userData.range={dem:material.uniforms.dem,ref:material.uniforms.ref};
   const group=new T.Group();
   let inner=join,step=100;
   for(const outer of phone?[8800,16800,40000]:[12000,24000,48000]){

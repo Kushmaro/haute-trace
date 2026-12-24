@@ -6,6 +6,7 @@ import * as T from './vendor/three.module.js';
 import { randomSeed } from './course.js';
 import { oursons } from './landmarks.js';
 import { applyMountainAir } from './atmosphere.js';
+import { glassView } from './horizon.js';
 
 const PLANK=0, BEAM=1, STONE=2, PLASTER=3, SNOW=4, WINDOW=6, DARK_WINDOW=7, DOOR=8, DARK_DOOR=9, RAIL=10, SHOP=13, SHUTTER=14;
 const {min,max,abs,ceil,round,floor,hypot}=Math;
@@ -21,7 +22,8 @@ export function villageMaterial(source,evening,noise){
   material.userData={shared:true};
   material.onBeforeCompile=shader=>{
     applyMountainAir(shader,noise);
-    shader.uniforms.roomLight={value:evening?1.18:.21};
+    if(source.map)glassView(shader,noise);
+    shader.uniforms.roomLight={value:evening?1.04:.29};
     shader.vertexShader=`
       varying float shadow, clearance;
       #ifndef USE_INSTANCING
@@ -35,7 +37,7 @@ export function villageMaterial(source,evening,noise){
           // Red and green hold the amount of shade at the base and roof.
           shadow=mix(instanceColor.r,instanceColor.g,smoothstep(.0,13.,position.y));
           float timber=instanceColor.b;
-          vColor.rgb=color.rgb*mix(vec3(.64,.74,.85),vec3(.99,.88,.76),timber);
+          vColor.rgb=color.rgb*mix(vec3(.52,.61,.72),vec3(1.12,.91,.72),timber);
           vColor.rgb*=mix(vec3(.45,.55,.68),vec3(1.),smoothstep(-.4,2.,position.y));
         #endif
       #else
@@ -55,12 +57,40 @@ export function villageMaterial(source,evening,noise){
         vec2 cell=vec2(vMapUv.x,1.-vMapUv.y)*4.;
         float panel=floor(cell.x)+4.*floor(cell.y);
         bool windowPane=panel==6.||panel==7.||panel==8.||panel==9.||panel==13.;
-        if(windowPane){
-          float glass=smoothstep(.06,.3,max(sampledDiffuseColor.b,sampledDiffuseColor.r));
-          roughnessFactor=mix(roughnessFactor,.24,glass);
+        // The coverage map doubles as a glass mask. Restoring window
+        // transparency here would make the opaque walls behind it show.
+        float glazing=windowPane?1.-smoothstep(.77,.94,diffuseColor.a):0.;
+        vec2 du=dFdx(cell),dv=dFdy(cell);
+        float span=max(length(du),length(dv));
+        float clear=glazing*(1.-smoothstep(.075,.32,span));
+        roughnessFactor=mix(roughnessFactor,.19,clear);
+        vec3 dx=-dFdx(vViewPosition),dy=-dFdy(vViewPosition);
+        float area=du.x*dv.y-dv.x*du.y;
+        if(glazing>0.){
+          // Project back to the middle of this bay so both panes and
+          // all triangles in one room share a stable light and tint.
+          vec2 uv=fract(cell)-.5;
+          vec3 center=-vViewPosition;
+          if(abs(area)>1.e-10)center-=((uv.x*dv.y-uv.y*dv.x)*dx+(uv.y*du.x-uv.x*du.y)*dy)/area;
+          center=cameraPosition+center*mat3(viewMatrix);
+          float occupancy=.5+.5*sin(dot(center,vec3(1.18,2.89,1.25)));
           if(panel==6.||panel==8.||panel==13.){
-            float warm=smoothstep(.07,.41,sampledDiffuseColor.r-sampledDiffuseColor.b);
-            totalEmissiveRadiance+=vec3(1.,.51,.19)*roomLight*warm*glass;
+            // Some bays have a reversed plan. Mirror only the interior
+            // in the glass, keeping the exterior joinery unchanged.
+            vec3 room=sampledDiffuseColor.rgb;
+            vec3 across=normalize(vNormal)*mat3(viewMatrix);
+            float bay=dot(center.xz,vec2(across.z,-across.x))+center.y;
+            float reverse=smoothstep(-.08,.08,sin(bay*1.04));
+            if(reverse*clear>.005){
+              vec2 plan=vMapUv-vec2(uv.x*.5,0.);
+              vec3 opposite=textureGrad(map,plan,-.25*du,-.25*dv).rgb;
+              room=mix(room,opposite,reverse);
+              diffuseColor.rgb=mix(diffuseColor.rgb,room*vColor.rgb,clear);
+            }
+            float warm=smoothstep(.028,.56,room.r-room.b);
+            vec3 tint=mix(vec3(.94,.38,.14),vec3(1.,.72,.42),occupancy);
+            totalEmissiveRadiance+=tint*roomLight*warm*glazing*(.14+1.08*occupancy);
+            diffuseColor.rgb*=1.-glazing*(.67-.52*occupancy);
           }
         }`)
       .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
@@ -72,7 +102,17 @@ export function villageMaterial(source,evening,noise){
         // with orientation so the roofs stay bright and the timber reads.
         float bounce=clamp(.5-.5*(normal*mat3(viewMatrix)).y,0.,1.);
         vec3 snow=mix(vec3(.48,.63,.94),vec3(.62,.44,.47),sundown);
-        reflectedLight.indirectDiffuse+=diffuseColor.rgb*snow*bounce*(.12+.17*sunlight);`);
+        reflectedLight.indirectDiffuse+=diffuseColor.rgb*snow*bounce*(.12+.17*sunlight);
+        #ifdef REFLECT_RANGE
+          if(clear>.008){
+            vec3 eye=normalize(vViewPosition);
+            vec3 ray=reflect(-eye,normal)*mat3(viewMatrix);
+            float fresnel=.14+.74*pow(1.-clamp(dot(eye,normal),0.,1.),4.);
+            vec3 ridge=mountainReflection(point,ray,skySun,sundown);
+            reflectedLight.indirectSpecular+=ridge*fresnel*clear;
+            totalEmissiveRadiance*=1.-fresnel*clear;
+          }
+        #endif`);
   };
   return material;
 }
@@ -245,7 +285,7 @@ export function facadeGeometry(world,houses,far=false,shadeAt){
 // Add one building at a time, so the game can spread a village over many frames.
 export function facadeSite(world,far=false,shadeAt){
   const kit=builder(shadeAt,world.ground);
-  function add(h){
+  function* build(h){
     const seed=abs(floor(h.x*7+h.z*13)), random=randomSeed(seed), shutter=shutters[seed%3];
     const arc=world.id==='les-arcs'&&h.x>1250&&h.x<1430&&h.z>-1030&&h.z<-700;
     const hotel=world.id==='les-arcs'&&oursons(h);
@@ -261,6 +301,9 @@ export function facadeSite(world,far=false,shadeAt){
     for(const ring of rings)for(let i=0;i<ring.length;i++){
       const a=ring[i],b=ring[(i+1)%ring.length];
       if(hypot(b[0]-a[0],b[1]-a[1])<.3)continue;
+      // One apartment block may need tens of thousands of vertices.
+      // Let the approaching rider's scene builder stop between walls.
+      if(!far&&i)yield;
       const w=wall(kit,a,b,far), L=w.length, high=max(world.ground(...a),world.ground(...b));
       const above=floors.filter(y=>y>=high-.9);
       const stone=min(top-3,(above.length?min(...above):floors[0])+3);
@@ -295,7 +338,7 @@ export function facadeSite(world,far=false,shadeAt){
             w.panel(a,b,l,t,.03,tile,white,.73);
           };
           if(y<stone-1){
-            if(y<snow+2.2 && j%2)open(max(y,snow)+.15,max(y,snow)+2.35,2,SHOP);
+            if(y<snow+.55 && j===floor(bays/2) && bays>1)open(snow+.08,snow+2.28,2,SHOP);
             else open(y+.95,y+2.3,1.2,lit?WINDOW:DARK_WINDOW);
           }else if(terrace){open(y+.1,y+2.25,hotel?2.54:1.4,lit?DOOR:DARK_DOOR);doors++;}
           else{
@@ -332,5 +375,9 @@ export function facadeSite(world,far=false,shadeAt){
       }
     }
   }
-  return {add,done:kit.done};
+  function add(h){
+    const construction=build(h);
+    while(!construction.next().done){}
+  }
+  return {add,build,done:kit.done};
 }

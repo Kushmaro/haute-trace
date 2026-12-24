@@ -406,9 +406,16 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
   const custom=addLandmarks(world,scene);
   for(const house of world.houses){
     if(custom.has(house))continue;
-    // A tall block needs its own storeys. Scaling a chalet up to the
-    // surveyed height stretches dormers and chimneys several floors high.
-    if(!house.detailed&&(!kit.ready||house.height<22)){simple.push(house);continue;}
+    // Narrow annexes and long apartment blocks need their own bays. Keep
+    // the surveyed outline instead of stretching a door across several rooms.
+    if(!house.detailed){
+      const {w,d,height}=house, block=w>11||d>9||height>12;
+      const sx=w/(block?12:4.8),sy=height/(block?15:6.6),sz=d/(block?7:3.6);
+      if(!kit.ready||height<22&&Math.max(sx,sy,sz)<=2.8*Math.min(sx,sy,sz)){
+        simple.push({house,block,sx,sy,sz});
+        continue;
+      }
+    }
     const block=kit.ready?200:400;
     const key=Math.floor(house.x/block)+512*Math.floor(house.z/block);
     if(!neighbourhoods.has(key))neighbourhoods.set(key,[]);
@@ -455,7 +462,9 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
   }
   function construct(v) {
     v.site ||= Object.assign(facadeSite(world,false,shadeAt),{next:0});
-    v.site.add(v.houses[v.site.next++]);
+    v.site.walls ||= v.site.build(v.houses[v.site.next++]);
+    if(!v.site.walls.next().done)return false;
+    v.site.walls=null;
     if(v.site.next<v.houses.length) return false;
     finish(v);
     return true;
@@ -511,18 +520,16 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
       shade.building(h,1-shadeAt(h.x,h.z,world.ground(h.x,h.z)+h.height));
     }
 
-    for(const house of simple){
-      const {x:a,z:b,c,s,w,d,height}=house;
+    for(const {house,block,sx,sy,sz} of simple){
+      const {x:a,z:b,c,s,height}=house;
       const distance=(x-a)**2+(z-b)**2;
       if(distance>(phone?3600:5200)**2)continue;
-      const block=w>11||d>9||height>12;
       const looks=block?batches.residence:batches.chalet;
       const levels=looks[Math.floor(vary(a,b)*looks.length)];
       let lod=distance<120**2?0:distance<(phone?550:650)**2?1:2;
       while(lod<3 && levels[lod].count===levels[lod].instanceMatrix.count)lod++;
       if(lod===3)continue;
       const mesh=levels[lod];
-      const sx=w/(block?12:4.8),sy=height/(block?15:6.6),sz=d/(block?7:3.6);
       const y=world.ground(a,b);
       const bottom=shadeAt(a,b,y),top=shadeAt(a,b,y+height);
       mesh.setColorAt(mesh.count,tint.setRGB(bottom,top,vary(b,a)));
