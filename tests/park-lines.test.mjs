@@ -102,7 +102,7 @@ for (const id of ['tignes','les-arcs']) {
     const rider=createRider(true,0,{simple:true}),pivot=new Group();
     pivot.add(rider.group);
     const mountain=Object.assign(()=>{},{driftAt:()=>0,snowTopAt:world.surface,shadeAt:()=>0});
-    const view=Object.assign(Object.create(View.prototype),{rider,pivot,mountain,contact:{},
+    const view=Object.assign(Object.create(View.prototype),{rider,pivot,mountain,contact:{},noise:{userData:{}},
       weather:{coating:{},sunlit:{}},lightOffset:new Vector3(-64,34,-32),pass:{adaptLight(){}},
       drawCrew(){},drawGate(){},spray(){},aimSun(){},follow(){}});
     for(let i=0;i<220&&!run.score;i++){
