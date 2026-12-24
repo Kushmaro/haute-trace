@@ -36,6 +36,7 @@ function inset(scene,material,n){
   mesh.receiveShadow=true;
   scene.add(mesh);
   const elevation=new Float32Array(verts),tint=new Float32Array(3*verts),base=new Float32Array(3*verts);
+  const displaced=new Uint8Array(verts);
   let source,start,faces;
   function swap(){
     const idx=source.index;
@@ -49,6 +50,7 @@ function inset(scene,material,n){
     leave:swap,
     enter(tile,x,z){
       source=tile;
+      displaced.fill(0);
       const {position}=tile.attributes;
       const slot=(x-position.getX(0))/cell+(z-position.getZ(0))/cell*side;
       const offsets=layout(tile);
@@ -92,6 +94,11 @@ function inset(scene,material,n){
           const p=k+i,d=depth[p],b=q*3;
           const dx=(depth[p-1]-depth[p+1])*slope;
           const dz=(depth[p-row]-depth[p+row])*slope;
+          // A narrow cut moves only a few vertices in each 4 m cell.
+          // Revisit old marks once so the bank returns to its original shape.
+          const moved=!!(d||dx||dz);
+          if(!moved&&!displaced[q])continue;
+          displaced[q]=moved;
           const shade=min(1,max(-.21,-d*3.5)+.1*smoothstep(-d,.004,.018));
           position.setY(q,elevation[q]+d);
           normal.setXYZ(q,base[b]+base[b+1]*dx,base[b+1],base[b+2]+base[b+1]*dz);

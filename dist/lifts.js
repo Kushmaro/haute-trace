@@ -50,7 +50,7 @@ export function prepareLifts(world) {
     lift.length = length;
     lift.underground=lift.type==='funicular' && lift.name==='Funiculaire Perce-Neige';
     lift.tunnelStart=lift.underground?0:portal/length;
-    function point(s) {
+    function point(s,p={}) {
       let lo = 0, hi = route.length-1;
       while (hi-lo > 1) {
         const mid = (lo+hi)>>1;
@@ -59,7 +59,9 @@ export function prepareLifts(world) {
       }
       const a = route[lo], b = route[hi];
       const f = (s-a.s)/(b.s-a.s || 1);
-      return {x:a.x+(b.x-a.x)*f, z:a.z+(b.z-a.z)*f};
+      p.x=a.x+(b.x-a.x)*f;
+      p.z=a.z+(b.z-a.z)*f;
+      return p;
     }
     const height = s => {
       const p = point(s);
@@ -82,13 +84,15 @@ export function prepareLifts(world) {
         else { supports[i]+=extra; supports[i+1]+=extra; }
       }
     }
-    lift.at = (t,reverse=false) => {
+    const behind={},ahead={};
+    lift.at = (t,reverse=false,p={}) => {
       if(reverse)t=1-t;
       t = min(1,max(0,t));
-      const s=t*length, p=point(s);
+      const s=t*length;
+      point(s,p);
       let i=0;
       while (t>stops[i+1]) i++;
-      const a=point(max(0,s-4)), b=point(min(length,s+4));
+      const a=point(max(0,s-4),behind), b=point(min(length,s+4),ahead);
       p.yaw = Math.atan2(b.x-a.x, a.z-b.z);
       if(reverse){
         p.x+=lane*cos(p.yaw);
@@ -154,7 +158,8 @@ function terminal(box) {
 // half again as wide as a quad.
 const pitch = () => kit.ready ? .6 : .84;
 const seatWidth = seats => seats*pitch()+.19;
-const seatOffsets = seats => Array.from({length:seats},(_,i)=>(i-(seats-1)/2)*pitch());
+const seatOffset = (seats,i) => (i-(seats-1)/2)*pitch();
+const seatOffsets = seats => Array.from({length:seats},(_,i)=>seatOffset(seats,i));
 const riderSeat = seats => seats%2?0:-pitch()/2;
 
 // Keep the eye on the occupied seat as the cable bends. The ride's altitude
@@ -332,10 +337,11 @@ export function buildLifts(world, scene, models) {
       return batch(geometry,capacity*2,paint);
     }):[batch(passenger(i%3===2,jacket),capacity*2)]);
   const seated=(lift,seats,i,p,side,reverse,detail)=>{
-    seatOffsets(seats).forEach((offset,k)=>{
+    for(let k=0;k<seats;k++){
+      const offset=seatOffset(seats,k);
       const h=(Math.imul(lift.points.length*977+i*131+k*29+(reverse?7:0),2654435761)>>>0)%100;
       if(h<(reverse?18:62))place(detail(crowd[h%crowd.length],p),p,side+(reverse?-offset:offset),kit.ready?-.22:0,reverse);
-    });
+    }
   };
   const train=batch(model(box=>{
     box(orange,0,-.3,0,2.95,2.25,8);
@@ -403,6 +409,9 @@ export function buildLifts(world, scene, models) {
   cables.frustumCulled=false;
   scene.add(cables);
 
+  // Moving vehicles consume each sample immediately. Other lift.at
+  // callers still own persistent, independent route positions.
+  const up={},down={};
   return (run,helmet=false,driftAt)=>{
     const {x,z,time,ride}=run, sport=run.board?1:0, dressed=outfit(run.board,run.look), look=sport+':'+Object.values(dressed).join();
     const near=(p,r)=>(p.x-x)**2+(p.z-z)**2<r*r;
@@ -459,7 +468,7 @@ export function buildLifts(world, scene, models) {
       for(let i=0;i<count && !carpet;i++) {
         const t=on && !i ? ride.t : tram ? shuttle(phase) : (phase+i/count)%1;
         if(t>=lift.tunnelStart) continue;
-        const p=lift.at(t,reverse);
+        const p=lift.at(t,reverse,up);
         if(near(p,900) || (on && !i)){
           if(helmet && on && !i && (rail||vehicle===gondolas)) place(interior,p);
           else if(rail) place(train,p,0,0,false,1,1,1,grade(lift,t));
@@ -475,7 +484,7 @@ export function buildLifts(world, scene, models) {
           }
         }
         if(!rail){
-          const q=lift.at(reverse?t:1-t), side=reverse?0:lane;
+          const q=lift.at(reverse?t:1-t,false,down), side=reverse?0:lane;
           if(near(q,900)){
             place(detail(vehicle,q),q,side,hang,!reverse,cabin,1+(cabin-1)*.45,cabin);
             if(set && kind.bubble) place(set.open,q,side,0,!reverse);

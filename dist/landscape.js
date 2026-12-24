@@ -40,7 +40,7 @@ function populate(world,i,j,distant,sun) {
     const variation=random();
     const range=distant ? 1200+variation*(horizon-1200) : 248+variation**2*(local-248);
     function add(kind,x,y,z,scale,rotation,reach) {
-      const point={kind,x,y,z,scale,angle:rotation,range:reach**2,
+      const point={kind,x,y,z,scale,look:null,angle:rotation,range:reach**2,
         close:(79+variation*39)**2, middle:(244+variation*121)**2};
       if(kind==='crag'||kind==='rock'){
         // Keep a small exposed lip. On steep cuts the stone must grow out
@@ -297,7 +297,34 @@ export function snowShade(light){
     }
     return {x0,z0,w,d,mask,sunlight};
   }
-  // Static sun, static walls. Cache only the previous neighbourhood,
+  function projectPoint(p){
+    const tree=p.kind==='pine'||p.kind==='fir';
+    const radius=p.scale*(tree?2.75:p.kind==='rock'?1.7:2.6);
+    const height=p.scale*tops[p.kind]*stretch(p);
+    // The landscape is refreshed in 24 m steps. Keep the shadow in
+    // world space through those steps and soften it in the snow shader.
+    const reach=Math.min(32,height*length/light.y);
+    const x0=Math.floor(p.x-.5-radius+Math.min(0,reach*u));
+    const z0=Math.floor(p.z-.5-radius+Math.min(0,reach*v));
+    const w=Math.floor(p.x-.5+radius+Math.max(0,reach*u))-x0+1;
+    const d=Math.floor(p.z-.5+radius+Math.max(0,reach*v))-z0+1;
+    const ink=new Uint32Array(w*d),x=p.x-x0-.5,z=p.z-z0-.5;
+    let count=0;
+    for(let j=0;j<d;j++)for(let i=0;i<w;i++){
+      const a=i-x,b=j-z, along=a*u+b*v, across=a*v-b*u;
+      const t=Math.max(0,Math.min(along,reach));
+      // Taper the outline of each crown towards its tip. Ground
+      // contact stays dense even when the sun is behind the ridge.
+      const s=t/(1+reach);
+      const width=tree?radius*(1-.79*s*s):radius;
+      const r2=((along-t)**2+across**2)/width**2;
+      // Skip empty texels in the long diagonal cast of an evening sun.
+      // Pack the 512-wide map offset above the 8-bit shadow intensity.
+      if(r2<1)ink[count++]=((j*size+i)<<8)|((1-r2)*(1-.46*s)*255);
+    }
+    return {x0,z0,w,d,ink,count};
+  }
+  // Static sun, static scenery. Cache only the previous neighbourhood,
   // then copy the overlapping stamps as the 512 m map scrolls.
   let previous,current=new Map();
   return {
@@ -321,26 +348,18 @@ export function snowShade(light){
       }
     },
     stamp(p){
-      const tree=p.kind==='pine'||p.kind==='fir';
-      const radius=p.scale*(tree?2.75:p.kind==='rock'?1.7:2.6);
-      const height=p.scale*tops[p.kind]*stretch(p);
-      // The landscape is refreshed in 24 m steps. Keep the shadow in
-      // world space through those steps and soften it in the snow shader.
-      const reach=Math.min(32,height*length/light.y);
-      const x=p.x-origin.x-.5,z=p.z-origin.y-.5;
-      const left=Math.max(0,Math.floor(x-radius+Math.min(0,reach*u)));
-      const right=Math.min(size-1,x+radius+Math.max(0,reach*u));
-      const top=Math.max(0,Math.floor(z-radius+Math.min(0,reach*v)));
-      const bottom=Math.min(size-1,z+radius+Math.max(0,reach*v));
-      for(let j=top;j<=bottom;j++)for(let i=left;i<=right;i++){
-        const a=i-x,b=j-z, along=a*u+b*v, across=a*v-b*u;
-        const t=Math.max(0,Math.min(along,reach));
-        // Taper the outline of each crown towards its tip. Ground
-        // contact stays dense even when the sun is behind the ridge.
-        const s=t/(1+reach);
-        const width=tree?radius*(1-.79*s*s):radius;
-        const r2=((along-t)**2+across**2)/width**2;
-        if(r2<1)pixels[j*size+i]=Math.max(pixels[j*size+i],(1-r2)*(1-.46*s)*255);
+      const cached=previous.get(p)||projectPoint(p);
+      current.set(p,cached);
+      const {x0,z0,w,d,ink,count}=cached;
+      const x=x0-origin.x,z=z0-origin.y,start=x+z*size;
+      const clip=x<0||x+w>size||z<0||z+d>size;
+      for(let j=0;j<count;j++){
+        const entry=ink[j],off=entry>>>8;
+        if(clip){
+          const col=x+(off%size),row=z+Math.floor(off/size);
+          if(col<0||col>=size||row<0||row>=size)continue;
+        }
+        pixels[start+off]=Math.max(pixels[start+off],entry&255);
       }
     },
   };
@@ -452,6 +471,17 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
   // the ground below. Treetops can extend past a shadow boundary.
   const tint=new T.Color();
   const nearby=[];
+  // The chosen asset and mountain lighting are fixed for a point's lifetime.
+  function appearance(p){
+    // The small understory reaches the same pixel size sooner.
+    const near=shrink[p.kind]?shrink[p.kind]*Math.min(1,p.scale*p.scale):1;
+    const looks=batches[p.kind], u=vary(p.x,p.z);
+    const variant=p.kind==='fir'?(p.scale<.8||u<.1?1:0):Math.floor(u*looks.length);
+    const c=p.scale*Math.cos(p.angle), s=p.scale*Math.sin(p.angle);
+    const height=stretch(p), up=Math.cos(p.tilt||0), out=Math.sin(p.tilt||0);
+    const dim=shadeAt(p.x,p.z,p.y+.6*tops[p.kind]*p.scale*height);
+    return {near,levels:looks[variant%looks.length],c,s,height,up,out,dim};
+  }
   // What you would hit at (x,z) flying at height y: its top and kind, or null.
   // What stops you at a point, if you are lower than its top. obstacle(x,z)
   // is the same test for anyone on the snow, whatever their height.
@@ -520,19 +550,13 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
       for(const p of points) {
         const d=(x-p.x)**2+(z-p.z)**2;
         if(d>p.range) continue;
-        // The small understory reaches the same pixel size sooner.
-        const near=shrink[p.kind]?shrink[p.kind]*Math.min(1,p.scale*p.scale):1;
+        const {near,levels,c,s,height,up,out,dim}=p.look ||= appearance(p);
         const lod=d<p.close*near?0:d<p.middle*near?1:2;
-        const looks=batches[p.kind], u=vary(p.x,p.z);
-        const variant=p.kind==='fir'?(p.scale<.8||u<.1?1:0):Math.floor(u*looks.length);
-        const mesh=looks[variant%looks.length][lod];
+        const mesh=levels[lod];
         if(mesh.count===mesh.instanceMatrix.count) continue;
-        const c=p.scale*Math.cos(p.angle), s=p.scale*Math.sin(p.angle);
-        const height=stretch(p), up=Math.cos(p.tilt||0), out=Math.sin(p.tilt||0);
         matrix.set(c,s*out*height,s*up,p.x,
                    0,p.scale*up*height,-p.scale*out,p.y-.08,
                    -s,c*out*height,c*up,p.z, 0,0,0,1);
-        const dim=shadeAt(p.x,p.z,p.y+.6*tops[p.kind]*p.scale*height);
         // Far rocks use bare slope weight. Nearby stone uses the tilt of its cap.
         if(mesh.material===rock)tint.setRGB((1-dim)*(p.sun??1),p.bare??0,0);
         else if(kit.ready)tint.setRGB(Math.max(.001,(1-dim)*(p.sun??1)),1-.99*T.MathUtils.smoothstep(p.tilt||0,.25,.83),1);
