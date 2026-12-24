@@ -105,7 +105,7 @@ export function atmosphere(scene,light,evening,arcade=false){
 
 // Sweep the height field along the sunlight vector once. Even a distant
 // ridgeline outside the camera shadow map can put a valley in shade.
-export function reliefShadows(world,light){
+export function reliefShadows(world,light,noise){
   const {columns}=world, field=new Float32Array(columns*901);
   const sx=Math.sign(light.x),sz=Math.sign(light.z);
   // Both resort suns follow integer grid directions. Walk every
@@ -123,6 +123,18 @@ export function reliefShadows(world,light){
       const h=world.ground((u-450)*20,(v-450)*20);
       field[k]=i<stride||cross<0||cross>=span?h:Math.max(h,field[k+offset]-rise);
     }
+  }
+  // Along each vertical column the sun can only see above this surface.
+  // A 16 m step is smaller than the penumbra used by the aerial pass.
+  if(noise){
+    const ceiling=new Uint8Array(field.length);
+    for(let i=0;i<ceiling.length;i++)ceiling[i]=Math.min(255,Math.round(field[i]/16));
+    const lightFloor=new T.DataTexture(ceiling,columns,901,T.RedFormat);
+    lightFloor.unpackAlignment=1;
+    lightFloor.minFilter=lightFloor.magFilter=T.LinearFilter;
+    lightFloor.needsUpdate=true;
+    noise.addEventListener('dispose',()=>lightFloor.dispose());
+    noise.userData.lightFloor=lightFloor;
   }
   return (x,z,y)=>{
     const u=Math.max(0,Math.min(columns-1.001,x/20+450)),v=Math.max(0,Math.min(899.999,z/20+450));

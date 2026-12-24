@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Vector3, Scene, MeshBasicMaterial } from '../dist/vendor/three.module.js';
-import { reliefShadows } from '../dist/alpine.js';
+import { reliefShadows, snowNoise } from '../dist/alpine.js';
 import { driftHeight, groomingMask, terrainTile, terrainTiles } from '../dist/terrain.js';
 import { SNOW } from '../dist/parks.js';
 
@@ -87,9 +87,21 @@ for (const [resort, sun, x, z] of [
   test(`${resort} · a ridge shades the ground away from the sun`, () => {
     const ridge=resort==='Tignes'?12000:0;
     const world = { columns:resort==='Tignes'?1201:901, ground: (x, z) => x === ridge && z === 0 ? 200 : 0 };
-    const shade = reliefShadows(world, sun);
+    const noise=snowNoise(sun);
+    const shade = reliefShadows(world, sun, noise);
     assert.equal(shade(ridge+x, z, 0), 1);
     assert.equal(shade(ridge-x, -z, 0), 0);
     assert.equal(shade(ridge+x, z, 210), 0);
+    const floor=noise.userData.lightFloor;
+    const at=(x,z)=>floor.image.data[(450+z/20)*world.columns+450+x/20]*16;
+    assert.equal(at(ridge-x,-z),0);
+    const height=at(ridge+x,z);
+    assert.ok(height>0&&height<200);
+    assert.equal(shade(ridge+x,z,height-26),1);
+    assert.equal(shade(ridge+x,z,height+8),0);
+    let disposed=0;
+    floor.addEventListener('dispose',()=>disposed++);
+    noise.dispose();
+    assert.equal(disposed,1);
   });
 }

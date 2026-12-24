@@ -1,3 +1,4 @@
+import { valleyLight } from './valley.js';
 import * as T from './vendor/three.module.js';
 
 // Speed is always in m/s. Preserve actual travel time and progressively bring
@@ -17,7 +18,7 @@ export function lens(mode,pace,portrait){
 
 // A short virtual shutter projects the snow's motion from the depth buffer.
 // Keep the rider, trail ahead and distant landmarks legible at full speed.
-export function speedPass(renderer,light,tier){
+export function speedPass(renderer,light,tier,noise){
   const hdr=tier>0&&renderer.extensions.has('EXT_color_buffer_float');
   const bloom=hdr&&tier>=2;
   // Half-float rendering and multisampling have separate device limits.
@@ -42,9 +43,15 @@ export function speedPass(renderer,light,tier){
     projection:{value:new T.Vector2()},sun:{value:new T.Vector3()},helmet:{value:false},storm:{value:false},
     exposure:{value:1}
   };
+  const geometry=new T.PlaneGeometry(2,2);
+  const shafts=bloom&&noise?.userData.lightFloor?valleyLight(noise,geometry,vertexShader,uniforms.projection):null;
+  if(shafts)Object.assign(uniforms,{
+    iceMap:{value:shafts.target.textures[0]},sunMap:{value:shafts.target.textures[1]},
+    sundown:noise.userData.sky.sundown,beamDir:{value:new T.Vector3()}
+  });
   const shader=new T.ShaderMaterial({
     uniforms,depthTest:false,depthWrite:false,vertexShader,
-    defines:{...(tier>0?{CONTACT:1}:{}),...(bloom?{BLOOM:1}:{})},
+    defines:{...(tier>0?{CONTACT:1}:{}),...(bloom?{BLOOM:1}:{}),...(shafts?{SHAFTS:1}:{})},
     fragmentShader:`
       varying vec2 coord;
       uniform sampler2D colorMap, depthMap, glowMap;
@@ -53,6 +60,11 @@ export function speedPass(renderer,light,tier){
       uniform vec3 sun;
       uniform float shutter,exposure;
       uniform bool helmet,storm;
+      #ifdef SHAFTS
+        uniform sampler2D iceMap,sunMap;
+        uniform vec3 beamDir;
+        uniform float sundown;
+      #endif
       float distanceAt(vec2 uv){
         float z=texture2D(depthMap,uv).r;
         return 1./mix(clip.x,clip.y,z);
@@ -110,6 +122,24 @@ export function speedPass(renderer,light,tier){
           haloLight+=texture2D(glowMap,coord+offset).rgb+texture2D(glowMap,coord-offset).rgb;
           color.rgb+=haloLight*.023;
         #endif
+        #ifdef SHAFTS
+        if(depth>100.&&!storm){
+          vec3 ray=vec3((coord-.5)/projection,-1.);
+          float inverseLength=inversesqrt(dot(ray,ray));
+          float range=depth/inverseLength;
+          vec4 t=clamp((range-vec4(0.,1000.,2800.,5400.))/vec4(1000.,1800.,2600.,3400.),0.,1.);
+          vec4 layers=t-vec4(t.yzw,0.);
+          float mass=dot(texture2D(iceMap,coord),layers);
+          float lit=dot(texture2D(sunMap,coord),layers)/(mass+.001);
+          float angle=max(0.,dot(ray*inverseLength,beamDir));
+          float forward=pow(angle,8.);
+          float strength=(1.-exp(-mix(.000114,.000172,sundown)*mass))*smoothstep(100.,820.,range);
+          vec3 shade=mix(vec3(.026,.081,.19),vec3(.061,.035,.117),sundown);
+          vec3 light=mix(vec3(.34,.50,.76),vec3(.38,.21,.33),sundown);
+          light+=mix(vec3(1.,.96,.89),vec3(1.,.42,.12),sundown)*(.085+.93*forward+.011/(1.021-angle));
+          color.rgb=mix(color.rgb,mix(shade,light,lit*lit),strength);
+        }
+        #endif
         // Visibility drops through successive layers of airborne crystals.
         if(storm){
           float mist=1.-exp(-.0017*depth);
@@ -142,7 +172,7 @@ export function speedPass(renderer,light,tier){
       }
     `
   });
-  const quad=new T.Mesh(new T.PlaneGeometry(2,2),shader);
+  const quad=new T.Mesh(geometry,shader);
   quad.frustumCulled=false;screen.add(quad);
   if(bloom){
     const material=new T.ShaderMaterial({
@@ -178,6 +208,7 @@ export function speedPass(renderer,light,tier){
     compile(){
       renderer.compile(screen,camera);
       if(bloom)renderer.compile(highlights,camera);
+      if(shafts)renderer.compile(shafts.scene,camera);
     },
     render(scene,eye,pace,turn,helmet=false,storm=false){
       renderer.getDrawingBufferSize(size);
@@ -195,16 +226,20 @@ export function speedPass(renderer,light,tier){
         renderer.setRenderTarget(glow);
         renderer.render(highlights,camera);
       }
-      renderer.setRenderTarget(null);
       const projection=eye.projectionMatrix.elements;
       uniforms.projection.value.set(.5*projection[0],.5*projection[5]);
       const sun=uniforms.sun.value.copy(light).transformDirection(eye.matrixWorldInverse);
+      if(shafts&&!storm){
+        uniforms.beamDir.value.copy(sun);
+        shafts.render(renderer,camera,eye,size);
+      }
+      renderer.setRenderTarget(null);
       if(sun.z<0.){
         sun.x=.5-sun.x*uniforms.projection.value.x/sun.z;
         sun.y=.5-sun.y*uniforms.projection.value.y/sun.z;
       }
       renderer.render(screen,camera);
     },
-    dispose(){glow?.dispose();highlights.children[0]?.material.dispose();frame.dispose();quad.geometry.dispose();shader.dispose();}
+    dispose(){shafts?.dispose();glow?.dispose();highlights.children[0]?.material.dispose();frame.dispose();quad.geometry.dispose();shader.dispose();}
   };
 }

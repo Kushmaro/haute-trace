@@ -413,7 +413,7 @@ export function terrainTiles(map,scene,shadeAt,material,distant,range){
 }
 
 export function buildTerrain(world,scene,noise,light){
-  const shade=snowShade(light), shadeAt=reliefShadows(world,light), models=makeScenery();
+  const shade=snowShade(light), shadeAt=reliefShadows(world,light,noise), models=makeScenery();
   mountainMaps(world,noise);
   shade.boots=new T.Vector4();
   shade.wear=snowWear();

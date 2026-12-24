@@ -118,15 +118,15 @@ export const mountainAir=`
     float falloff=ray.y*.00087;
     float column=abs(falloff)<.002 ? 1.-.5*falloff : (1.-exp(-falloff))/falloff;
     float aerosol=exp((2200.-cameraPosition.y)*.00087)*column;
-    float optical=density*(range-86.)*(.46+.47*aerosol);
+    float optical=density*(range-86.)*(.45+.39*aerosol);
     float low=1.-smoothstep(1630.,3000.,point.y);
     float sunward=pow(forward,7.);
-    vec3 high=mix(vec3(.076,.27,.54),vec3(.138,.09,.248),sundown);
-    vec3 air=mix(high,haze,.79*smoothstep(.22,2.38,optical));
+    vec3 high=mix(vec3(.062,.226,.503),vec3(.111,.071,.202),sundown);
+    vec3 air=mix(high,haze,.85*smoothstep(.35,2.24,optical));
     vec3 warm=mix(vec3(1.,.96,.89),vec3(1.,.42,.12),sundown);
     // Narrow forward scattering keeps the sun bright without washing out
     // several kilometres of shaded forest underneath it.
-    float halo=.0038/(1.009-forward);
+    float halo=.0032/(1.009-forward);
     air+=warm*(halo+.134*sunward)*smoothstep(800.,7800.,range);
     vec3 beta=mix(vec3(.77,.96,1.26),vec3(1.13,1.08,.98),sundown);
     vec3 transmittance=exp(-optical*beta);

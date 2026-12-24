@@ -154,7 +154,7 @@ export class View {
     this.graphics=new Graphics(quality,phone);
     if(this.scene){
       this.pass.dispose();
-      this.pass=speedPass(this.renderer,this.lightOffset,this.graphics.tier);
+      this.pass=speedPass(this.renderer,this.lightOffset,this.graphics.tier,this.noise);
       this.sun.shadow.dispose();
       this.sun.shadow.map=null;
       this.configureShadows();
@@ -224,12 +224,12 @@ export class View {
     scene.fog=new T.FogExp2(c.forest?0xb7abc3:0x99bce0,c.free?.000090:.0068);
     this.camera.far=c.free?70000:360;
     this.lightOffset=c.forest?new T.Vector3(22,8.6,-88):new T.Vector3(-64,34,-32);
-    this.pass=speedPass(this.renderer,this.lightOffset,this.graphics.tier);
     this.noise=c.free||kit.ready?atmosphere(scene,this.lightOffset,c.forest,!c.free):snowNoise();
     if(c.free)this.noise.userData.sight={value:new T.Vector4(0,0,0,0)};
     this.weather=c.free?{noise:this.noise,coating:{value:0},sunlit:{value:1}}:null;
     this.snowfall=c.free?snowfall(scene,c.forest,phone):null;
     this.mountain=c.free?buildTerrain(c,scene,this.noise,this.lightOffset):buildMountain(c,scene,this.noise);
+    this.pass=speedPass(this.renderer,this.lightOffset,this.graphics.tier,this.noise);
     const sun=this.sun=new T.DirectionalLight(c.forest?0xffb869:0xffe3bd,c.forest?7.3:4.65);
     sun.castShadow=true;
     if(c.free)scene.onBeforeRender=(_,scene,camera)=>this.mountain.select(camera,sun);
