@@ -44,6 +44,23 @@ test('the six snowy boughs stay inside their own atlas tiles through both visibl
   }
 });
 
+test('the trunk and branch stubs wrap around the hidden bark strip without a stretched seam',()=>{
+  const trees=scenery('trees');
+  for(const name of ['pine','fir','sapling'])for(const level of ['', '_lod1']){
+    const {geometry:g}=trees[name+level];
+    const {start,count}=g.groups[1], {uv}=g.attributes;
+    for(let i=start;i<start+count;i+=3){
+      let min=Infinity,max=-Infinity;
+      for(let j=0;j<3;j++){
+        const k=g.index.getX(i+j),u=2048*uv.getX(k),v=2048*(1-uv.getY(k));
+        assert.ok(u>=8&&u<=1288&&v>=584&&v<=728);
+        min=Math.min(min,v);max=Math.max(max,v);
+      }
+      assert.ok(max-min<30,name+level);
+    }
+  }
+});
+
 test('each rock level has solid ledges, a common summit and a buried root',()=>{
   const rocks=scenery('rocks'),material=new MeshBasicMaterial();
   for(const name of ['crag_a','crag_b','rock_a','rock_b','rock_c']){

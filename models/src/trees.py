@@ -105,6 +105,40 @@ def sheet(name,pixels):
     im.alpha_mode='CHANNEL_PACKED';im.pixels.foreach_set(pixels.ravel())
     im.filepath_raw=out('tex',name+'.png');im.file_format='PNG';im.save()
 
+# The open strip between the first two bough rows can carry the trunks.
+# Height runs along U. Wrap the other axis around the trunk without a seam.
+def paint_bark(atlas):
+    x,t=np.meshgrid(np.linspace(-1.3,7.15,1296),np.arange(-6,150)/144)
+    a=t*2*math.pi
+    p=np.stack([x,np.cos(a),np.sin(a)],axis=-1)
+    def grain(u,v,seed):return vnoise(p*[u,v,v],seed)
+    twist=.016*grain(1.6,1.94,8)+.008*grain(4.5,2.1,2)
+    u=23*(t+twist)+.129*grain(17,7,3)
+    v=5.8*x+.87*grain(2.6,4.2,7)+.21*grain(11,7,9)
+    # Overlapping vertical plates of scaly bark separated by dark fissures.
+    first,last,tag=np.inf,np.inf,0
+    for i in (-1,0,1):
+        for j in (-1,0,1):
+            pu,pv=np.floor(u)+i,np.floor(v)+j
+            v0=np.stack([pu%23,pv,np.zeros_like(pv)],axis=-1)
+            r=pu-u+.48+.355*vnoise(v0,41)
+            s=pv-v+.5+.423*vnoise(v0,23)
+            d=np.hypot(r,s)
+            tag=np.where(d<first,vnoise(v0,11),tag)
+            last=np.minimum(last,np.maximum(d,first))
+            first=np.minimum(first,d)
+    crack=np.clip((last-first)*9,0,1)
+    curl=np.clip(1-abs(last-first-.155)*7,0,1)
+    tone=(.97+.245*tag+.29*grain(22,17,29)+.23*grain(97,22,17)+.17*grain(6,4,14))
+    tone*=.47+.53*crack+.175*curl
+    warm=np.array([.461,.308,.205])
+    cool=np.array([.386,.381,.349])
+    lichen=np.clip(.45+grain(3.2,2.8,14)+.46*grain(27,15,12),0,1)[...,None]
+    scales=np.clip(.45+grain(17,9,38),0,1)*grain(5,17,73)
+    bark=(warm+lichen*(cool-warm))*(tone+.38*scales)[...,None]
+    assert not np.any(atlas[578:734,:,3])
+    atlas[578:734,:1296,:3]=bark
+
 # Two columns of six distinct boughs. Bare, lightly dusted and loaded
 # profiles are also reused for the curtains of dry growth underneath.
 loads=(.63,.37,.075,.94,.18,.81)
@@ -114,32 +148,41 @@ if stage=='twig':
         s=fresh(48,(1024,680),'None');s.view_settings.view_transform='Standard'
         s.render.film_transparent=True
         twig(i+21,sn,.24 if i==4 else .31)
-        sky(0xc0d7fa,0xd7e9ff,.54); sun((.6,.93,.61),1.75,(1,.97,.91),12)
-        camera((.53,3,0),(.53,0,-.0001),ortho=1.24);s.camera.rotation_euler=(0,0,0)
+        sky(0xc0d7fa,0xd7e9ff,.59); sun((-.23,.96,.62),1.60,(1,.97,.91),17)
+        # View along the stem so the curved snow lip and its blue underside
+        # stay visible when the viewer gets close to a hanging branch.
+        angle=.452 if sn>.25 else .24
+        camera((.50+3*math.sin(angle),3*math.cos(angle),0),(.50,0,0),ortho=1.24)
+        s.camera.rotation_euler=(0,angle,0)
         p=out('tex',f'_twig{i}.png');s.render.image_settings.color_mode='RGBA';render(p)
         im=bpy.data.images.load(p)
         tiles.append(bleed(np.array(im.pixels[:],np.float32).reshape(680,1024,4)))
         os.remove(p)
     atlas=np.concatenate([np.concatenate(tiles[i:i+2],1) for i in range(0,6,2)],0)
-    sheet('conifer_branches',np.pad(atlas,((4,4),(0,0),(0,0))))
+    atlas=np.pad(atlas,((4,4),(0,0),(0,0)))
+    paint_bark(atlas)
+    sheet('conifer_branches',atlas)
     sys.exit()
 
 fresh(36,(512,1024));H=7.15
 bm=texmat('Needles',out('tex','conifer_branches.png'),rough=.75,alpha=True)
 atlas=np.empty((2048,2048,4),dtype='f')
-bpy.data.images['conifer_branches.png'].pixels.foreach_get(atlas.ravel())
+texture=bpy.data.images['conifer_branches.png']
+texture.alpha_mode='CHANNEL_PACKED'
+texture.pixels.foreach_get(atlas.ravel())
 # The alpha and brightness of these particular needles determine where a
 # solid snow drift can sit. Sample a neighbourhood to soften tiny gaps.
 caps=atlas[...,3]*np.clip((atlas[...,2]-.1)*2.8,0,1)
 caps=caps.reshape(128,16,128,16).mean((1,3))
+caps=sum(np.roll(caps,(x,y),(0,1)) for x in (-2,0,2) for y in (-2,0,2))/9
 del atlas
-bark=pbr('Bark',rough=.95,vcol=True)
+bark=texmat('Bark',texture,rough=.95)
 up=np.array([0.,1.,0.])
 
 def tree(name,seed,R0,rows,per,heavy,base,shape,droop,lean,low=False):
     g=np.random.default_rng(seed)
     V=[];N=[];UV=[];F=[];shade=[]
-    tv=[];tc=[];nt=[];tf=[]
+    tv=[];tc=[];nt=[];tf=[];bark_uv=[]
 
     def spine(y):
         f=y/H
@@ -149,33 +192,53 @@ def tree(name,seed,R0,rows,per,heavy,base,shape,droop,lean,low=False):
         d=np.array([math.cos(a),0,math.sin(a)])
         side=np.cross(d,up)
         s0=len(V)
-        loaded=steps>1 and loads[k]>.57 and L>.89 and math.cos(a*7)>.14
-        if loaded: steps=4
-        profile=(-1,-.59,-.31,0,.29,.62,1) if loaded else (-1,-.28,.25,1) if steps>1 else (-1,0,1)
+        # Spend vertices on the long, heavily laden boughs nearest eye level.
+        loaded=steps>1 and loads[k]>.57 and L>1.29
+        if loaded:steps=4
+        elif steps>1 and L<.82:steps=2
+        profile=(-1,-.61,-.273,0,.265,.61,1) if loaded else (-1,-.28,.25,1) if steps>2 else (-1,0,1)
         n=len(profile)
         sweep=math.sin(13*a+seed)
         flip=-1 if math.cos(a*23)>0 else 1
         def axis(t):
             return b+L*(d*(math.cos(pitch)*t)+up*(math.sin(pitch)*t+bow*t*(1-t)*(1-2*t)*5)+side*curl*t*t)
+        lift=up*math.cos(pitch)-d*math.sin(pitch)
+        # Crop away transparent borders while retaining a mip-safe margin
+        # around each twig silhouette, including the widest needle spray.
+        width=(.365,.318,.368,.412,.303,.414)[k]
+        start,end=(.082,.924) if loads[k]<.25 else (.09,.913)
         for i in range(steps+1):
             t=i/steps; angle=roll*(.55+t)
             # Fold the branch along its central stem. The leading tips and
             # fine sprays get thinner UVs to reduce canopy overdraw.
-            span=.465 if steps==1 else .423+.061*math.sin(4.6*t)-.012*t
+            span=width*(1-.83*max(0,t-.56)) if steps>1 else width
             for j in profile:
                 offset=j*span
-                u=.5*(k%2+.044+.90*t)
+                u=.5*(k%2+start+(end-start)*t)
                 v=(4+680*(k//2+.5+flip*offset))/2048
-                cap=caps[int(128*v),int(128*u)] if loaded else 0
-                fall=(.56+.45*t+.12*sweep*j)*abs(offset)**1.43-.084*cap
-                p=axis(t)+w*L*.82*(side*offset*math.cos(angle)+up*(offset*math.sin(angle)-fall)+d*.12*offset*sweep)
+                cap=caps[int(128*v),int(128*u)] if steps>1 else 0
+                fall=(.52+.48*t+.12*sweep*j)*abs(offset)**1.44
+                # A drift pushes outward normal to its supporting limb.
+                rise=cap*(.052+.058*loads[k])*(1-.37*abs(j))
+                p=axis(t)+w*L*.82*(side*offset*math.cos(angle)+up*(offset*math.sin(angle)-fall)
+                                     +d*.12*offset*sweep+rise*lift)
                 V.append(p); r=p-spine(max(0,p[1]));r[1]=0
                 radius=np.linalg.norm(r);r/=max(radius,.05)
-                N.append(u3(.78*r+up*(1.12-.92*abs(offset))+(.53+cap)*offset*side))
+                normal=.78*r+up*(1.12-.92*abs(offset))+(.53+cap)*offset*side
+                if low:normal+=.21*lift+.56*d
+                N.append(u3(normal))
                 UV.append((u,v))
                 exposure=min(1.,radius/(R0*max(.055,1-p[1]/H)+.12))
                 value=(.35+.74*exposure**1.05)*(1-.34*abs(offset))
+                if low:value*=1+.098*max(0,base-1.47)
                 shade.append((value*(.86+.14*exposure),value*(.91+.09*exposure),value,1.))
+        if steps>1:
+            # Mix the rolled edge normals with the broad shape of the tree.
+            surface=np.array(V[s0:]).reshape(steps+1,n,3)
+            along,across=np.gradient(surface,axis=(0,1))
+            shape=np.cross(across,along).reshape(-1,3)
+            for i,normal in enumerate(shape,s0):
+                N[i]=u3(N[i]+u3(normal)*(.92 if loaded else .52))
         for i in range(steps):
             for j in range(n-1):
                 q=s0+i*n+j
@@ -197,7 +260,12 @@ def tree(name,seed,R0,rows,per,heavy,base,shape,droop,lean,low=False):
             pitch=-droop*(1-.84*q)+.76*max(q-.84,0)/.16+g.uniform(-.24,.15)-.28*load
             b=spine(y+g.uniform(-.12,.12))
             roll=g.uniform(-.42,.51)
-            w=g.uniform(1.06,1.31)*(1.06 if low else 1)
+            w=g.uniform(1.06,1.31)
+            if low:
+                # The middle mesh replaces the hanging sprays with a
+                # broader silhouette, especially where the needles are bare.
+                L*=1.029
+                w*=(1.34 if rows<=12 else 1.27)-.13*load
             sag=(.053+.076*load)*(1-.47*q)
             axis=card(b,a,L,pitch,roll,kind,w,1 if low else 3,sag,g.uniform(-.11,.11))
             for s in (-1,1):
@@ -206,8 +274,13 @@ def tree(name,seed,R0,rows,per,heavy,base,shape,droop,lean,low=False):
                 length=L*(1-along)*g.uniform(.79,1.09)
                 hang=g.uniform(-1.57,-1.03)+.36*q
                 tile=g.choice([1,2,4],p=[.09+.35*load,.64-.35*load,.27])
-                if not low:
-                    card(axis(along),angle,length,hang,s*.40,tile,1.03)
+                if low:continue
+                if s==-1 and load>.57 and L>1.16:
+                    # A second stem lies just below the laden spine. Leave
+                    # the opposing spray free to hang under its own weight.
+                    card(axis(.23)-up*.043*L,a+.174*math.sin(5.4*a),L*.746,
+                         pitch-.117,roll-.138,2 if tile!=4 else 4,w*1.014)
+                else:card(axis(along),angle,length,hang,s*.40,tile,1.03)
         # Tufts of short, suppressed growth between successive whorls.
         roll=g.uniform(-.54,.54)
         for i in range((2 if q>.72 or rows<=12 else 1) if low else 3):
@@ -219,7 +292,8 @@ def tree(name,seed,R0,rows,per,heavy,base,shape,droop,lean,low=False):
     # Fluted trunk with warm sun-facing ridges and dark vertical valleys.
     n=5 if low else (18 if base>2 else 11)
     rings=[(-1.3,.19),(.03,.183),(.32,.147),(1.2,.124),(2.3,.105),(3.8,.072),(5.4,.046),(H-.36,.015)]
-    if not low and base>2:
+    if low:rings=[rings[j] for j in (0,1,3,5,7)]
+    elif base>2:
         rings[3:3]=[(.49,.136),(.67,.128),(.94,.126)]
     offset=len(tv)
     for y,r in rings:
@@ -228,8 +302,10 @@ def tree(name,seed,R0,rows,per,heavy,base,shape,droop,lean,low=False):
             normal=np.array([math.cos(a),0,math.sin(a)])
             ridge=.17*math.cos(i*3+.74*y)+.13*math.sin(i*8+seed)+.12*math.cos(1.7*i+11*y)
             tv.append(spine(max(0,y))+up*min(0,y)+normal*r*(1+.52*ridge))
-            tc.append(srgb(0x675346)*(.67+ridge+.15*math.sin(y*7+i)))
+            tone=(.68+ridge+.12*math.sin(y*7+i))*(.60+.40*min(1,max(0,(base-y)/.78)))
+            tc.append([tone*.92,tone,tone])
             nt.append(normal)
+            bark_uv.append(((y+1.3)/8.45,i/n))
     for k in range(len(rings)-1):
         for i in range(n):
             a=offset+k*n+i;b=offset+k*n+(i+1)%n
@@ -242,15 +318,20 @@ def tree(name,seed,R0,rows,per,heavy,base,shape,droop,lean,low=False):
             d=np.array([math.cos(a),0,math.sin(a)])
             side=np.cross(d,up)
             b=spine(base*(.85-.108*j))
-            tip=b+(.36+.085*math.cos(a*2))*d+.087*math.sin(a*4)*up
+            length=.301+.087*math.cos(a*2)
+            rise=.082*math.sin(a*4)
             k=len(tv)
-            for i in range(3):
-                angle=2*math.pi*i/3
-                normal=side*math.cos(angle)+up*math.sin(angle)
-                tv.append(b+.068*d+.033*normal);nt.append(normal)
-                tc.append(srgb(0x58412e))
-            tv.append(tip);nt.append(d);tc.append(srgb(0x8c7458))
-            tf.extend([(k+i,k+(i+1)%3,k+3) for i in range(3)])
+            for u in (0,1):
+                for i in range(5):
+                    angle=2*math.pi*i/5
+                    normal=side*math.cos(angle)+up*math.sin(angle)
+                    t=.078 if not u else length+.036*math.sin(5*i+2*j)
+                    tv.append(b+d*t+up*(rise*u)+normal*(.058-.034*u))
+                    bark_uv.append(((b[1]+1.3+t)/8.45,(j%4)*.23+i*.039))
+                    nt.append(u3(normal+.42*d*u))
+                    tc.append([.63+.29*u,.60+.27*u,.54+.21*u])
+            tf.extend((k+i,k+(i+1)%5,k+5+(i+1)%5,k+5+i) for i in range(5))
+            tf.append(tuple(range(k+5,k+10)))
 
     ob=mesh(name,np.array(V),F,mat_=bm);me=ob.data
     uv=me.uv_layers.new(name='UV')
@@ -260,13 +341,34 @@ def tree(name,seed,R0,rows,per,heavy,base,shape,droop,lean,low=False):
     ca=me.color_attributes.new('Color','FLOAT_COLOR','POINT')
     ca.data.foreach_set('color',np.array(shade).ravel())
     tr=mesh(name+'_t',np.array(tv),tf,np.array(tc),mat_=bark)
-    tr.data.uv_layers.new(name='UV')
+    uv=tr.data.uv_layers.new(name='UV')
+    for f in tr.data.polygons:
+        wrap=max(bark_uv[i][1] for i in f.vertices)>.5
+        for j in f.loop_indices:
+            u,t=bark_uv[tr.data.loops[j].vertex_index]
+            if wrap and t==0:t=1
+            uv.data[j].uv=((8+1280*u)/2048,(584+144*t)/2048)
     active(tr,ob);bpy.ops.object.join()
     ob.data.normals_split_custom_set_from_vertices(G2B(N+nt).tolist())
     return ob
-nt=bm.node_tree; b=nt.nodes['Principled BSDF']; tx=[n for n in nt.nodes if n.type=='TEX_IMAGE'][0]; vc=nt.nodes.new('ShaderNodeVertexColor'); vc.layer_name='Color'; mx=nt.nodes.new('ShaderNodeMix'); mx.data_type='RGBA'; mx.blend_type='MULTIPLY'; mx.inputs[0].default_value=1
-nt.links.new(tx.outputs[0],mx.inputs[6]); nt.links.new(vc.outputs[0],mx.inputs[7]); nt.links.new(mx.outputs[2],b.inputs['Base Color'])
-rd=nt.nodes.new('ShaderNodeMath'); rd.operation='GREATER_THAN'; rd.inputs[1].default_value=.42; nt.links.new(tx.outputs[1],rd.inputs[0]); nt.links.new(rd.outputs[0],b.inputs['Alpha'])   # the game's alphaTest
+# Blender and the game both multiply the branch atlas by crown shade.
+for material in [bm,bark]:
+    nt=material.node_tree
+    b=nt.nodes['Principled BSDF']
+    tx=next(n for n in nt.nodes if n.type=='TEX_IMAGE')
+    vc=nt.nodes.new('ShaderNodeVertexColor')
+    vc.layer_name='Color'
+    mx=nt.nodes.new('ShaderNodeMix')
+    mx.data_type='RGBA'; mx.blend_type='MULTIPLY'; mx.inputs[0].default_value=1
+    nt.links.new(tx.outputs[0],mx.inputs[6])
+    nt.links.new(vc.outputs[0],mx.inputs[7])
+    nt.links.new(mx.outputs[2],b.inputs['Base Color'])
+    if material==bm:
+        rd=nt.nodes.new('ShaderNodeMath')
+        rd.operation='GREATER_THAN'
+        rd.inputs[1].default_value=.42
+        nt.links.new(tx.outputs[1],rd.inputs[0])
+        nt.links.new(rd.outputs[0],b.inputs['Alpha'])
 spec={
     'pine':dict(seed=5,R0=1.59,shape=.59,rows=16,per=6,heavy=[.22,.31,.16,.09,.13,.09],droop=.39,base=2.26,lean=.36),
     'fir':dict(seed=9,R0=1.81,shape=.71,rows=15,per=6,heavy=[.34,.12,.07,.17,.08,.22],droop=.51,base=1.47,lean=-.14),
@@ -281,8 +383,8 @@ sc.view_settings.view_transform='Standard'
 sc.view_settings.look='None'
 sc.render.image_settings.color_mode='RGBA'
 sc.cycles.transparent_max_bounces=36
-sky(0xe4eeff,0xdbe7f3,1.12)
-sun((-.52,1.15,.84),1.31,(1,.97,.92),7)
+sky(0xe4eeff,0xdbe7f3,.931)
+sun((-.52,1.15,.84),1.13,(1,.97,.92),7)
 for o in obs:o.hide_render=True
 for i,n in enumerate(('pine','fir')):
     # Photograph the actual crowns for the two crossed far cards.

@@ -82,11 +82,14 @@ async function texture(name,srgb,small){
 
 // Needles are lit by the shape of the whole tree, from both sides of each card.
 const roundNormals=T.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0','1.0');
+// The front boughs project towards us on the 3D crown. Give the crossed
+// far cards some of that same tilt as the rider changes viewing angle.
+const farNormals=roundNormals+'\nnormal=normalize(normal+.25*normalize(vViewPosition));\n';
 // Mip levels average thin needles and cut-outs away. Restore their coverage so
 // distant branches keep their density instead of dissolving.
-function keepCoverage(material,size){
+function keepCoverage(material,size,normals=roundNormals){
   material.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>',roundNormals).replace('#include <alphamap_fragment>',`#include <alphamap_fragment>
+    shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>',normals).replace('#include <alphamap_fragment>',`#include <alphamap_fragment>
       { vec2 dx=dFdx(vAlphaMapUv*${size}.), dy=dFdy(vAlphaMapUv*${size}.);
         diffuseColor.a*=1.+.28*max(0.,.5*log2(max(dot(dx,dx),dot(dy,dy)))); }`);
   };
@@ -98,8 +101,8 @@ function makeMaterials(m){
   const lambert=o=>new T.MeshLambertMaterial(o);
   const all={
     Needles:keepCoverage(lambert({map:m.conifer_branches,alphaMap:m.conifer_branches_alpha,alphaTest:.42,vertexColors:true,side:T.DoubleSide}),2048),
-    Bark:lambert({vertexColors:true}),
-    FarTree:keepCoverage(lambert({map:m.conifer_far,alphaMap:m.conifer_far_alpha,alphaTest:.4,side:T.DoubleSide}),1024),
+    Bark:lambert({map:m.conifer_branches,vertexColors:true}),
+    FarTree:keepCoverage(lambert({map:m.conifer_far,alphaMap:m.conifer_far_alpha,alphaTest:.4,side:T.DoubleSide}),1024,farNormals),
     rocks:new T.MeshStandardMaterial({roughness:.89,envMapIntensity:.35,map:m.rocks_color,normalMap:m.rocks_normal,normalScale:relief(1)}),
     RockFar:lambert({vertexColors:true}),
     Buildings:new T.MeshStandardMaterial({roughness:.78,envMapIntensity:.32,map:m.buildings_color,alphaMap:m.buildings_color_alpha,alphaTest:.5,normalMap:m.buildings_normal,normalScale:relief(.9),vertexColors:true}),
