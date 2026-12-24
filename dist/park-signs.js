@@ -158,4 +158,5 @@ export function parkSigns(world,scene){
   gates(world,group);
   group.traverse(o=>{if(o.isMesh)o.castShadow=o.receiveShadow=true;});
   scene.add(group);
+  return group;
 }

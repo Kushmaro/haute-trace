@@ -319,6 +319,20 @@ function banner(width,text){
   return {mesh,write};
 }
 
+// A long park can bend back towards the camera or pass beneath a lift.
+// Measure to the whole footprint, ignoring altitude. Leave 200 m between
+// entering and leaving the distant band so turns don't flicker at its edge.
+export function parkCulling(objects){
+  const bounds=objects.map(o=>new T.Box3().setFromObject(o));
+  return ({x,z})=>{
+    for(let i=0;i<objects.length;i++){
+      const {min:a,max:b}=bounds[i];
+      const dx=max(a.x-x,x-b.x,0), dz=max(a.z-z,z-b.z,0);
+      objects[i].visible=dx*dx+dz*dz<(objects[i].visible?2600:2400)**2;
+    }
+  };
+}
+
 let material;
 // Everything you see on the fun slopes, and what happens as you ride them:
 // bells ring as you pass, and the slalom times you from gate to finish.
@@ -371,7 +385,7 @@ export function funProps(world,scene){
       clocks.push(Object.assign(slalomClock(piste,f.slalom),{write:end.write}));
     }
   }
-  return (run,dt)=>{
+  function update(run,dt){
     const out={};
     if(!run.free||run.ride)return out;
     if(run.rewinding){for(const c of clocks)c.running=null;return out;}
@@ -388,5 +402,7 @@ export function funProps(world,scene){
       Object.assign(out,e);
     }
     return out;
-  };
+  }
+  update.cull=parkCulling(group.children);
+  return update;
 }

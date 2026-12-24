@@ -16,6 +16,7 @@ import { SNOW } from './parks.js';
 import { signView } from './sign-view.js';
 import { driftScale } from './snow-conditions.js';
 import { parkSigns } from './park-signs.js';
+import { parkCulling } from './funslopes.js';
 import { freestyleLines } from './park-view.js';
 import { tileSize as size } from './terrain-features.js';
 
@@ -306,7 +307,7 @@ function markers(world,scene){
 function parks(world,scene,noise,shade,shadeAt){
   const surface=alpineSnow(noise,shade);
   surface.polygonOffset=true;surface.polygonOffsetFactor=-1;surface.polygonOffsetUnits=-2;
-  parkSigns(world,scene);
+  const details=[...parkSigns(world,scene).children];
   const update=freestyleLines(world,scene,surface,shadeAt,noise.userData.elapsed);
   for(const piste of world.parks||[]){
     const entry=world.sparkEntrance?.piste===piste?world.sparkEntrance:null;
@@ -342,8 +343,10 @@ function parks(world,scene,noise,shade,shadeAt){
     const mesh=new T.Mesh(geo,surface);
     mesh.receiveShadow=true;
     scene.add(mesh);
+    details.push(mesh);
   }
-  return update;
+  const cull=parkCulling(details);
+  return run=>{cull(run);update(run);};
 }
 
 export function terrainTiles(map,scene,shadeAt,material,distant,range){

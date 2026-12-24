@@ -641,6 +641,7 @@ export class View {
     }
     const {pivot}=this, {sin,cos,atan}=Math;
     this.mountain(run,mode===1);
+    this.fun?.cull(run);
     this.weather.coating.value=run.coating=snowPickup(run,dt);
     const height=run.altitude+1;
     const shade=this.mountain.shadeAt(x,z,height);
