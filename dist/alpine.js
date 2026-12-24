@@ -141,16 +141,39 @@ export function reliefShadows(world,light){
   };
 }
 
+// One set per scene, shared between near tiles, horizon strips and park
+// geometry. The original bitmap belongs to the cached resort.
+export function mountainMaps(world,noise){
+  const {hillLight,treeCover,columns}=world;
+  const maps=noise.userData.terrain={};
+  if(hillLight)maps.hillLight=new T.Texture(hillLight);
+  if(treeCover?.pixels)maps.woods=new T.DataTexture(treeCover.pixels,columns-1,900,T.RedFormat);
+  for(const map of Object.values(maps)){
+    map.flipY=false;
+    map.magFilter=T.LinearFilter;
+    map.minFilter=T.LinearMipmapLinearFilter;
+    map.generateMipmaps=true;
+    map.needsUpdate=true;
+    noise.addEventListener('dispose',()=>map.dispose());
+  }
+  noise.userData.span=new T.Vector2((columns-1)*20,18000);
+}
+
 export function alpineSnow(noise,shade){
   const mat=new T.MeshLambertMaterial({vertexColors:true});
   mat.defines={};
   if(kit.ready)mat.defines.SCULPTED=1;
   if(shade)mat.defines.ALPINE=1;
+  const maps=shade&&noise.userData.terrain;
+  if(maps?.hillLight)mat.defines.SURVEY=1;
+  if(maps?.woods)mat.defines.WOODLAND=1;
   mat.onBeforeCompile=shader=>{
     shader.uniforms.grain={value:noise};
     shader.uniforms.elapsed=noise.userData.elapsed;
     if(shade){
       Object.assign(shader.uniforms,noise.userData.sky);
+      shader.uniforms.mapSpan={value:noise.userData.span};
+      for(const [name,map] of Object.entries(maps||{}))shader.uniforms[name]={value:map};
       shader.uniforms.shelter={value:shade.map};
       shader.uniforms.shelterOrigin={value:shade.origin};
       shader.uniforms.wearMap={value:shade.wear?.map};
@@ -195,6 +218,8 @@ export function alpineSnow(noise,shade){
       float noiseAt(vec2 st){return texture2D(grain,st/256.).r-.5;}
       #ifdef ALPINE
         uniform sampler2D shelter;
+        uniform sampler2D hillLight,woods;
+        uniform vec2 mapSpan;
         ${cloudLayer}
         ${mountainAir}
         uniform vec2 shelterOrigin;
@@ -243,6 +268,17 @@ export function alpineSnow(noise,shade){
       float nearSnow=1.-smoothstep(27.,89.,depth);
       float grainy=crystal*.22+frost*.17+noiseAt(p*5.7)*.11;
       vec3 base=normal;
+      #if defined(SURVEY) || defined(WOODLAND)
+        vec2 mapUV=(p+9000.)/mapSpan;
+        vec2 boundary=min(mapUV,1.-mapUV)*mapSpan;
+        float mapWeight=smoothstep(.0,230.,min(boundary.x,boundary.y))*(1.-shaped);
+      #endif
+      #ifdef SURVEY
+        // Cosine-weighted sky, direct irradiance and wind-scoured rock.
+        // Fade into the survey beyond the close, dynamic shadow map.
+        vec3 hill=texture2D(hillLight,mapUV).rgb;
+        float mapped=mapWeight*smoothstep(82.,280.,depth);
+      #endif
       float polish=0., churn=0., cover=0., wear=1., flutes=1.;
       float traffic=0.;
       #ifdef ALPINE
@@ -371,6 +407,10 @@ export function alpineSnow(noise,shade){
           float bedding=mix(texture2D(cliffRelief,ledgeZ).g,texture2D(cliffRelief,ledgeX).g,turnX)-.5;
           float ledge=pisteInfo.w+rock*.25+bedding*.42+.21*bendRock.y;
           crag=smoothstep(.103,.302,ledge)*smoothstep(.0,.084,pisteInfo.w);
+          #ifdef SURVEY
+            float outcrop=smoothstep(.17,.61,hill.b+rock*.35+bedding*.44+.21*bendRock.y);
+            crag=mix(crag,outcrop,mapped*.92);
+          #endif
           float flank=smoothstep(.03,.24,pisteInfo.w);
           normal=normalize(normal+mat3(viewMatrix)*vec3(ribslope,.45*bedding,spur)*flank*.41);
           diffuseColor.rgb*=1.+flank*vec3(.56,.47,.30)*(ribslope+.39*spur);
@@ -395,6 +435,19 @@ export function alpineSnow(noise,shade){
       float lines=(seam-.112*exp(-ridge*140.)+.018*cos(lane.x*1.293))*trail*(1.-shaped)*flutes;
       diffuseColor.rgb*=1.+drift*(.42+.69*powder)+nearSnow*(grainy+stable*(lines+mogul*max(0.,-pisteInfo.z)));
       #ifdef ALPINE
+        #ifdef WOODLAND
+          // Beyond the individual crowns, resolve the forest as a textured
+          // canopy. Preserve openings and break up the tree line with snow.
+          float forest=texture2D(woods,mapUV).r*mapWeight;
+          float cluster=noiseAt(p*.039+sheet);
+          float crowns=noiseAt(p*.163+cluster);
+          float grove=smoothstep(.08,.81,forest+.28*cluster+.19*crowns);
+          grove*=smoothstep(145.,535.,depth)*(1.-smoothstep(2260.,2490.,snowPos.y));
+          float cap=smoothstep(-.30,.65,crowns+.53*cluster+.26*sheet);
+          vec3 stand=mix(vec3(.027,.059,.071),vec3(.37,.445,.53),cap*cap);
+          diffuseColor.rgb=mix(diffuseColor.rgb,stand,grove);
+          crag=max(crag,grove);
+        #endif
         // Fine snow streams along the wind direction over exposed snow.
         // Two moving scales give the loose crystals a short breaking front.
         float loft=smoothstep(2120.,2770.,snowPos.y)*(1.-crag)*(1.-shaped);
@@ -414,7 +467,8 @@ export function alpineSnow(noise,shade){
         vec2 local=(p-shelterOrigin)/512.;
         float shade=texture2D(shelter,local).r*(1.-smoothstep(.38,.48,length(local-.5)));
         shade*=.64+.36*smoothstep(18.,48.,depth);
-        sunlightMask=exposure.x*(1.-cloudShadow(snowPos))*(1.-shade*.70);
+        float directSky=(1.-cloudShadow(snowPos))*(1.-shade*.70);
+        sunlightMask=exposure.x*directSky;
         diffuseColor.rgb*=1.-shade*vec3(.39,.32,.22);
         if(snowSession>1.5)sunlightMask*=.69;
         if(pisteInfo.w<0.){
@@ -430,6 +484,14 @@ export function alpineSnow(noise,shade){
       vec3 direct=reflectedLight.directDiffuse*sunlightMask;
       vec3 indirect=reflectedLight.indirectDiffuse;
       #if NUM_DIR_LIGHTS > 0
+        #ifdef SURVEY
+          float detail=dot(normal-base,directionalLights[0].direction);
+          float bevel=clamp(hill.g+detail*smoothstep(.0,.16,hill.g),0.,1.);
+          vec3 light=directionalLights[0].color*diffuseColor.rgb*RECIPROCAL_PI;
+          direct=mix(direct,light*bevel*directSky*(snowSession>1.5?.69:1.),mapped);
+          float sky=clamp(hill.r,0.,1.);
+          indirect*=mix(1.,.34+.76*sky*sky,mapWeight*smoothstep(24.,156.,depth));
+        #endif
         vec3 eye=normalize(vViewPosition);
         float grazing=1.-max(0.,dot(base,eye));
         float halfCos=clamp(dot(normal,normalize(eye+directionalLights[0].direction)),0.,1.);

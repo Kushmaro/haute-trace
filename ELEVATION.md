@@ -24,6 +24,12 @@ row = (z + 9000) / 20
 
 Run `python3 tools/elevation.py` from the repository root to regenerate the two files. The script uses the Python standard library and [IGN's raster WMS](https://data.geopf.fr/wms-r?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities). It requests layer `ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES` in `IGNF:WGS84G` with the normal style and 32-bit BIL output. Half-cell padding places pixel centers on the game grid. The script checks the size and elevation range before writing each file.
 
+## Lighting on snow and rock
+
+The two `{resort}-relief.webp` files store lighting data in linear channels. Red measures visible skylight, green measures direct sunlight after ridge shadowing and blue estimates exposed rock from slope and curvature. The calculation uses an independent 5 m sample of IGN RGE ALTI® from 24 December 2026. Each 10 m texel averages four samples. The shader blends in this detail beyond the rider's immediate surroundings. It leaves board contact and navigation on the existing terrain.
+
+Run `uv run --with numpy --with scipy --with pillow python tools/relief.py` from the repository root to regenerate both maps. Keep the sun bearings in that script aligned with `dist/view.js`. The two strips per resort share a boundary between pixels. Each pixel is centred half a step from the boundary.
+
 ## Woodlands
 
 The tree cover layer is derived from [ESA WorldCover 10 m 2021 v200](https://doi.org/10.5281/zenodo.7254221) by Zanaga et al. (2022), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [credits](dist/data/alps.txt) are included in the game. The map describes the fraction of trees across an area. Individual trees and their snow cover are simulated, and the game keeps runs clear.

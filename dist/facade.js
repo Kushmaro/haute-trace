@@ -5,7 +5,7 @@
 import * as T from './vendor/three.module.js';
 import { randomSeed } from './course.js';
 import { oursons } from './landmarks.js';
-import { cloudLayer } from './atmosphere.js';
+import { applyMountainAir } from './atmosphere.js';
 
 const PLANK=0, BEAM=1, STONE=2, PLASTER=3, SNOW=4, WINDOW=6, DARK_WINDOW=7, DOOR=8, DARK_DOOR=9, RAIL=10, SHOP=13, SHUTTER=14;
 const {min,max,abs,ceil,round,floor,hypot}=Math;
@@ -20,7 +20,7 @@ export function villageMaterial(source,evening,noise){
   const material=source.clone();
   material.userData={shared:true};
   material.onBeforeCompile=shader=>{
-    Object.assign(shader.uniforms,noise.userData.sky,{grain:{value:noise},elapsed:noise.userData.elapsed});
+    applyMountainAir(shader,noise);
     shader.uniforms.roomLight={value:evening?1.18:.21};
     shader.vertexShader=`
       varying float shadow, clearance;
@@ -44,9 +44,7 @@ export function villageMaterial(source,evening,noise){
       #endif`);
     shader.fragmentShader=`
       varying float shadow, clearance;
-      uniform float roomLight,elapsed;
-      uniform sampler2D grain;
-      ${cloudLayer}
+      uniform float roomLight;
     `+shader.fragmentShader
       .replace('#include <color_fragment>',`#include <color_fragment>
         // The narrow contact band follows the snowline even when a wall

@@ -51,11 +51,12 @@ export async function loadResort(id) {
     };
     loaded.set(id, Promise.all([read(id+'.json'),read(id+'-elevation.bin','arrayBuffer'),
       read(id+'-buildings.json'),read('lakes.json'),read(id+'-venues.json').catch(()=>[]),read(id+'-lift-details.json').catch(()=>({})),
-      read(id+'-woodland.bin','arrayBuffer').catch(()=>null)])
-      .then(([data,grid,buildings,lakes,venues,details,cover])=>{
+      read(id+'-woodland.bin','arrayBuffer').catch(()=>null),
+      read(id+'-relief.webp','blob').then(blob=>createImageBitmap(blob,{colorSpaceConversion:'none'})).catch(()=>null)])
+      .then(([data,grid,buildings,lakes,venues,details,cover,hillLight])=>{
         const heights=new Int16Array(grid);
         const treeCover=treeSurvey(cover,heights.length/901-1);
-        return makeResort(id,{...data,lifts:withDetails(data.lifts,details),buildings,lakes:lakes[id],venues,treeCover},heights);
+        return makeResort(id,{...data,lifts:withDetails(data.lifts,details),buildings,lakes:lakes[id],venues,treeCover,hillLight},heights);
       })
       .catch(error=>{loaded.delete(id);throw error;}));
   }

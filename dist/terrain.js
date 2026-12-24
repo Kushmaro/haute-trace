@@ -2,7 +2,7 @@ import * as T from './vendor/three.module.js';
 import { addRange, hasAlps, join, matchRange, survey } from './horizon.js';
 import { spindrift } from './weather.js';
 import { makeScenery } from './scenery.js';
-import { alpineSnow, reliefShadows } from './alpine.js';
+import { alpineSnow, reliefShadows, mountainMaps } from './alpine.js';
 import { snowWear } from './snow-wear.js';
 import { createLandscape, phone, snowShade } from './landscape.js';
 import { buildLifts } from './lifts.js';
@@ -409,6 +409,7 @@ export function terrainTiles(map,scene,shadeAt,material,distant,range){
 
 export function buildTerrain(world,scene,noise,light){
   const shade=snowShade(light), shadeAt=reliefShadows(world,light), models=makeScenery();
+  mountainMaps(world,noise);
   shade.boots=new T.Vector4();
   shade.wear=snowWear();
   shade.session={value:0};

@@ -4,6 +4,8 @@ import { randomSeed } from './course.js';
 import { kit, model } from './kit.js';
 import { facadeGeometry, facadeSite, villageMaterial } from './facade.js';
 import { addLandmarks, forecourt } from './landmarks.js';
+import { woodland } from './woodland.js';
+import { applyMountainAir } from './atmosphere.js';
 
 // Phones and tablets keep the shorter view; desktops see about a third further.
 export const phone=!!globalThis.matchMedia?.('(pointer:coarse)').matches;
@@ -22,8 +24,12 @@ function populate(world,i,j,distant,sun) {
     const y=world.ground(x,z);
     const grove=.49+.29*Math.cos(x*.033+z*.019)+.26*Math.sin(z*.049-x*.015)
       +.15*Math.sin(x*.117+z*.081);
-    const below=y<(world.forest?2270:2170)+grove*114-random()*181;
-    const forest=below && random()<grove*(world.forest?1.12:.84);
+    const cover=world.treeCover?.(x,z);
+    const below=y<(world.forest?2270:2170)+grove*114-random()*181 || cover>.08;
+    // Keep scattered trees in openings and above the edge of a mapped
+    // forest. With no survey use the procedural tree line on its own.
+    const density=cover==null?grove*(world.forest?1.12:.84):.84*cover+.20*grove;
+    const forest=below && random()<density;
     if(!forest && below && random()>.06) continue;
     const dx=world.ground(x+6,z)-world.ground(x-6,z);
     const dz=world.ground(x,z+6)-world.ground(x,z-6);
@@ -36,7 +42,15 @@ function populate(world,i,j,distant,sun) {
     function add(kind,x,y,z,scale,rotation,reach) {
       const point={kind,x,y,z,scale,angle:rotation,range:reach**2,
         close:(79+variation*39)**2, middle:(244+variation*121)**2};
-      if(kind==='crag'){
+      if(kind==='crag'||kind==='rock'){
+        // Keep a small exposed lip. On steep cuts the stone must grow out
+        // of the slope or its base hangs in mid-air above the lower face.
+        point.angle=angle+(rotation-angle)*Math.max(.22,1-slope);
+        point.tilt=Math.max(0,Math.atan(slope)-.30);
+        // Embed the ribs in the cliff. Convert the desired depth
+        // measured normal to the rock face to a vertical offset.
+        const wall=T.MathUtils.smoothstep(slope,.46,1.7);
+        point.y-=scale*stretch(point)*wall*(.45+.53*variation)*Math.sqrt(1+slope*slope);
         // A shelf on a steep face sheds much of its cap. Even the flat
         // tops of broken blocks receive little sun on a north-facing wall.
         const facing=(sun.y-(sun.x*dx+sun.z*dz)/12)/Math.sqrt(1+slope*slope);
@@ -52,12 +66,19 @@ function populate(world,i,j,distant,sun) {
     }
     if(forecourt(world,x,z))continue;
     if(forest && slope<1.04 && !world.cleared(x,z)) {
-      const scale=(distant?1.28:.72)+random()*.94;
+      const scale=(distant?1.28:.72)+random()*.94+.31*(cover||0);
       add(random()<.54?'pine':'fir',x,y,z,scale,random()*6.28,range);
-      if(grove>.58) {
-        const a=random()*6.28;
-        const u=x+4.4*Math.cos(a), v=z+4.4*Math.sin(a);
-        if(!world.cleared(u,v)) add('fir',u,world.ground(u,v),v,scale*.73,a,range*.72);
+      // A mature tree shelters one or two younger ones. Hilltop trees
+      // stand alone, with more understory on the forested valley floor.
+      if(cover==null?grove>.58:density>.44) {
+        const bearing=random()*6.28;
+        const pair=!distant&&density>.83&&cover!=null;
+        for(let n=0;n<(pair?2:1);n++){
+          const a=bearing+n*2.4;
+          const u=x+4.4*Math.cos(a),v=z+4.4*Math.sin(a);
+          if(!forecourt(world,u,v)&&!world.cleared(u,v))
+            add('fir',u,world.ground(u,v),v,scale*(n?.43:.73),a,range*(n?.56:.72));
+        }
       }
     } else {
       // Strata form long broken bands on steep faces and taper into scree.
@@ -78,23 +99,26 @@ function populate(world,i,j,distant,sun) {
 // Footprints (in model units) and heights of what you can hit. Rocks and
 // crags are domes: lower toward their edge, so a small hop clears a low one.
 const tops={rock:1.2,crag:1.41,pine:7,fir:7};
-function reach(p,x,z) {
-  const dx=(x-p.x)/p.scale, dz=(z-p.z)/p.scale;
-  if(p.kind==='crag') {
-    const c=Math.cos(p.angle), s=Math.sin(p.angle);
-    const u=dx*c-dz*s, v=dx*s+dz*c;
-    return (u/2.1)**2+(v/.91)**2;
-  }
-  return (dx*dx+dz*dz)/(p.kind==='rock'?1.04:.46)**2;
-}
 export function obstacleTop(p,x,z) {
-  const r=reach(p,x,z);
-  if(r>=1)return -Infinity;
-  const dome=p.kind==='rock'||p.kind==='crag';
-  return p.y-.08+tops[p.kind]*p.scale*stretch(p)*(dome?Math.sqrt(1-r):1);
+  const dx=(x-p.x)/p.scale, dz=(z-p.z)/p.scale;
+  if(p.kind==='pine'||p.kind==='fir')
+    return dx*dx+dz*dz<.46**2?p.y-.08+tops[p.kind]*p.scale:-Infinity;
+  if(dx*dx+dz*dz>2.1**2)return -Infinity;
+  // A tilted dome projects to an ellipse. Solve its upper surface at
+  // (x,z) in the same cross-slope and fall-line axes the mesh uses.
+  const crag=p.kind==='crag', xRadius=crag?2.1:1.04, zRadius=crag?.91:1.04;
+  const h=tops[p.kind]*stretch(p);
+  const c=Math.cos(p.angle||0),s=Math.sin(p.angle||0);
+  const u=dx*c-dz*s,v=dx*s+dz*c;
+  const up=Math.cos(p.tilt||0),out=Math.sin(p.tilt||0);
+  const depth2=(zRadius*up)**2+(h*out)**2;
+  const margin=1-(u/xRadius)**2-v*v/depth2;
+  if(margin<=0)return -Infinity;
+  const drop=v*(h*h-zRadius*zRadius)*up*out/depth2;
+  return p.y-.08+p.scale*(h*zRadius*Math.sqrt(margin/depth2)+drop);
 }
 // Crags are drawn squashed or stretched; everything else at its model height.
-const stretch=p=>p.kind==='crag'?.55+.38*Math.sin(p.x*3.71+p.z):1;
+const stretch=p=>p.kind==='crag'?.61+.23*Math.sin(p.x*3.71+p.z):1;
 
 // The far rock GLBs are flat-shaded and have no UVs. Share a little of
 // each ridge normal with adjacent faces, then project the same fractured
@@ -116,9 +140,10 @@ function rockFace(name,material){
   return {geometry,material};
 }
 
-function rockMaterial(){
+function rockMaterial(noise){
   const material=new T.MeshLambertMaterial({vertexColors:true});
   material.onBeforeCompile=shader=>{
+    applyMountainAir(shader,noise);
     shader.uniforms.cliff={value:kit.maps.cliff_color};
     shader.uniforms.relief={value:kit.maps.cliff_normal};
     const seam='varying vec3 ledge; varying float cover, sunlight;\n';
@@ -141,8 +166,49 @@ function rockMaterial(){
         diffuseColor.rgb*=mix(stone*vec3(.54,.62,.74),vec3(.7,.82,.96),cap);
         normal=normalize(normal+mat3(viewMatrix)*vec3(split.x*.76,split.y,split.x*.65)*(1.-.84*cap));
       `).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
-        reflectedLight.directDiffuse*=.84*sunlight;
+        reflectedLight.directDiffuse*=.84*sunlight*(1.-cloudShadow(ledge));
         reflectedLight.indirectDiffuse*=mix(vec3(.76,.89,1.13),vec3(1.),sunlight);
+      `);
+  };
+  return material;
+}
+
+// Keep the atlas cutouts and normals from the Blender materials. Mountain
+// shadow affects only sunlight. Snow around the base still bounces sky light
+// back into the lower branches and under overhanging ledges.
+function hillside(source,noise){
+  const tree=source!==kit.materials.rocks;
+  const material=source.clone();
+  material.userData={shared:true};
+  material.customProgramCacheKey=()=>source.uuid+'-slope';
+  material.onBeforeCompile=shader=>{
+    source.onBeforeCompile(shader);
+    applyMountainAir(shader,noise);
+    shader.vertexShader='varying vec2 ridgeLight;\n'+shader.vertexShader
+      .replace('#include <color_vertex>',`
+        #include <color_vertex>
+        ridgeLight=vec2(1.);
+        #ifdef USE_INSTANCING_COLOR
+          ridgeLight=instanceColor.rg;
+          vColor.rgb/=max(instanceColor.rgb,vec3(.001));
+        #endif`);
+    shader.fragmentShader='varying vec2 ridgeLight;\n'+shader.fragmentShader
+      .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+        vec3 upNormal=normal*mat3(viewMatrix);
+        ${tree?'':`
+          // A tilted snow cap sheds snow where its face becomes a wall.
+          float wall=1.-ridgeLight.y;
+          float shed=(1.-smoothstep(.06+.62*wall,.68+.31*wall,upNormal.y))*smoothstep(.29,.77,diffuseColor.b);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.105,.108,.122),shed*.97);
+          diffuseColor.rgb*=mix(vec3(1.),vec3(.23,.31,.44),wall);`}
+      `).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+        vec3 point=cameraPosition-vViewPosition*mat3(viewMatrix);
+        float beam=ridgeLight.x*(1.-cloudShadow(point));
+        reflectedLight.directDiffuse*=beam;
+        reflectedLight.directSpecular*=beam;
+        float underneath=.5-.5*upNormal.y;
+        vec3 bounce=mix(vec3(.39,.60,.91),vec3(.6,.39,.45),sundown);
+        reflectedLight.indirectDiffuse+=diffuseColor.rgb*bounce*(.13+.16*beam)*underneath;
       `);
   };
   return material;
@@ -261,9 +327,17 @@ export function snowShade(light){
 }
 
 export function createLandscape(world,scene,models,shade,shadeAt,noise) {
+  const stands=woodland(world,scene,noise,shadeAt,kit.maps,phone);
   const sun=noise.userData.sky.skySun.value;
   const material=new T.MeshLambertMaterial({vertexColors:true});
-  const rock=kit.ready?rockMaterial():null;
+  const rock=kit.ready?rockMaterial(noise):null;
+  const lit=new Map();
+  function slopeMaterial(source){
+    if(!kit.ready||source===rock)return source;
+    if(Array.isArray(source))return source.map(slopeMaterial);
+    if(!lit.has(source))lit.set(source,hillside(source,noise));
+    return lit.get(source);
+  }
   const buildings=kit.ready?villageMaterial(kit.materials.Buildings,world.forest,noise):null;
   // The untextured silhouettes share the village lighting and instance data.
   const silhouettes=villageMaterial(material,world.forest,noise);
@@ -278,7 +352,7 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
   for(const [kind,looks] of Object.entries(makeLooks(models,material,rock))) {
     const house=kind==='chalet'||kind==='residence';
     batches[kind]=looks.map(levels=>levels.map(({geometry,material},lod)=>{
-      const surface=material===kit.materials.Buildings?buildings:house?silhouettes:material;
+      const surface=material===kit.materials.Buildings?buildings:house?silhouettes:slopeMaterial(material);
       const mesh=new T.InstancedMesh(geometry,surface,budgets[kind][lod]);
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.frustumCulled=false;
@@ -373,6 +447,7 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
   let lastX=Infinity,lastZ=Infinity,patches=new Map();
   return ({x,z})=>{
     keepBuilding();
+    stands?.(x,z);
     if((lastX-x)**2+(lastZ-z)**2<24**2) return;
     const jumped=(lastX-x)**2+(lastZ-z)**2>60**2;
     lastX=x;
@@ -425,19 +500,22 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
       for(const p of points) {
         const d=(x-p.x)**2+(z-p.z)**2;
         if(d>p.range) continue;
-        const near=shrink[p.kind]||1;
+        // The small understory reaches the same pixel size sooner.
+        const near=shrink[p.kind]?shrink[p.kind]*Math.min(1,p.scale*p.scale):1;
         const lod=d<p.close*near?0:d<p.middle*near?1:2;
         const looks=batches[p.kind], u=vary(p.x,p.z);
-        const mesh=looks[p.kind==='fir'&&u>.2?0:Math.floor(u*(p.kind==='fir'?5:1)*looks.length)%looks.length][lod];
+        const variant=p.kind==='fir'?(p.scale<.8||u<.1?1:0):Math.floor(u*looks.length);
+        const mesh=looks[variant%looks.length][lod];
         if(mesh.count===mesh.instanceMatrix.count) continue;
         const c=p.scale*Math.cos(p.angle), s=p.scale*Math.sin(p.angle);
-        const cliff=p.kind==='crag';
-        const height=stretch(p);
-        const lean=cliff?.22*Math.cos(p.z):0;
-        matrix.set(c,0,s,p.x, lean*c,p.scale*height,-lean*s,p.y-.08, -s,0,c,p.z, 0,0,0,1);
+        const height=stretch(p), up=Math.cos(p.tilt||0), out=Math.sin(p.tilt||0);
+        matrix.set(c,s*out*height,s*up,p.x,
+                   0,p.scale*up*height,-p.scale*out,p.y-.08,
+                   -s,c*out*height,c*up,p.z, 0,0,0,1);
         const dim=shadeAt(p.x,p.z,p.y+.6*tops[p.kind]*p.scale*height);
-        // Only the distant rock shader decodes sunlight and snow loss.
+        // Far rocks use bare slope weight. Nearby stone uses the tilt of its cap.
         if(mesh.material===rock)tint.setRGB((1-dim)*(p.sun??1),p.bare??0,0);
+        else if(kit.ready)tint.setRGB(Math.max(.001,(1-dim)*(p.sun??1)),1-.99*T.MathUtils.smoothstep(p.tilt||0,.25,.83),1);
         else tint.setRGB(1-.69*dim,1-.49*dim,1-.19*dim);
         mesh.setColorAt(mesh.count,tint);
         mesh.setMatrixAt(mesh.count++,matrix);

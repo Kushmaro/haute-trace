@@ -28,24 +28,61 @@ export const cloudLayer=`
   }
 `;
 
-// More aerosols below the inversion. Integrate along the line of sight,
-// keeping sunlit peaks clearer than the low passes directly beneath them.
+// Aerosol density falls exponentially with altitude. Integrate over the
+// sightline instead of tinting a whole mountain with the colour at its foot.
 export const mountainAir=`
   vec3 airLight(vec3 radiance,vec3 point,vec3 haze,float density){
     vec3 ray=point-cameraPosition;
     float range=max(.01,length(ray));
-    float low=1.-smoothstep(1480.,2730.,point.y+190.*vapour(point.xz*.0025));
-    float fromValley=1.-smoothstep(1450.,2700.,cameraPosition.y);
+    if(range<86.)return radiance;
     float forward=max(.0,dot(ray/range,skySun));
-    float halo=.009/(1.025-forward);
-    float path=range*(.62+.42*fromValley+.42*low);
-    float scatter=1.-exp(-density*(path+.28*max(0.,path-10600.)));
-    float mist=low*smoothstep(480.,4900.,range);
-    vec3 blue=mix(vec3(.12,.29,.57),vec3(.115,.122,.275),sundown);
-    vec3 air=mix(blue,haze,smoothstep(900.,24500.,range)*.88);
-    vec3 bright=mix(vec3(.92,.93,.96),vec3(1.,.51,.23),sundown);
-    air+=bright*(halo+.085*forward*forward);
-    vec3 valley=mix(haze,bright,.22+.38*halo);
-    return mix(mix(radiance,air,scatter),valley,mist*.33);
+    float falloff=ray.y*.00087;
+    float column=abs(falloff)<.002 ? 1.-.5*falloff : (1.-exp(-falloff))/falloff;
+    float aerosol=exp((2200.-cameraPosition.y)*.00087)*column;
+    float optical=density*(range-86.)*(.46+.47*aerosol);
+    float low=1.-smoothstep(1630.,3000.,point.y);
+    float sunward=pow(forward,7.);
+    vec3 high=mix(vec3(.076,.27,.54),vec3(.138,.09,.248),sundown);
+    vec3 air=mix(high,haze,.79*smoothstep(.22,2.38,optical));
+    vec3 warm=mix(vec3(1.,.96,.89),vec3(1.,.42,.12),sundown);
+    // Narrow forward scattering keeps the sun bright without washing out
+    // several kilometres of shaded forest underneath it.
+    float halo=.0038/(1.009-forward);
+    air+=warm*(halo+.134*sunward)*smoothstep(800.,7800.,range);
+    vec3 beta=mix(vec3(.77,.96,1.26),vec3(1.13,1.08,.98),sundown);
+    vec3 transmittance=exp(-optical*beta);
+    vec3 color=mix(air,radiance,transmittance);
+    // Wind tears the upper edge of an inversion into bright drifting
+    // filaments. Project onto its altitude so they pass in front of cliffs.
+    if(low>0. && range>450.){
+      float layer=mix(2030.,1860.,sundown);
+      float t=clamp((cameraPosition.y-layer)/max(80.,-ray.y),.08,1.);
+      vec2 at=(cameraPosition.xz+ray.xz*t-vec2(4.,1.4)*elapsed)*.00165;
+      float cloud=vapour(at)+.48*vapour(2.84*at+31.)+.19*vapour(at*9.);
+      float inside=1.-smoothstep(layer-290.,layer+175.,point.y-cloud*370.);
+      float fog=inside*(.27+.63*smoothstep(-.17,.54,cloud))*smoothstep(450.,4300.,range);
+      vec3 fogLight=mix(vec3(.48,.69,.93),vec3(.29,.25,.49),sundown);
+      fogLight+=warm*sunward*(.11+.31*sundown);
+      color=mix(color,fogLight,fog*(1.-smoothstep(1.1,2.5,optical)));
+    }
+    return color;
   }
 `;
+
+// Standard materials normally use a different fog equation. Apply this one
+// in linear light so a tree and its hillside disappear at the same rate.
+export function applyMountainAir(shader,noise){
+  Object.assign(shader.uniforms,noise.userData.sky,{grain:{value:noise},elapsed:noise.userData.elapsed});
+  shader.fragmentShader=`
+    uniform sampler2D grain;
+    uniform float elapsed;
+    ${cloudLayer}
+    ${mountainAir}
+  `+shader.fragmentShader
+    .replace('#include <opaque_fragment>',`
+      #ifdef FOG_EXP2
+        outgoingLight=airLight(outgoingLight,cameraPosition-vViewPosition*mat3(viewMatrix),fogColor,fogDensity);
+      #endif
+      #include <opaque_fragment>`)
+    .replace('#include <fog_fragment>','');
+}
