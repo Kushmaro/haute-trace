@@ -317,7 +317,7 @@ export class FreeRide extends RiderMotion {
     Object.assign(this,{x,z,yaw,heading:yaw,speed:0,crash:0,crashSide:1,slam:0,immune:1,rewinding:false,air:0,vy:0,grab:0,spin:0,flip:0,
       turn:0,edge:0,slip:0,brake:false,brakeAmount:0,tuck:0,gait:'',stride:0,cadence:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null,
       natural:false,lift:0,liftV:0,wasGround:undefined,gv:undefined,sink:undefined,
-      flex:0,release:0,checkSide:this.goofy?1:-1,sideslip:false,butter:0,butterSpin:0,lip:0,pump:0});
+      flex:0,release:0,inclination:0,checkSide:this.goofy?1:-1,sideslip:false,butter:0,butterSpin:0,lip:0,pump:0});
     this.locate();
     this.snow=snowAt(this);
   }
@@ -435,6 +435,7 @@ export class FreeRide extends RiderMotion {
         catchOnLanding=hit;
       this.inAir(dt,keys,steer,(catchOnLanding?.y??surface(ds))-surface(0),!!catchOnLanding);
       this.edge*=exp(-dt*3);
+      this.inclination*=exp(-dt*3);
       this.flex*=exp(-dt*9);this.release*=exp(-dt*9);
       this.butter*=exp(-dt*12);this.butterSpin*=exp(-dt*16);
     }
@@ -532,7 +533,7 @@ export class FreeRide extends RiderMotion {
       const rail=flying?catchOnLanding:railAt(this,this.x,this.z,keys.grind);
       if(rail?.approach){approach=true;this.lift=0;}
       else if(rail){
-        this.butter=this.butterSpin=this.flex=this.release=0;
+        this.butter=this.butterSpin=this.flex=this.release=this.inclination=0;
         return lockRail(this,rail,keys);
       }
       if(!flying)this.lastRail=null;

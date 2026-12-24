@@ -4,6 +4,7 @@ import { Vector3 } from '../dist/vendor/three.module.js';
 import { RiderMotion, moves } from '../dist/freestyle.js';
 import { createRider } from '../dist/rider.js';
 import { deckPoint } from '../dist/body.js';
+import { FreeRide } from '../dist/resort.js';
 
 const forward=o=>new Vector3(0,0,-1).transformDirection(o.matrixWorld);
 
@@ -97,6 +98,64 @@ test('a straight air keeps moving at its apex and rewinds without pose history',
   assert.ok(peak.distanceTo(wrist(.52))<1e-8);
   assert.ok(wrist(.52,true).distanceTo(wrist(.92,true))<1e-8);
   assert.ok(wrist(.52,false,1).distanceTo(wrist(.92,false,1))<1e-8);
+});
+
+test('a held edge stays locked while the free arm sweeps past the apex',()=>{
+  const {rig,pose}=createRider(true);
+  for(const grabDir of Object.keys(moves)){
+    const hands=(airTime,reduced=false)=>{
+      pose({speed:19,air:3,grab:1,airTime,grabDir,reduced});
+      const sorted=rig.limbs.slice().sort((a,b)=>b.glove.grip-a.glove.grip);
+      return sorted.map(l=>l.glove.position.clone());
+    };
+    const [held,free]=hands(.52),[caught,back]=hands(1.25);
+    assert.ok(held.distanceTo(caught)<1e-7,grabDir);
+    assert.ok(free.distanceTo(back)>.10,grabDir);
+    assert.ok(free.distanceTo(hands(.52)[1])<1e-7);
+    assert.ok(hands(.52,true)[1].distanceTo(hands(1.25,true)[1])<1e-7);
+  }
+});
+
+test('heavy impacts travel from the bindings to the knees before the torso rises',()=>{
+  const {rig,pose}=createRider(true);
+  const run=Object.assign(new RiderMotion(),{board:true,time:0,speed:14,signal(){}});
+  run.clearMoves();
+  run.land(12,false);
+  let low=Infinity,bottom,prev,peak=0,pressure=0;
+  for(let i=0;i<42;i++){
+    run.time=i/60;
+    run.settle(1/60);
+    pose({...run,touchdownAge:run.time});
+    const y=rig.torso.position.y;
+    if(prev)assert.ok(Math.abs(y-prev)<.067);
+    if(run.landing>peak){peak=run.landing;pressure=i;}
+    if(y<low){low=y;bottom=i;}
+    if(i===9)assert.ok(rig.limbs[1].glove.position.y>rig.limbs[0].glove.position.y+.22);
+    prev=y;
+  }
+  assert.ok(bottom>pressure+2&&bottom<15);
+  assert.ok(prev-low>.34);
+});
+
+test('the shoulders follow a fast edge change without snapping with the deck',()=>{
+  const slope={start:{points:[[0,0],[0,-500]]},lifts:[],ground:()=>2100,nearest:()=>null,area:()=>null};
+  const {rig,pose}=createRider(true);
+  for(const goofy of [false,true]){
+    const run=new FreeRide(slope,true);
+    run.goofy=goofy;run.speed=21;
+    let prev,edge,body;
+    for(let i=0;i<180;i++){
+      for(let j=0;j<3;j++)run.step(1/180,{steer:i<90?-1:1,carve:true});
+      pose({...run,turn:run.edge,steer:run.turn});
+      if(run.edge>0)edge??=i;
+      if(run.inclination>0)body??=i;
+      const hands=rig.limbs.map(l=>l.glove.position.clone());
+      if(prev)hands.forEach((v,k)=>assert.ok(v.distanceTo(prev[k])<.17));
+      prev=hands;
+    }
+    assert.ok(Math.abs(edge-body)<=3);
+    assert.ok(run.inclination>1);
+  }
 });
 
 test('spotting a jump carries the head over the leading foot even in switch',()=>{

@@ -72,6 +72,10 @@ export function boardTurn(r,keys,dt,cross){
   const grip=snow.grip*(1-.19*loose)*switchWeight;
   const angle=(held?1.19:.90-.20*demand**2)*(toe?1:.92);
   const load=moving*r.turn*angle*(1-.62*brake)*(1-.6*r.butter);
+  // The head and chest start across the board before it goes flat. Keep
+  // their motion smooth through the much quicker change of edge below.
+  const lead=end?0:steer*moving*angle*(1-.62*brake);
+  r.inclination=ease(r.inclination,.6*load+.4*lead,dt*6);
   r.edge=ease(r.edge,load,dt*(r.edge*load<=0?15:10)/deck.stiffness);
   const pressure=clamp(speed*abs(r.edge)/16,0,1);
   const flex=clamp((pressure+.55*r.charge+.46*r.butter+.62*r.landing)/deck.stiffness,0,1);
