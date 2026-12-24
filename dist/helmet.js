@@ -1,4 +1,5 @@
 import { clamp } from './course.js';
+import { Quaternion, Vector3 } from './vendor/three.module.js';
 
 // Keep the eye on the rider's side of the slope normal. Never rotate it
 // with the skis through a flip or a switch landing. The gaze stays on the exit.
@@ -16,7 +17,7 @@ export function helmetEye(run,y,yaw,grade,rise,reduced,lookPitch=0,deckPitch=gra
   // Lean over the bindings when glancing down at the tips.
   // Keep the eye ahead of the waist as the deck tips over a lip.
   // The horizon follows the longer slope to soften each bump.
-  const overEdge=board&&!reduced?.066*edge*edge:0;
+  const overEdge=board&&!reduced?.11*edge*edge:0;
   const back=(board?.20:.13)-overEdge+.34*min(0,lookPitch)-clamp(grade-deckPitch,0,.30)*onSnow;
   const pitch=clamp(grade,-.85,.56)*(.36+.64*onSnow);
   const rear=back*cos(pitch)+height*sin(pitch);
@@ -46,9 +47,11 @@ export function setEye(camera,eye,look,lean){
   camera.rotation.set(clamp(eye.pitch+pitch,-1.42,1.3),-eye.yaw-yaw,-lean*Math.cos(yaw),'YXZ');
 }
 
+const hand=new Vector3(),elbow=new Vector3(),bend=new Quaternion();
+
 // The hands balance against the loaded edge. A glance turns only the head,
 // leaving the gloves, pole grips and deck in the direction of travel.
-export function poseArms(group,run,eye,lean,aspect,reduced){
+export function poseArms(group,run,eye,lean,aspect,reduced,rig){
   const {board,air,speed,tuck}=run;
   const {min,sin}=Math;
   const turn=(run.edge??run.turn)*min(1,speed/7);
@@ -71,13 +74,38 @@ export function poseArms(group,run,eye,lean,aspect,reduced){
     }
     const trailing=board?(!!i!==!!run.goofy?1-run.stance:run.stance):0;
     const plant=board?0:s*stride;
+    const limb=board&&rig&&!run.flip&&!run.cork&&rig.limbs[run.goofy?1-i:i];
+    const grip=limb?limb.glove.grip:0;
+    const counter=limb?(run.grip||0)-grip:0;
     // Keep the grips in the narrower field of a portrait phone.
-    const spread=(board?.60:.53)*(1-.55*narrow)+.09*trailing-(.26-.16*narrow)*tuck
-      +.22*jump+.1*run.grind+.06*(run.brakeAmount??+run.brake);
+    const spread=(board?.56:.53)*(1-.55*narrow)+.04*trailing-(.26-.16*narrow)*tuck
+      +(board?.035:.22)*jump+.1*run.grind+.06*(run.brakeAmount??+run.brake);
     const swing=reduced?0:.012*sin(3*run.time+s)+.022*min(1,speed/9)*sin(5*run.time+s);
-    arm.position.set(s*spread-.085*turn,-.36+.056*narrow-.064*s*turn-.067*load+.056*plant+.052*tuck-.135*trailing+swing,
-      -.55-.065*narrow+.13*trailing+.061*s*turn-.08*plant-.038*tuck);
+    const depth=(board?.59+.045*jump-.055*trailing-.03*s*turn:.55-.061*s*turn+.08*plant)+.065*narrow+.038*tuck;
+    const width=.83*aspect*depth;
+    const lift=board?-.395-.05*s*turn-.052*load-.09*trailing+.035*jump+.055*counter:-.36-.064*s*turn-.067*load+.056*plant;
+    arm.position.set(clamp(s*spread-.085*turn,-width,width),Math.max(-.82*depth,lift+.056*narrow+.052*tuck+swing),-depth);
     arm.rotation.set(1+.12*s*turn-.1*plant-.19*tuck,s*(.63+.42*tuck),s*(.24+.17*jump),'YXZ');
-    arm.fit();
+    // The board and its grip rotate under the fixed gaze. Follow the posed
+    // joints in world space, including switch, spin, the goofy mirror and flex.
+    if(grip){
+      const {glove,sleeve}=limb;
+      group.worldToLocal(glove.getWorldPosition(hand));
+      group.worldToLocal(sleeve.getWorldPosition(elbow));
+      // The stabilized eye stays higher than the crouched rig. Bring the
+      // elbow out to the side and back toward the helmet-view shoulder.
+      elbow.lerp(arm.position,.64);
+      elbow.y-=.23;
+      elbow.z+=.24;
+      arm.position.lerp(hand,grip);
+      arm.quaternion.slerp(bend.setFromUnitVectors(arm.wrist,elbow.sub(hand).normalize()),grip);
+    }
+    if(board){
+      // The sculpted glove starts in a pole grip. Turn its palm down as
+      // the fingers hook the edge, rolling about the sewn cuff.
+      const roll=1.1+.11*s*turn-.15*trailing+.12*jump+.15*tuck;
+      arm.rotateOnAxis(arm.wrist,s*(roll+(1.8-roll)*grip));
+    }
+    arm.fit(grip);
   }
 }

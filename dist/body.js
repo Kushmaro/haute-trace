@@ -69,16 +69,30 @@ export const hasRest=()=>!!rest;
 const strapped=new T.Matrix4().makeRotationY(-Math.PI/2-.24).setPosition(0,0,.29);
 const now=blank(), k0=V(), k1=V(), axis=V();
 
-// Both Blender rigs have the same skeleton. The board leaves the two pole
-// bones unused, so drive its nose and tail with them. Weight the shared deck
-// once, starting beyond the bindings so neither boot slides when it bends.
+// Both Blender rigs have the same skeleton. Add two attachment points to
+// the single trunk, and use the boarder's spare pole bones for the tips.
 const mount=.40, tipWeight=z=>Math.min(1,(Math.abs(z)-mount)/.42);
-function weightBoarder(geometry,joints){
+function weightRider(geometry,joints,board){
   if(geometry.userData.flex)return;
   const {position,skinIndex,skinWeight}=geometry.attributes;
   const deck=joints.indexOf('gearL'), nose=joints.indexOf('poleL'), tail=joints.indexOf('poleR');
   const torso=joints.indexOf('torso'), pelvis=joints.indexOf('pelvis');
+  const pack=joints.indexOf('pack'), hood=joints.indexOf('hood');
+  const jacket=new Uint8Array(position.count),fabric=geometry.groups[0];
+  for(let i=fabric.start;i<fabric.start+fabric.count;i++)jacket[geometry.index.getX(i)]=1;
   for(let i=0;i<position.count;i++){
+    // Work in the Blender chest frame. Pin the straps against the jacket
+    // and the front of the hood at the neck. Leave the sleeves to arm IK.
+    if(skinIndex.getX(i)===torso&&skinWeight.getX(i)===1){
+      const {y,z}=a.fromBufferAttribute(position,i).applyMatrix4(rest.torsoInverse);
+      const w=jacket[i]?T.MathUtils.smoothstep(y,.31,.456)*T.MathUtils.smoothstep(z,.04,.16):
+        T.MathUtils.smoothstep(z,.108,.19);
+      if(w){
+        skinIndex.setY(i,jacket[i]?hood:pack);
+        skinWeight.setXY(i,1-w,w);
+      }
+    }
+    if(!board)continue;
     // The exported rig has a single trunk. Split the vest from the hips,
     // feathering through the waist. The packer leaves the fourth slot free.
     const belt=1-T.MathUtils.smoothstep(position.getY(i),.99,1.30);
@@ -102,17 +116,18 @@ function weightBoarder(geometry,joints){
 // Shorten it to equal ends for the twin, or widen and rock up the powder nose.
 const twinNose=new T.Vector3(1,1,.786),twinTail=new T.Vector3(1,1,.96);
 const powderNose=new T.Vector3(1.16,1,1.17);
-function bendTip(matrix,z,angle,size){
-  if(!angle&&size===one)return matrix.identity();
+function bendTip(matrix,z,angle,size,twist){
+  if(!angle&&!twist&&size===one)return matrix.identity();
   matrix.makeRotationX(angle).scale(size);
+  if(twist)matrix.multiply(m.makeRotationZ(twist));
   a.set(0,0,z);
   matrix.setPosition(b.copy(a).sub(c.copy(a).applyMatrix4(matrix)));
 }
 
-export function shapeDeck(deck,type,nose,tail){
+export function shapeDeck(deck,type,nose,tail,twist=0){
   const twin=type==='freestyle',powder=type==='powder';
-  bendTip(deck.nose??=new T.Matrix4(),-mount,nose+(powder?.15:0),twin?twinNose:powder?powderNose:one);
-  bendTip(deck.tail??=new T.Matrix4(),mount,-tail,twin?twinTail:one);
+  bendTip(deck.nose??=new T.Matrix4(),-mount,nose+(powder?.15:0),twin?twinNose:powder?powderNose:one,twist);
+  bendTip(deck.tail??=new T.Matrix4(),mount,-tail,twin?twinTail:one,-twist);
 }
 
 // A grabbing hand follows the same weighted vertex as the edge beneath it.
@@ -122,9 +137,18 @@ export function deckPoint(deck,point){
   }
 }
 
-function skin(rig,bones,board){
+function skin(rig,bones,board,state){
   const B=frame(rig,now), A=rest;
   bones.torso.multiplyMatrices(B.torso,A.torsoInverse);
+  // On contact the pack carries on down, then recoils against the straps.
+  // Evaluate the damped response from simulation time for exact rewind.
+  const {touchdownAge:t,impact=0,time=0,speed=0,turn=0,pop=0,wind=0,reduced=false}=state;
+  const hit=t>=0&&t<.62?impact*Math.sin(t*29)*Math.exp(-t*7):0;
+  const pace=reduced?0:T.MathUtils.smoothstep(speed,3,26);
+  const air=pace*(.011+.005*Math.sin(time*12.3)+.003*Math.sin(time*19.7));
+  const sway=(board&&state.goofy?-1:1)*(.012*turn*pace+.017*wind);
+  bones.pack.multiplyMatrices(B.torso,m.makeTranslation(sway,-.041*hit-.012*pop,.01*pop)).multiply(A.torsoInverse);
+  bones.hood.multiplyMatrices(B.torso,m.makeTranslation(-.45*sway,air-.035*hit,.54*air+.012*pop)).multiply(A.torsoInverse);
   bones.head.multiplyMatrices(B.head,A.headInverse);
   rot.multiplyQuaternions(B.turn,A.turnInverse);
   for(const s of sides){
@@ -260,7 +284,9 @@ const frozen=new Map();
 const identity=new T.Matrix4(), bounds=new T.Sphere(new T.Vector3(0,.8,0),2.3);
 export function createBody(board,look,weather){
   const kind=board?'rider_board':'rider_ski', bones={};
-  const joints=board?[...kit.joints[kind],'pelvis']:kit.joints[kind];
+  const joints=[...kit.joints[kind]];
+  if(board)joints.push('pelvis');
+  joints.push('pack','hood');
   const skeleton=new T.Skeleton(joints.map(name=>{
     const bone=new T.Bone();
     bones[name]=bone.matrixWorld;
@@ -281,7 +307,7 @@ export function createBody(board,look,weather){
   };
   const levels=['','_lod1','_lod2'].map(l=>{
     const {geometry}=kit.meshes[kind+l];
-    if(board)weightBoarder(geometry,joints);
+    weightRider(geometry,joints,board);
     return add(geometry,materials);
   });
   const gear=add(limbs(kind,levels[0].geometry,joints,'legs'),rest);
@@ -289,7 +315,7 @@ export function createBody(board,look,weather){
   levels[0].visible=true;
   return {
     group,
-    update:rig=>skin(rig,bones,board),
+    update:(rig,state={})=>skin(rig,bones,board,state),
     paint(color){const m=jacketMaterial(kind,color);for(const mesh of levels)mesh.material=[m,rest];},
     lod(distance){
       const next=distance<13?0:distance<42?1:2;

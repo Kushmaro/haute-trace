@@ -23,20 +23,39 @@ clips = {
         (96, *neutral[1:]),
     ],
     # Pressure drives these two actions. The forward hand drops into the toe
-    # turn. On heels, extend against the board and open up to the valley.
+    # turn. On heels, sit into the highbacks and open up to the valley.
     'toe': [
         neutral,
-        (4,   1,-3,  0,-4, 1,  1,-4, -7, 5,-4, -2,-2, 3),
-        (10, -3,-6, -2,-9, 3,  3,-4,-12,-8,-7,  5, 9, 4),
-        (16, -5,-3, -3,-7,-2,  4,-1, -7,-9,-9, 10,16, 5),
-        (20, -4, 0, -4,-3,-9,  4, 1, -4,-8,-7,  8,19, 3),
+        (4,   1,-3, -1,-4, 2,  0,-5, -6, 4,-4, -2,-1, 3),
+        (10, -3,-6, -2,-9, 5,  1,-5,-11,-7,-7,  4, 7, 6),
+        (16, -5,-3, -3,-7, 4,  2,-2, -7,-9,-9,  8,14, 7),
+        (20, -4, 1, -4,-3, 1,  2, 0, -4,-8,-7,  7,17, 5),
     ],
     'heel': [
         neutral,
-        (4,  -1,-2,  0, 6, 1, -1, 3, -4, 3,-5,  1,-4, 3),
-        (10,  2,-5, -2, 8,-2,  0, 4, -9, 9,-7,  7,-8, 8),
-        (15,  4,-3, -4, 7, 0,  2, 3, -8,12,-8,  5,-7,12),
-        (20,  4, 1, -5, 4, 4,  4, 1, -4,17,-6,  3,-5,10),
+        (4,  -1,-3, -1, 6,-2, -1, 4, -6, 3,-6,  1,-3, 3),
+        (10, -3,-5, -3, 8,-6,  0, 5,-10, 8,-9,  7,-9, 7),
+        (15, -3,-2, -4, 7,-8,  1, 3, -8,11,-8,  7,-8,11),
+        (20, -1, 2, -4, 5,-6,  1, 1, -4,14,-6,  4,-7, 9),
+    ],
+    # Knees load before the torso folds. Keep the eyes up as the hands
+    # gather behind the lead knee, then drive off the loaded binding.
+    'prepare': [
+        neutral,
+        (5,  -2,-2,  1, 2, 0,  1, 0, -2, 4, 1,  1, 3, 0),
+        (11, -3, 1, -2, 1,-2,  2,-1, -1, 2, 0,  7, 5, 3),
+        (16, -1, 3, -4,-3,-3,  2,-2, -3,-4,-3, 10, 7, 5),
+        (20,  0, 3, -4,-4,-2,  1,-1, -5,-4,-2, 11,10, 6),
+    ],
+    # Sample against the release of the tail. Wrists trail the legs,
+    # then the forward arm rises before the trailing arm catches up.
+    'extend': [
+        neutral,
+        (4,   1, 0, -3,-1,-1,  0, 0,  1,-6, 0,  3,-8, 4),
+        (9,   2,-3, -1, 3,-2, -1, 1, -4, 1,-2,  5,-7, 6),
+        (14,  1,-3,  2, 5, 1, -2, 2, -7,13,-4,  6, 1, 5),
+        (17, -1,-2,  1, 3, 2, -1, 1, -4,11,-2,  5, 8, 4),
+        (20, *neutral[1:]),
     ],
     # Fold after takeoff. Lift the front knee first, trailing arm following.
     'retract': [
@@ -45,6 +64,15 @@ clips = {
         (8,   -2,-4, -4,-6, 4,  1, 3, -9,11,-6, 10, 6, 9),
         (15,  -5,-3, -6,-4, 5,  2, 2, -4, 2,-4, 12,13, 5),
         (20,  -6, 0, -7, 1, 3,  1, 0,  2,-5,-5,  6,10, 3),
+    ],
+    # Keep travelling over the lead knee after retraction. The eyes pick
+    # up the knuckle before the chest opens and the rear hand drops.
+    'float': [
+        neutral,
+        (6,   -2,-3, -2,-5, 4, -2,-3, -9, 9,-6,  8, 8, 3),
+        (11,  -3,-1, -4,-8, 3, -5,-1, -6,14,-4, 10, 3, 5),
+        (16,   0, 2,  1, 1,-2, -7, 2, -1, 8, 0,  6,-9,-3),
+        (20,   3, 1,  3, 4,-4, -6, 1, -4, 4,-3,  8,-4,-7),
     ],
     # 30 fps. First boots, then hips, then shoulders settle. Wrists lag until
     # the legs have already started pushing back against the snow.

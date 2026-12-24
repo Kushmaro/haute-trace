@@ -330,7 +330,7 @@ export class View {
       if(run.free&&!ride)eye.y=max(eye.y,c.surface(eye.x,eye.z)+this.mountain.driftAt(eye.x,eye.z)+.48);
       setEye(camera,eye,this.look,this.lean);
       if(this.arms&&eye.cabin)this.arms.visible=false;
-      if(this.arms?.visible)poseArms(this.arms,run,eye,this.lean,camera.aspect,this.reduced);
+      if(this.arms?.visible)poseArms(this.arms,run,eye,this.lean,camera.aspect,this.reduced,this.rider.rig);
     }else if(ride){
       const size=[1,.72,.82,1.65][mode];
       const px=x-(9*u+6*v)*size,pz=z+(9*v-6*u)*size;
@@ -631,7 +631,8 @@ export class View {
 
   pose(run,mode){
     const {time,turn,brake,air,crash,speed,grip,grabDir,trickDir}=run;
-    this.rider.pose({...freestylePose(run),helmet:mode===1,time,turn:run.edge??turn,tuck:run.tuck,brake:run.brakeAmount??+brake,air,bank:this.tilt?.roll,
+    this.rider.pose({...freestylePose(run),helmet:mode===1,reduced:this.reduced,time,turn:run.edge??turn,tuck:run.tuck,brake:run.brakeAmount??+brake,air,bank:this.tilt?.roll,
+      airTime:run.airTime,loadAtTakeoff:run.loadAtTakeoff,
       grab:grip,grabDir,trickDir,crash:Math.min(1,crash*3),speed,gait:run.gait,stride:run.stride,cadence:run.cadence});
   }
 

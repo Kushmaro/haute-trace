@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Group, MeshLambertMaterial, PerspectiveCamera, Vector3 } from '../dist/vendor/three.module.js';
+import { kit, readGLB } from '../dist/kit.js';
+import { createRider, jacketSleeves } from '../dist/rider.js';
+import { forearms } from '../dist/body.js';
+import { moves } from '../dist/freestyle.js';
+import { helmetEye, poseArms, setEye } from '../dist/helmet.js';
+import { lens, paceAt } from '../dist/speed.js';
+
+for(const name of ['rider_board','rider_ski']){
+  const file=readFileSync(new URL('../dist/models/'+name+'.glb',import.meta.url));
+  const {meshes,joints}=readGLB(file.buffer.slice(file.byteOffset,file.byteOffset+file.length));
+  Object.assign(kit.meshes,meshes);
+  kit.joints[name]=joints;
+  kit.materials[name]=kit.materials[name+'_jacket']=new MeshLambertMaterial();
+}
+kit.ready=true;
+
+function setup(board=true){
+  const rider=createRider(board),pivot=new Group(),arms=forearms(board);
+  jacketSleeves(arms,0x33ccee);
+  pivot.add(rider.group);
+  rider.group.position.y=-.83;
+  function frame(state,aspect=1.6,reduced=false){
+    const run={board,free:true,x:18,z:59,edge:0,speed:14,air:2,time:.2,stance:0,tuck:0,grind:0,
+      chargePose:0,landing:0,brake:false,vy:1,rebound:0,balance:0,wind:0,grip:1,...state};
+    const {x,z,air,speed,grip,stance,spin=0}=run;
+    const heading=.83,ground=2200;
+    pivot.position.set(x,ground+air+.87,z);
+    pivot.rotation.set(-.102,-heading,0,'YXZ');
+    pivot.rotateY(-Math.PI*(stance+2*spin));
+    rider.pose({...run,turn:run.edge,helmet:true,grab:grip,switchStance:stance});
+    const {rise,fov}=lens(1,reduced?0:paceAt(speed),aspect<.87);
+    const eye=helmetEye(run,ground,heading,-.34,rise,reduced);
+    const camera=new PerspectiveCamera(fov,aspect,.08,14000);
+    const lean=reduced?0:.1*run.edge;
+    setEye(camera,eye,null,lean);
+    camera.updateMatrixWorld();
+    poseArms(arms,run,eye,lean,aspect,reduced,rider.rig);
+    return camera;
+  }
+  return {arms,frame,limbs:rider.rig.limbs};
+}
+
+const world=obj=>obj.getWorldPosition(new Vector3());
+const onScreen=(arm,camera)=>{
+  const p=world(arm).project(camera);
+  assert.ok(Math.max(Math.abs(p.x),Math.abs(p.y),Math.abs(p.z))<1,JSON.stringify(p));
+};
+
+test('helmet gloves follow all eight board holds through switch, mirror, spin and tweaks',()=>{
+  const {arms,frame,limbs}=setup();
+  for(const grabDir of Object.keys(moves))for(const stance of [0,1])for(const goofy of [false,true]){
+    const side=grabDir.startsWith('up')?0:grabDir.startsWith('down')?1:+grabDir.endsWith('right');
+    const {glove,gear}=limbs[side],index=goofy?1-side:side,arm=arms.children[index];
+    const state={grabDir,stance,goofy};
+    const camera=frame(state);
+    const hold=gear.worldToLocal(world(glove));
+    if(!stance&&grabDir.startsWith('up'))onScreen(arm,camera);
+    for(const tweak of [-1,0,1]){
+      const cam=frame({...state,tweak,spin:tweak*.27},.46,tweak<0);
+      assert.ok(world(arm).distanceTo(world(glove))<1e-6,grabDir);
+      assert.ok(gear.worldToLocal(world(arm)).distanceTo(hold)<.01,grabDir);
+      onScreen(arms.children[1-index],cam);
+    }
+  }
+});
+
+test('the reaching wrist stays connected to the helmet shoulder and releases smoothly',()=>{
+  const {arms,frame}=setup();
+  const [hand,,fore,upper]=arms.children;
+  for(const grabDir of ['up','up-left','up-right']){
+    let last;
+    for(let i=0;i<=60;i++){
+      frame({grabDir,grip:Math.min(i,60-i)/30});
+      if(last)assert.ok(last.distanceTo(hand.position)<.07,grabDir);
+      last=hand.position.clone();
+      assert.ok(Math.abs(hand.position.distanceTo(fore.position)-.135)<1e-6);
+      assert.ok(fore.localToWorld(new Vector3(0,1,0)).distanceTo(world(upper))<1e-6);
+      assert.ok(arms.worldToLocal(upper.localToWorld(new Vector3(0,1,0))).z>0);
+    }
+    frame({grip:0});
+    assert.ok(last.distanceTo(hand.position)<1e-6);
+  }
+});
+
+test('balancing hands stay in frame on phone and desktop and keep poles clear during grabs',()=>{
+  for(const board of [false,true]){
+    const {arms,frame}=setup(board);
+    for(const aspect of [.46,1,1.6])for(const edge of [-1,1])for(const reduced of [false,true]){
+      for(const state of [{air:0,landing:1},{air:0,tuck:1},{air:2},{air:1,flip:.5,grip:1}]){
+        const cam=frame({grip:0,edge,speed:32,...state},aspect,reduced);
+        for(const arm of arms.children.slice(0,2))onScreen(arm,cam);
+      }
+    }
+    if(!board){
+      frame({grip:0});
+      arms.updateMatrixWorld();
+      const before=arms.children.slice(0,2).map(arm=>arm.matrixWorld.clone());
+      frame({grip:1,grabDir:'up'});
+      arms.updateMatrixWorld();
+      before.forEach((m,i)=>assert.ok(m.equals(arms.children[i].matrixWorld)));
+    }
+  }
+});

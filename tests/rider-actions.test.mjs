@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Vector3 } from '../dist/vendor/three.module.js';
+import { RiderMotion } from '../dist/freestyle.js';
+import { createRider } from '../dist/rider.js';
+
+const forward=o=>new Vector3(0,0,-1).transformDirection(o.matrixWorld);
+
+test('the eyes lead the edge and stay on the exit as a carve releases',()=>{
+  const {group,pose,rig,equipment:[deck]}=createRider(true);
+  for(const goofy of [false,true])for(const switchStance of [0,1])for(const side of [-1,1]){
+    group.rotation.y=Math.PI*switchStance;
+    const gaze=(turn,steer)=>{
+      pose({goofy,switchStance,turn,steer,flex:Math.abs(turn),speed:18});
+      group.updateMatrixWorld(true);
+      return forward(rig.head).x*side;
+    };
+    assert.ok(gaze(0,side)>.12);
+    assert.equal(Math.abs(deck.rotation.z),0);
+    assert.ok(gaze(side*.95,side)>.15);
+    assert.ok(rig.torso.quaternion.angleTo(rig.pelvis)>.1);
+    assert.ok(gaze(side*.85,0)>.09);
+  }
+});
+
+test('preloading a spin keeps both gloves clear of the bent knees',()=>{
+  const {rig,pose}=createRider(true);
+  for(const switchStance of [0,1])for(const charge of [.5,.75,1])for(const wind of [-1,-.5,0,.5,1]){
+    pose({speed:14,switchStance,wind:wind*charge,charge,flex:.55*charge});
+    for(const {glove,thigh} of rig.limbs)assert.ok(glove.position.distanceTo(thigh.position)>.18);
+  }
+});
+
+test('ollies extend before retraction, with the wrists following through after the legs',()=>{
+  const {rig,pose,equipment:[deck]}=createRider(true);
+  for(const switchStance of [false,true]){
+    const run=Object.assign(new RiderMotion(),{board:true,free:true,speed:18,charge:1,time:0,signal(){}});
+    run.clearMoves();
+    run.switchStance=switchStance;
+    run.stance=+switchStance;
+    run.launch(5,0);
+    let extension=0,extensionAt,reach=0,reachAt,previous;
+    for(let i=0;i<24;i++){
+      pose({...run,switchStance:run.stance,charge:run.chargePose});
+      const height=rig.torso.position.y-deck.position.y;
+      if(height>extension){extension=height;extensionAt=run.time;}
+      const wrists=rig.limbs.map(({glove})=>glove.position.clone().sub(rig.torso.position));
+      for(const [j,w] of wrists.entries()){
+        if(w.y>reach){reach=w.y;reachAt=run.time;}
+        if(previous)assert.ok(w.distanceTo(previous[j])<.21);
+      }
+      previous=wrists;
+      for(let j=0;j<3;j++){
+        run.time+=1/180;
+        run.settle(1/180);
+        run.inAir(1/180,{},0);
+      }
+    }
+    assert.ok(extension>.9&&extensionAt>.08&&extensionAt<.2);
+    assert.ok(reachAt>extensionAt+.02);
+    assert.ok(extension-(rig.torso.position.y-deck.position.y)>.25);
+  }
+});
+
+test('a straight air keeps moving at its apex and rewinds without pose history',()=>{
+  const {rig,pose}=createRider(true);
+  const wrist=(airTime,reduced=false,grab=0)=>{
+    pose({speed:18,air:3,airTime,reduced,grab,grabDir:'left'});
+    return rig.limbs[0].glove.position.clone();
+  };
+  const peak=wrist(.52);
+  assert.ok(peak.distanceTo(wrist(.92))>.06);
+  assert.ok(peak.distanceTo(wrist(.52))<1e-8);
+  assert.ok(wrist(.52,true).distanceTo(wrist(.92,true))<1e-8);
+  assert.ok(wrist(.52,false,1).distanceTo(wrist(.92,false,1))<1e-8);
+});
+
+test('spotting a jump carries the head over the leading foot even in switch',()=>{
+  const {group,rig,pose}=createRider(true);
+  for(const switchStance of [0,1])for(const goofy of [false,true]){
+    group.rotation.y=Math.PI*switchStance;
+    for(const [air,airTime,spot] of [[2,.5,0],[1,.9,.5],[.02,1.2,1],[0,1.23,1]]){
+      pose({speed:14,switchStance,goofy,air,airTime,spot});
+      group.updateMatrixWorld(true);
+      const gaze=forward(rig.head);
+      const head=rig.head.getWorldPosition(new Vector3()),hips=rig.torso.getWorldPosition(new Vector3());
+      assert.ok(head.z<hips.z-.12);
+      assert.ok(gaze.z<-.94&&gaze.y<-.18*spot);
+    }
+  }
+});
