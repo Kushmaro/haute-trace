@@ -195,8 +195,8 @@ export class View {
   }
 
   resize() {
-    this.renderer.setPixelRatio(this.graphics.ratio(innerWidth,innerHeight,window.devicePixelRatio));
-    this.renderer.setSize(innerWidth,innerHeight,false);
+    const ratio=this.graphics.ratio(innerWidth,innerHeight,window.devicePixelRatio);
+    this.renderer.setDrawingBufferSize(innerWidth,innerHeight,ratio);
     this.camera.aspect=innerWidth/innerHeight;
     this.camera.updateProjectionMatrix();
   }
@@ -269,6 +269,25 @@ export class View {
     // Compile for the same target the scene will use during play.
     renderer.setRenderTarget(this.pass.frame);
     renderer.compile(scene,this.camera);
+    if(c.free){
+      // compile() skips depth passes. Warm the shadow materials for
+      // terraces, trees, cabins and the helmet view before the first turn.
+      const hidden=[], shadow=this.sun.shadow, normal=shadow.camera;
+      scene.traverse(o=>{
+        if(!o.visible&&(o.isGroup||o.castShadow)){
+          hidden.push(o);
+          o.visible=true;
+        }
+      });
+      shadow.camera=new T.OrthographicCamera(-26000,26000,26000,-26000,-26000,26000);
+      this.aimSun(run.x,run.altitude,run.z);
+      this.rider.show(false,true);
+      try{renderer.render(scene,this.camera);}
+      finally{
+        shadow.camera=normal;
+        for(const o of hidden)o.visible=false;
+      }
+    }
     renderer.setRenderTarget(null);
     this.pass.compile();
     if(!await step(.55))return false;
@@ -296,6 +315,17 @@ export class View {
       const ready=programs.filter(p=>p.isReady()).length;
       if(ready===programs.length||renderer.getContext().isContextLost())break;
       if(!await step(.7+.22*ready/programs.length))return false;
+    }
+    // Linking can finish before the driver resolves the program's
+    // uniforms and attributes. Pay that first-use cost on the menu.
+    if(!renderer.getContext().isContextLost()){
+      last=performance.now();
+      for(const program of programs){
+        program.getUniforms();
+        if(performance.now()-last<12)continue;
+        if(!await step(.92))return false;
+        last=performance.now();
+      }
     }
     if(!await step(.93))return false;
     this.draw(run,0,mode);

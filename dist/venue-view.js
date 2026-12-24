@@ -155,15 +155,21 @@ function build(world,venue,kit){
 export function createVenues(world,scene){
   if(!world.venues?.length)return ()=>{};
   const kit=shared(), built=new Map();
+  // Keep one regular terrace resident so its labels, umbrellas and
+  // shadows are compiled along with the mountain, even at a remote start.
+  const sample=world.venues.find(v=>v.terrace&&v.kind==='food');
   let lastX=Infinity,lastZ=Infinity;
   return ({x,z,piste},time=performance.now()/1000)=>{
     if((x-lastX)**2+(z-lastZ)**2>30**2){
       lastX=x;lastZ=z;
       for(const venue of world.venues){
         const d2=(venue.x-x)**2+(venue.z-z)**2;
-        if(d2<BUILD**2 && !built.has(venue)){
+        if((d2<BUILD**2||venue===sample) && !built.has(venue)){
           const v=build(world,venue,kit);
           built.set(venue,v);scene.add(v.group);
+        }
+        if(venue===sample){
+          built.get(venue).group.visible=d2<DROP**2;
         }else if(d2>DROP**2 && built.has(venue)){
           const v=built.get(venue);
           scene.remove(v.group);

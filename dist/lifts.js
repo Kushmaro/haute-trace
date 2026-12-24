@@ -366,6 +366,8 @@ export function buildLifts(world, scene, models, capture, noise, shadeAt) {
       const glazing=name==='gondola'&&!l?pane:glassPaint;
       const coat=m=>m===kit.materials.LiftGlass?glazing:paint;
       const m=batch(geometry,count,Array.isArray(material)?material.map(coat):coat(material));
+      // Prepare the coloured shader even when no cabins start in view.
+      m.instanceColor=new T.InstancedBufferAttribute(new Float32Array(3*count),3).setUsage(T.DynamicDrawUsage);
       m.userData.enamel=true;
       return m;
     });
