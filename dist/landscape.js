@@ -480,7 +480,7 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
     const c=p.scale*Math.cos(p.angle), s=p.scale*Math.sin(p.angle);
     const height=stretch(p), up=Math.cos(p.tilt||0), out=Math.sin(p.tilt||0);
     const dim=shadeAt(p.x,p.z,p.y+.6*tops[p.kind]*p.scale*height);
-    return {near,levels:looks[variant%looks.length],c,s,height,up,out,dim};
+    return {near,variant:variant%looks.length,c,s,height,up,out,dim};
   }
   // What you would hit at (x,z) flying at height y: its top and kind, or null.
   // What stops you at a point, if you are lower than its top. obstacle(x,z)
@@ -550,9 +550,9 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
       for(const p of points) {
         const d=(x-p.x)**2+(z-p.z)**2;
         if(d>p.range) continue;
-        const {near,levels,c,s,height,up,out,dim}=p.look ||= appearance(p);
+        const {near,variant,c,s,height,up,out,dim}=p.look ||= appearance(p);
         const lod=d<p.close*near?0:d<p.middle*near?1:2;
-        const mesh=levels[lod];
+        const mesh=batches[p.kind][variant][lod];
         if(mesh.count===mesh.instanceMatrix.count) continue;
         matrix.set(c,s*out*height,s*up,p.x,
                    0,p.scale*up*height,-p.scale*out,p.y-.08,
