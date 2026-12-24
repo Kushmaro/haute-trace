@@ -1,4 +1,5 @@
-import { MathUtils } from './vendor/three.module.js';
+import { MathUtils, Data3DTexture, RedFormat, LinearFilter, RepeatWrapping } from './vendor/three.module.js';
+import { randomSeed } from './course.js';
 import { grain } from './snow-conditions.js';
 
 // Project the sun's ray up to the moving cloud base. The same field lights
@@ -25,6 +26,84 @@ export const cloudLayer=`
   }
   float cloudShadow(vec3 point){
     return .72*smoothstep(.045,.36,cloudField(cloudUV(point,skySun)));
+  }
+`;
+
+// Periodic cellular noise, one value per voxel. Reuse the CPU volume across
+// resorts and give each renderer a texture with its own lifetime.
+const width=64;
+let voxels;
+function billows(){
+  const rng=randomSeed(319),sites=new Float32Array(8*8*8*3);
+  for(let i=0;i<sites.length;i++)sites[i]=.11+.78*rng();
+  const data=new Uint8Array(width**3).fill(255);
+  // Splat each site's distance only over the sphere it can influence.
+  for(let i=0;i<sites.length/3;i++){
+    const x=(i%8+sites[3*i])*8,y=((i>>3)%8+sites[3*i+1])*8,z=((i>>6)+sites[3*i+2])*8;
+    for(let k=Math.floor(z)-8;k<=z+8;k++)for(let j=Math.floor(y)-8;j<=y+8;j++){
+      const d=(j-y)**2+(k-z)**2;
+      if(d>=64)continue;
+      const offset=((k&63)*64+(j&63))*64;
+      for(let u=Math.floor(x)-8;u<=x+8;u++){
+        const index=offset+(u&63);
+        data[index]=Math.min(data[index],4*(d+(u-x)**2));
+      }
+    }
+  }
+  for(let i=0;i<data.length;i++)data[i]=255-16*Math.sqrt(data[i]);
+  return data;
+}
+
+export function cloudVolume(){
+  const volume=new Data3DTexture(voxels??=billows(),width,width,width);
+  volume.format=RedFormat;
+  volume.minFilter=volume.magFilter=LinearFilter;
+  volume.wrapS=volume.wrapT=volume.wrapR=RepeatWrapping;
+  volume.needsUpdate=true;
+  return volume;
+}
+
+export const cloudBank=`
+  uniform highp sampler3D cloudCells;
+  uniform int samples;
+  float lobe(vec3 q){
+    return texture(cloudCells,q).r-.47;
+  }
+  // Integrate a broken layer above the same 5300 m plane that casts shade
+  // onto the snow. Sample along the sun to light protruding tops and edges.
+  vec4 cumulus(vec3 ray,vec2 origin,float forward){
+    float h=max(.065,ray.y);
+    vec3 travel=ray*(.205/h);
+    vec3 shade=mix(vec3(.185,.29,.45),vec3(.21,.105,.214),sundown);
+    vec3 sun=mix(vec3(1.,.96,.89),vec3(1.,.42,.155),sundown);
+    vec3 color=vec3(0.);
+    float transmitted=1.;
+    // At a shallow angle adjacent samples span hundreds of metres. Fade
+    // unresolved octaves, then stagger the ray positions within each slice.
+    float reach=h*float(samples);
+    float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    float phase=.5+(jitter-.5)*(.84-.52*smoothstep(.72,3.8,reach));
+    float detail=smoothstep(.48,2.2,reach);
+    float fringe=vapour(origin*9.+elapsed*.012);
+    float curl=vapour(origin*29.+fringe)+.52*vapour(origin*73.+fringe);
+    for(int i=0;i<14;i++){
+      if(i>=samples||transmitted<.018)break;
+      float t=(float(i)+phase)/float(samples);
+      vec3 p=vec3(origin.x,0.,origin.y)+travel*(t-.18);
+      vec3 q=p*vec3(.39,.91,.39);
+      float billow=lobe(q)+.51*lobe(2.46*q+1.7)+.35*detail*lobe(6.71*q+.27);
+      float weather=cloudField(p.xz)+.11*fringe+.076*curl;
+      float profile=.133+.52*t*t+.15*exp(-15.*t);
+      float density=smoothstep(-.092,.27,weather+.34*billow-profile);
+      if(density<.001)continue;
+      float sunDepth=cloudField(p.xz+skySun.xz*.113)+.32*lobe(q+skySun*vec3(.045,.1,.045))-profile-.11*t;
+      float light=exp(-5.1*max(0.,sunDepth));
+      float dim=1.-exp(-density*2.7/(h*float(samples)));
+      vec3 scatter=shade*(.54+.70*t)+sun*light*(.415+.82*t+.39*forward);
+      color+=transmitted*dim*scatter;
+      transmitted*=1.-dim;
+    }
+    return vec4(color,transmitted);
   }
 `;
 

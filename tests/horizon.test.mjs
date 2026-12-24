@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { FogExp2, Scene, Vector3 } from '../dist/vendor/three.module.js';
+import { FogExp2, Scene, Vector3, MeshLambertMaterial } from '../dist/vendor/three.module.js';
 import { addRange, join, loadAlps, rangeGround, survey } from '../dist/horizon.js';
 import { terrainTile } from '../dist/terrain.js';
 
@@ -23,6 +23,33 @@ test('the optional elevation pack falls back on a truncated download and retries
   await Promise.all([loadAlps(),loadAlps()]);
   assert.equal(get.mock.callCount(),2);
   assert.equal(hasAlps(),true);
+});
+
+test('one light field crosses the 8 km seam and is released on a change of map',async t=>{
+  const horizon=await import('../dist/horizon.js?relief');
+  const picture={width:2048,height:2048};
+  const original=globalThis.createImageBitmap;
+  t.after(()=>{if(original)globalThis.createImageBitmap=original;else delete globalThis.createImageBitmap;});
+  globalThis.createImageBitmap=async()=>picture;
+  t.mock.method(globalThis,'fetch',async f=>new Response(f.endsWith('.bin')?grid:new Uint8Array(1)));
+  await horizon.loadAlps();
+  const scene=new Scene();
+  scene.fog=new FogExp2(0x99bce0,.00009);
+  const group=horizon.addRange({id:'tignes'},scene,new Vector3(-64,34,-32),null,false);
+  const far=group.children[0].material;
+  const near=horizon.matchRange(new MeshLambertMaterial(),group);
+  const shader={uniforms:{},vertexShader:'',fragmentShader:''};
+  near.onBeforeCompile(shader);
+  const map=shader.uniforms.crests.value;
+  assert.equal(near.defines.ALPENGLOW,1);
+  assert.equal(far.uniforms.crests.value,map);
+  assert.equal(map.image,picture);
+  assert.equal(map.flipY,false);
+  let closed=0;
+  map.addEventListener('dispose',()=>closed++);
+  for(const geo of new Set(group.children.map(m=>m.geometry)))geo.dispose();
+  near.dispose();far.dispose();
+  assert.equal(closed,1);
 });
 
 for(const [id,lon,lat] of [['tignes',6.9,45.46],['les-arcs',6.81,45.565]]){

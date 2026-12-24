@@ -4,15 +4,22 @@ import { cloudLayer, mountainAir } from './atmosphere.js';
 // A shared Copernicus GLO-30 grid centred at 6.91 E, 45.51 N. See ELEVATION.md.
 const width=1025, lat=45.51, scale=111320, east=scale*Math.cos(lat*Math.PI/180);
 export const join=8000;
-let loading, heights;
+let loading, heights, relief;
 export const hasAlps=()=>!!heights;
 
+async function loadRelief(){
+  if(typeof createImageBitmap==='undefined')return;
+  const response=await fetch('./data/alps-relief.webp');
+  if(response.ok)return createImageBitmap(await response.blob(),{colorSpaceConversion:'none'});
+}
+
 export function loadAlps(){
-  return loading??=fetch('./data/alps.bin').then(async response=>{
+  return loading??=Promise.all([fetch('./data/alps.bin'),loadRelief().catch(()=>null)]).then(async ([response,image])=>{
     if(!response.ok)throw Error(response.statusText);
     const grid=new Uint16Array(await response.arrayBuffer());
     if(grid.length!==width*width)throw Error('Incomplete elevation grid');
     heights=grid;
+    relief=image;
   }).catch(error=>{
     console.warn('Distant elevations unavailable. Using the panorama.',error);
     loading=null;
@@ -72,39 +79,58 @@ const elevation=`
 const lighting=`
   uniform vec3 haze;
   uniform float density;
+  #ifdef ALPENGLOW
+  uniform sampler2D crests;
+  #endif
   float n(vec2 p){return texture2D(grain,p/256.).r-.5;}
   vec3 distantLight(vec3 pos){
     vec2 p=pos.xz;
     vec3 sun=skySun;
     float dusk=sundown;
-    vec2 d=vec2(65.,0.);
-    float h=ground(p);
-    vec2 slope=vec2(ground(p-d.xy)-ground(p+d.xy),ground(p-d.yx)-ground(p+d.yx));
-    vec3 normal=normalize(vec3(slope.x,130.,slope.y));
-    // Shadow across a cirque, including ridges beyond either local map.
-    float shadow=0.;
-    for(float t=290.;t<6200.;t*=2.6){
-      float rise=ground(p+sun.xz*t)-h-sun.y*t;
-      shadow=max(shadow,smoothstep(-42.,120.,rise));
-    }
+    float edge=max(abs(offset(p).x),abs(offset(p).y));
+    vec3 warm=mix(vec3(1.,.79,.53),vec3(1.,.48,.21),dusk);
+    vec3 sky=mix(vec3(.215,.312,.51),vec3(.19,.24,.46),dusk);
+    float beam=1.-cloudShadow(pos);
     // Wind-driven bands of snow and exposed, fractured rock bedding.
     vec2 fault=vec2(n(p*.0047),n(p*.0082+35.));
     float rib=n(p*.024+fault),fissure=n(p*.086+.62*rib);
     float strata=n(p*.013+.45*fault+pos.y*.003)+.58*rib+.26*fissure;
-    float rock=smoothstep(.08,.30,1.-normal.y+.15*strata+.19*rib+.09*fissure);
+    vec2 d=vec2(65.,0.);
+    vec2 slope=vec2(ground(p-d.xy)-ground(p+d.xy),ground(p-d.yx)-ground(p+d.yx));
+    vec3 normal=normalize(vec3(slope.x,130.,slope.y));
+    float rock=smoothstep(.075,.25,1.-normal.y+.145*strata+.18*rib+.102*fissure);
     // Deep couloirs have a lit and sheltered side, even in the smoother
     // 100 m survey. Keep their colour integrated with the near rocks.
     vec3 fold=vec3(rib+.64*fault.x,.6*strata,fissure+.52*fault.y);
     normal=normalize(normal+fold*(.17+.38*rock));
-    float forest=1.-smoothstep(1530.,2230.,h+220.*strata);
+    float forest=1.-smoothstep(1530.,2230.,pos.y+220.*strata);
     vec3 base=mix(vec3(.79,.87,.96),vec3(.083,.103,.139),.95*rock);
     base=mix(base,vec3(.106,.145,.162),.83*forest);
-    vec3 warm=mix(vec3(1.,.79,.53),vec3(1.,.48,.21),dusk);
-    float light=max(0.,dot(normal,sun))*(1.-shadow*.94)*(1.-cloudShadow(pos));
-    vec3 sky=mix(vec3(.215,.312,.51),vec3(.19,.24,.46),dusk);
-    vec3 color=base*(sky+warm*mix(1.48,2.32,dusk)*light)*(1.+.38*strata);
+    vec3 energy=vec3(0.);
+    float detail=0.;
+    #ifdef ALPENGLOW
+      // Sky, daylight and evening irradiance reflected from each 32 m
+      // patch of snow or stone. Break up the mask at fractured ridgelines.
+      vec2 ridge=offset(p)+fault*27.+vec2(rib,fissure)*16.;
+      vec3 field=texture2D(crests,.5+ridge/65536.).rgb;
+      detail=1.-smoothstep(27800.,32100.,edge);
+      float sunlit=mix(field.g,field.b,dusk);
+      float textureLight=clamp(1.+.65*dot(fold,sun),.48,1.52);
+      energy=sky*(.22+.78*field.r)+warm*mix(1.46,2.44,dusk)*sunlit*beam*textureLight;
+      base=mix(base,sqrt(base*vec3(.78,.87,.96)),detail*(1.-field.r)*.6);
+    #endif
+    if(detail<1.){
+      // Outside the detailed field or while using the survey on its own.
+      float shadow=0.,h=ground(p);
+      for(float t=290.;t<6200.;t*=2.6){
+        float rise=ground(p+sun.xz*t)-h-sun.y*t;
+        shadow=max(shadow,smoothstep(-42.,120.,rise));
+      }
+      float light=max(0.,dot(normal,sun))*(1.-shadow*.94)*beam;
+      energy=mix(sky+warm*mix(1.48,2.32,dusk)*light,energy,detail);
+    }
+    vec3 color=base*energy*(1.+.38*strata);
     vec3 lit=airLight(color,pos,haze,density);
-    float edge=max(abs(offset(p).x),abs(offset(p).y));
     return mix(lit,haze,smoothstep(46500.,51100.,edge));
   }
 `;
@@ -147,6 +173,14 @@ export function addRange(world,scene,light,grain,phone){
       }
     `
   });
+  if(relief){
+    const crests=new T.Texture(relief);
+    crests.flipY=false;
+    crests.needsUpdate=true;
+    material.defines.ALPENGLOW=1;
+    material.uniforms.crests={value:crests};
+    material.addEventListener('dispose',()=>crests.dispose());
+  }
   material.addEventListener('dispose',()=>dem.dispose());
   const group=new T.Group();
   let inner=join,step=100;
@@ -166,6 +200,7 @@ export function addRange(world,scene,light,grain,phone){
 // Crossfade to the same normals, cast shadows and aerial perspective as
 // the outer rings while the local mesh blends into the Copernicus data.
 export function matchRange(near,group){
+  near.defines={...near.defines,...group.children[0].material.defines};
   const configure=near.onBeforeCompile;
   near.onBeforeCompile=shader=>{
     configure(shader);

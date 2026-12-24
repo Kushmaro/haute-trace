@@ -3,11 +3,29 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as T from '../dist/vendor/three.module.js';
 import { atmosphere, alpineSnow } from '../dist/alpine.js';
-import { cloudShadow } from '../dist/atmosphere.js';
+import { cloudShadow, cloudVolume } from '../dist/atmosphere.js';
 import { facadeGeometry, villageMaterial } from '../dist/facade.js';
 import { createLandscape, snowShade } from '../dist/landscape.js';
 import { makeScenery } from '../dist/scenery.js';
 import { kit, readGLB, release } from '../dist/kit.js';
+
+test('the 3D cloud field tiles in all directions without regenerating voxels on resort changes',()=>{
+  const first=cloudVolume(),other=cloudVolume();
+  assert.notEqual(first,other);
+  const {data,width,height,depth}=first.image;
+  assert.equal(data,other.image.data);
+  assert.equal(data.length,width*height*depth);
+  assert.ok(data.some(v=>v>240)&&data.some(v=>v<20));
+  for(const key of ['wrapS','wrapT','wrapR'])assert.equal(first[key],T.RepeatWrapping);
+  for(const stride of [1,width,width*height]){
+    let delta=0;
+    for(let i=0;i<data.length;i++)if(Math.floor(i/stride)%width===0){
+      delta+=Math.abs(data[i]-data[i+(width-1)*stride]);
+    }
+    assert.ok(delta/(width*width)<24);
+  }
+  first.dispose();other.dispose();
+});
 
 for(const [name,light,evening] of [
   ['day',new T.Vector3(-64,34,-32),false],
@@ -35,6 +53,8 @@ for(const [name,light,evening] of [
     scene.fog=new T.FogExp2(0x99bce0,.00009);
     const noise=atmosphere(scene,light,evening);
     const sky=scene.children[0].material.uniforms;
+    let closed=0;
+    sky.cloudCells.value.addEventListener('dispose',()=>closed++);
     const source=new T.MeshStandardMaterial();
     for(const material of [alpineSnow(noise,{}),villageMaterial(source,evening,noise)]){
       const shader={uniforms:{},vertexShader:'',fragmentShader:''};
@@ -49,6 +69,7 @@ for(const [name,light,evening] of [
     scene.children[0].material.dispose();
     source.dispose();
     noise.dispose();
+    assert.equal(closed,1);
   });
 }
 

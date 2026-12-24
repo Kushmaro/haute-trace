@@ -1,6 +1,6 @@
 import * as T from './vendor/three.module.js';
 import { driftScale, snowGrain } from './snow-conditions.js';
-import { cloudLayer, mountainAir } from './atmosphere.js';
+import { cloudLayer, mountainAir, cloudVolume, cloudBank } from './atmosphere.js';
 import { hasAlps } from './horizon.js';
 import { kit } from './kit.js';
 
@@ -19,9 +19,13 @@ export function snowNoise(light=new T.Vector3(-64,34,-32),evening=false){
 
 export function atmosphere(scene,light,evening,arcade=false){
   const noise=snowNoise(light,evening);
+  const clouds=cloudVolume();
+  noise.userData.samples={value:9};
+  noise.addEventListener('dispose',()=>clouds.dispose());
   const sky=new T.Mesh(new T.SphereGeometry(10000,40,22),new T.ShaderMaterial({
     side:T.BackSide,depthWrite:false,
     uniforms:{...noise.userData.sky,elapsed:noise.userData.elapsed,grain:{value:noise},haze:{value:scene.fog.color},
+      cloudCells:{value:clouds},samples:noise.userData.samples,
       peaks:{value:kit.maps.panorama||null},peaksAlpha:{value:kit.maps.panorama_alpha||null}},
     defines:kit.ready&&(arcade||!hasAlps())?{PEAKS:1,...(arcade?{ARCADE:1}:{})}:{},
     vertexShader:`
@@ -40,10 +44,7 @@ export function atmosphere(scene,light,evening,arcade=false){
       #ifdef PEAKS
       uniform sampler2D peaks, peaksAlpha;
       #endif
-      float cloudWisp(vec2 p){
-        vec2 curl=p+.11*vec2(vapour(p*2.7),vapour(p*3.1+27.));
-        return cloudField(p)+.21*vapour(curl*8.6)+.13*vapour(curl*19.)+.07*vapour(curl*44.);
-      }
+      ${cloudBank}
       void main(){
         vec3 n=normalize(ray);
         float h=max(.0,n.y);
@@ -51,38 +52,27 @@ export function atmosphere(scene,light,evening,arcade=false){
         float glow=clamp(dot(n,skySun),0.,1.);
         float forward=pow(glow,6.);
         vec3 high=mix(vec3(.002,.016,.063),vec3(.023,.037,.155),dusk);
-        vec3 blue=mix(vec3(.019,.181,.512),vec3(.25,.25,.5),dusk);
-        vec3 edge=mix(vec3(.62,.85,1.08),vec3(.98,.37,.16),dusk);
-        vec3 sky=mix(high,blue,exp(-h*4.1));
-        sky=mix(sky,edge,exp(-h*mix(18.,8.,dusk)));
-        // A broken cloud bank up to 350 m deep. As the eye skims
-        // the base, the denser lobes rise above the darker underside.
+        vec3 blue=mix(vec3(.0025,.107,.342),vec3(.198,.19,.427),dusk);
+        vec3 edge=mix(vec3(.55,.82,1.08),vec3(1.06,.36,.13),dusk);
+        vec3 sky=mix(high,blue,exp(-h*3.1));
+        sky=mix(sky,edge,exp(-h*mix(14.,8.,dusk)));
         vec2 p=cloudUV(cameraPosition,n);
-        // Foreshortening at the horizon compresses the wind shear along
-        // the eye ray. Fine wisps break up the edges of the lower layer.
-        vec2 shear=.21*vec2(vapour(p*.44+3.),vapour(p*.63-19.));
-        p+=shear*(1.-smoothstep(.07,.38,h));
-        vec2 towards=n.xz*(.077/max(.065,h))+.21*shear;
-        float bottom=cloudWisp(p);
-        float centre=cloudWisp(p+towards);
-        float top=cloudWisp(p+2.*towards);
-        float column=max(bottom,max(centre-.14,top-.31));
-        float bank=smoothstep(.094,.365,column)*smoothstep(.028,.155,h);
-        float bulge=smoothstep(.0,.32,column-bottom);
-        float edgeLight=column-cloudField(p+towards*bulge+skySun.xz*.19);
-        float rim=clamp(.58+.54*bulge+1.02*edgeLight-1.10*column,.0,1.);
         vec3 gold=mix(vec3(1.,.95,.85),vec3(1.,.46,.13),dusk);
         vec3 white=mix(vec3(1.),vec3(1.,.59,.36),dusk);
-        vec3 shadow=mix(vec3(.165,.26,.45),vec3(.24,.16,.28),dusk);
-        vec3 cloudLight=mix(shadow,white*1.35,rim);
-        cloudLight+=gold*(1.-bank)*(.13+.46*forward);
         // Long, fine streaks on a higher, faster-moving deck.
+        vec2 shear=.21*vec2(vapour(p*.44+3.),vapour(p*.63-19.));
         vec2 wind=vec2(p.x+.32*p.y,p.y*3.)-.003*elapsed;
         float veil=cloudField(wind*.52+5.+shear)+.22*vapour(wind*7.);
         sky=mix(sky,white,.28*smoothstep(.08,.51,veil)*smoothstep(.015,.23,h));
-        sky=mix(sky,cloudLight,bank*.95);
         sky+=gold*(forward*.10+.008/(1.009-glow));
-        sky+=vec3(1.,.84,.51)*(.00012/(1.0002-glow)+2.*smoothstep(.99993,.999961,glow))*(1.-.94*bank);
+        float visible=1.;
+        if(h>.024){
+          vec4 layer=cumulus(n,p,forward);
+          float mass=smoothstep(.024,.163,h)*(.66+.34*smoothstep(.105,.4,h));
+          visible=mix(1.,layer.a,mass);
+          sky=sky*visible+layer.rgb*mass;
+        }
+        sky+=vec3(1.,.84,.51)*(.00012/(1.0002-glow)+2.*smoothstep(.99993,.999961,glow))*visible;
         gl_FragColor=vec4(mix(haze,sky,smoothstep(-.05,.08,n.y)),1.);
         #ifdef PEAKS
         // Ranges beyond the mapped terrain: a strip from 12 degrees below to 16.125 above the horizon.
@@ -408,8 +398,9 @@ export function alpineSnow(noise,shade){
           float ledge=pisteInfo.w+rock*.25+bedding*.42+.21*bendRock.y;
           crag=smoothstep(.103,.302,ledge)*smoothstep(.0,.084,pisteInfo.w);
           #ifdef SURVEY
-            float outcrop=smoothstep(.17,.61,hill.b+rock*.35+bedding*.44+.21*bendRock.y);
-            crag=mix(crag,outcrop,mapped*.92);
+            float bed=max(hill.b,pisteInfo.w*1.14);
+            float outcrop=smoothstep(.118,.49,bed+rock*.33+bedding*.48+.20*bendRock.y);
+            crag=mix(crag,outcrop*smoothstep(.0,.075,bed),mapped*.84);
           #endif
           float flank=smoothstep(.03,.24,pisteInfo.w);
           normal=normalize(normal+mat3(viewMatrix)*vec3(ribslope,.45*bedding,spur)*flank*.41);
