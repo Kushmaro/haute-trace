@@ -5,6 +5,7 @@
 import * as T from './vendor/three.module.js';
 import { randomSeed } from './course.js';
 import { oursons } from './landmarks.js';
+import { cloudLayer } from './atmosphere.js';
 
 const PLANK=0, BEAM=1, STONE=2, PLASTER=3, SNOW=4, WINDOW=6, DARK_WINDOW=7, DOOR=8, DARK_DOOR=9, RAIL=10, SHOP=13, SHUTTER=14;
 const {min,max,abs,ceil,round,floor,hypot}=Math;
@@ -15,10 +16,11 @@ const shutters=[[.62,.10,.07],[.13,.30,.20],[.20,.33,.50]];
 
 // The modelled villages and measured facades use the same atlas. Only the
 // glass in occupied bays emits light. Window bars and snowy sills stay dark.
-export function villageMaterial(source,evening){
+export function villageMaterial(source,evening,noise){
   const material=source.clone();
   material.userData={shared:true};
   material.onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,noise.userData.sky,{grain:{value:noise},elapsed:noise.userData.elapsed});
     shader.uniforms.roomLight={value:evening?1.18:.21};
     shader.vertexShader=`
       varying float shadow;
@@ -38,7 +40,12 @@ export function villageMaterial(source,evening){
       #else
         shadow=ridge;
       #endif`);
-    shader.fragmentShader='varying float shadow; uniform float roomLight;\n'+shader.fragmentShader
+    shader.fragmentShader=`
+      varying float shadow;
+      uniform float roomLight,elapsed;
+      uniform sampler2D grain;
+      ${cloudLayer}
+    `+shader.fragmentShader
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
         vec2 cell=vec2(vMapUv.x,1.-vMapUv.y)*4.;
         float panel=floor(cell.x)+4.*floor(cell.y);
@@ -52,13 +59,20 @@ export function villageMaterial(source,evening){
           }
         }`)
       .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
-        reflectedLight.directDiffuse*=1.-shadow;
-        reflectedLight.directSpecular*=1.-shadow;`);
+        vec3 point=cameraPosition-vViewPosition*mat3(viewMatrix);
+        float sunlight=(1.-shadow)*(1.-cloudShadow(point));
+        reflectedLight.directDiffuse*=sunlight;
+        reflectedLight.directSpecular*=sunlight;
+        // Eaves and walls face the snowfield. Vary reflected skylight
+        // with orientation so the roofs stay bright and the timber reads.
+        float bounce=clamp(.5-.5*(normal*mat3(viewMatrix)).y,0.,1.);
+        vec3 snow=mix(vec3(.48,.63,.94),vec3(.62,.44,.47),sundown);
+        reflectedLight.indirectDiffuse+=diffuseColor.rgb*snow*bounce*(.12+.17*sunlight);`);
   };
   return material;
 }
 
-function builder(shadeAt){
+function builder(shadeAt,ground){
   const position=[],normal=[],uv=[],color=[],index=[],ridge=[];
   // Bake ridge cover as each building is assembled over several frames.
   // A sunlit roof can emerge while the stone base is still in shade.
@@ -75,7 +89,14 @@ function builder(shadeAt){
       vertex(o[0]+U[0]*a+V[0]*b,o[1]+U[1]*a+V[1]*b,o[2]+U[2]*a+V[2]*b);
       normal.push(x/l,y/l,z/l);
       cell(tile,from+a*w,b*h);
-      const k=b?top:1;
+      let k=b?top:1;
+      // Wall footings occlude the adjacent snow. Darken the reciprocal
+      // contact on the stone too, following the slope along each wall.
+      if(tile===STONE){
+        const i=position.length-3;
+        const height=position[i+1]-ground(position[i],position[i+2]);
+        k*=.48+.52*T.MathUtils.smoothstep(height,-.6,2.1);
+      }
       color.push(tint[0]*k,tint[1]*k,tint[2]*k);
     }
     index.push(n,n+1,n+2,n,n+2,n+3);
@@ -212,7 +233,7 @@ export function facadeGeometry(world,houses,far=false,shadeAt){
 
 // Add one building at a time, so the game can spread a village over many frames.
 export function facadeSite(world,far=false,shadeAt){
-  const kit=builder(shadeAt);
+  const kit=builder(shadeAt,world.ground);
   function add(h){
     const seed=abs(floor(h.x*7+h.z*13)), random=randomSeed(seed), shutter=shutters[seed%3];
     const arc=world.id==='les-arcs'&&h.x>1250&&h.x<1430&&h.z>-1030&&h.z<-700;

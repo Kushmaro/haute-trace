@@ -1,26 +1,27 @@
 import * as T from './vendor/three.module.js';
 import { driftScale, snowGrain } from './snow-conditions.js';
+import { cloudLayer, mountainAir } from './atmosphere.js';
 import { hasAlps } from './horizon.js';
 import { kit } from './kit.js';
 
 // One tile of noise supplies snow crystals, broken rock and high clouds.
-export function snowNoise(){
+export function snowNoise(light=new T.Vector3(-64,34,-32),evening=false){
   const noise=new T.DataTexture(snowGrain,256,256,T.RedFormat);
   noise.magFilter=T.LinearFilter;
   noise.minFilter=T.LinearMipmapLinearFilter;
   noise.generateMipmaps=true;
   noise.wrapS=noise.wrapT=T.RepeatWrapping;
   noise.userData.elapsed={value:0};
+  noise.userData.sky={skySun:{value:light.clone().normalize()},sundown:{value:Number(!!evening)}};
   noise.needsUpdate=true;
   return noise;
 }
 
 export function atmosphere(scene,light,evening,arcade=false){
-  const noise=snowNoise();
+  const noise=snowNoise(light,evening);
   const sky=new T.Mesh(new T.SphereGeometry(10000,40,22),new T.ShaderMaterial({
     side:T.BackSide,depthWrite:false,
-    uniforms:{elapsed:noise.userData.elapsed,sun:{value:light.clone().normalize()},grain:{value:noise},
-      dusk:{value:Number(!!evening)},haze:{value:scene.fog.color},
+    uniforms:{...noise.userData.sky,elapsed:noise.userData.elapsed,grain:{value:noise},haze:{value:scene.fog.color},
       peaks:{value:kit.maps.panorama||null},peaksAlpha:{value:kit.maps.panorama_alpha||null}},
     defines:kit.ready&&(arcade||!hasAlps())?{PEAKS:1,...(arcade?{ARCADE:1}:{})}:{},
     vertexShader:`
@@ -32,54 +33,56 @@ export function atmosphere(scene,light,evening,arcade=false){
       }`,
     fragmentShader:`
       varying vec3 ray;
-      uniform vec3 sun, haze;
+      uniform vec3 haze;
       uniform sampler2D grain;
-      uniform float dusk,elapsed;
+      uniform float elapsed;
+      ${cloudLayer}
       #ifdef PEAKS
       uniform sampler2D peaks, peaksAlpha;
       #endif
-      float cloud(vec2 p){
-        vec2 cell=floor(p),t=fract(p);
-        return texture2D(grain,(cell+t*t*(3.-2.*t)+.5)/256.).r;
-      }
-      float cirrus(vec2 p){
-        p+=vec2(cloud(p*.63),cloud(p*.75+21.))*1.6;
-        mat2 spin=mat2(1.63,-1.23,1.23,1.63);
-        float w=cloud(p)*.49;
-        p=spin*p; w+=cloud(p)*.27;
-        p=spin*p; w+=cloud(p)*.14;
-        return w+cloud(spin*p)*.10;
+      float cloudWisp(vec2 p){
+        vec2 curl=p+.11*vec2(vapour(p*2.7),vapour(p*3.1+27.));
+        return cloudField(p)+.21*vapour(curl*8.6)+.13*vapour(curl*19.)+.07*vapour(curl*44.);
       }
       void main(){
         vec3 n=normalize(ray);
         float h=max(.0,n.y);
-        float glow=max(.0,dot(n,sun));
+        float dusk=sundown;
+        float glow=clamp(dot(n,skySun),0.,1.);
         float forward=pow(glow,6.);
-        vec3 high=mix(vec3(.002,.019,.082),vec3(.023,.037,.155),dusk);
-        vec3 blue=mix(vec3(.027,.237,.567),vec3(.25,.25,.5),dusk);
-        vec3 edge=mix(vec3(.67,.835,1.05),vec3(1.,.44,.21),dusk);
-        vec3 sky=mix(high,blue,exp(-h*4.7));
-        sky=mix(sky,edge,exp(-h*mix(19.,8.,dusk)));
-        // Two cloud decks, projected onto horizontal planes. Soft edges
-        // face the sun and the undersides pick up light from the snow.
-        vec2 p=n.xz/(h+.041)-vec2(.0018,.0006)*elapsed;
-        vec2 wind=vec2(p.x+.38*p.y,p.y*1.5);
-        float thin=cirrus(wind*1.7+12.);
-        float veil=smoothstep(.52,.92,thin)*smoothstep(.02,.23,h);
-        vec2 base=p*1.12+17.;
-        float w=cirrus(base)+.28*(cirrus(p*3.4)-.5)+.095*(cirrus(p*13.7)-.5);
-        float bank=smoothstep(.565,.72,w)*smoothstep(.0,.07,h)*(1.-smoothstep(.19,.52,h));
+        vec3 high=mix(vec3(.002,.016,.063),vec3(.023,.037,.155),dusk);
+        vec3 blue=mix(vec3(.019,.181,.512),vec3(.25,.25,.5),dusk);
+        vec3 edge=mix(vec3(.62,.85,1.08),vec3(.98,.37,.16),dusk);
+        vec3 sky=mix(high,blue,exp(-h*4.1));
+        sky=mix(sky,edge,exp(-h*mix(18.,8.,dusk)));
+        // A broken cloud bank up to 350 m deep. As the eye skims
+        // the base, the denser lobes rise above the darker underside.
+        vec2 p=cloudUV(cameraPosition,n);
+        // Foreshortening at the horizon compresses the wind shear along
+        // the eye ray. Fine wisps break up the edges of the lower layer.
+        vec2 shear=.21*vec2(vapour(p*.44+3.),vapour(p*.63-19.));
+        p+=shear*(1.-smoothstep(.07,.38,h));
+        vec2 towards=n.xz*(.077/max(.065,h))+.21*shear;
+        float bottom=cloudWisp(p);
+        float centre=cloudWisp(p+towards);
+        float top=cloudWisp(p+2.*towards);
+        float column=max(bottom,max(centre-.14,top-.31));
+        float bank=smoothstep(.094,.365,column)*smoothstep(.028,.155,h);
+        float bulge=smoothstep(.0,.32,column-bottom);
+        float edgeLight=column-cloudField(p+towards*bulge+skySun.xz*.19);
+        float rim=clamp(.58+.54*bulge+1.02*edgeLight-1.10*column,.0,1.);
         vec3 gold=mix(vec3(1.,.95,.85),vec3(1.,.46,.13),dusk);
-        vec3 white=mix(vec3(1.),vec3(1.,.62,.45),dusk);
-        // The sunward edge of a bank lights first. Scale the lighting by
-        // cloud thickness to leave the fine cirrus almost transparent.
-        float rim=clamp(.52+(w-cirrus(base+sun.xz*.14))*3.,0.,1.);
-        vec3 shadow=mix(vec3(.26,.41,.62),vec3(.30,.20,.34),dusk);
-        vec3 cloudLight=mix(shadow,white*1.38,rim*(1.-.45*smoothstep(.7,.92,w)));
-        sky=mix(sky,white,.21*veil);
-        sky=mix(sky,cloudLight,bank*.92);
-        sky+=gold*(forward*.11+.008/(1.009-glow));
-        sky+=vec3(1.,.84,.51)*(.00012/(1.0002-glow)+2.*smoothstep(.99993,.999961,glow));
+        vec3 white=mix(vec3(1.),vec3(1.,.59,.36),dusk);
+        vec3 shadow=mix(vec3(.165,.26,.45),vec3(.24,.16,.28),dusk);
+        vec3 cloudLight=mix(shadow,white*1.35,rim);
+        cloudLight+=gold*(1.-bank)*(.13+.46*forward);
+        // Long, fine streaks on a higher, faster-moving deck.
+        vec2 wind=vec2(p.x+.32*p.y,p.y*3.)-.003*elapsed;
+        float veil=cloudField(wind*.52+5.+shear)+.22*vapour(wind*7.);
+        sky=mix(sky,white,.28*smoothstep(.08,.51,veil)*smoothstep(.015,.23,h));
+        sky=mix(sky,cloudLight,bank*.95);
+        sky+=gold*(forward*.10+.008/(1.009-glow));
+        sky+=vec3(1.,.84,.51)*(.00012/(1.0002-glow)+2.*smoothstep(.99993,.999961,glow))*(1.-.94*bank);
         gl_FragColor=vec4(mix(haze,sky,smoothstep(-.05,.08,n.y)),1.);
         #ifdef PEAKS
         // Ranges beyond the mapped terrain: a strip from 12 degrees below to 16.125 above the horizon.
@@ -147,8 +150,11 @@ export function alpineSnow(noise,shade){
     shader.uniforms.grain={value:noise};
     shader.uniforms.elapsed=noise.userData.elapsed;
     if(shade){
+      Object.assign(shader.uniforms,noise.userData.sky);
       shader.uniforms.shelter={value:shade.map};
       shader.uniforms.shelterOrigin={value:shade.origin};
+      shader.uniforms.wearMap={value:shade.wear?.map};
+      shader.uniforms.wearOrigin={value:shade.wear?.origin};
       shader.uniforms.boots={value:shade.boots};
       shader.uniforms.snowSession=shade.session||{value:0};
     }
@@ -189,7 +195,11 @@ export function alpineSnow(noise,shade){
       float noiseAt(vec2 st){return texture2D(grain,st/256.).r-.5;}
       #ifdef ALPINE
         uniform sampler2D shelter;
+        ${cloudLayer}
+        ${mountainAir}
         uniform vec2 shelterOrigin;
+        uniform sampler2D wearMap;
+        uniform vec2 wearOrigin;
         uniform vec4 boots;
         uniform float snowSession;
         varying vec3 exposure;
@@ -213,7 +223,6 @@ export function alpineSnow(noise,shade){
       float sheet=noiseAt(p*.073), patchwork=noiseAt(p*.24);
       float drift=sheet*.18+patchwork*.092+noiseAt(p*1.27)*.053;
       float glint=0., crag=0., ice=0., sunlightMask=1.;
-      vec2 folds=vec2(p.x*.75+p.y*.55,-snowPos.y+.18*p.x-.15*p.y);
       // The spread of the old ski cuts is independent of the grooming
       // lanes. Crossings keep their scuffs, even when piste UVs change.
       vec2 worn=mat2(.91,-.415,.415,.91)*p;
@@ -235,6 +244,7 @@ export function alpineSnow(noise,shade){
       float grainy=crystal*.22+frost*.17+noiseAt(p*5.7)*.11;
       vec3 base=normal;
       float polish=0., churn=0., cover=0., wear=1., flutes=1.;
+      float traffic=0.;
       #ifdef ALPINE
         // Use the two scales sampled by snowAt. Hard scraped patches and
         // soft piles exchange places on the same line as the rider turns.
@@ -256,7 +266,18 @@ export function alpineSnow(noise,shade){
           wear-=.45*activeSnow;
           flutes+=.12*activeSnow;
         }
+        // A passing edge scuffs the comb, repeated braking exposes a
+        // smooth blue base. The pressure mask moves in whole texels.
+        vec2 contactUv=(p-wearOrigin)/96.;
+        float scuffed=texture2D(wearMap,contactUv).r;
+        traffic=scuffed*(1.-smoothstep(27.,35.,depth))*(1.-shaped);
+        float scrape=smoothstep(.15,.83,traffic)*trail;
+        flutes*=1.-smoothstep(.0,.44,traffic);
+        churn+=traffic*(1.-scrape)*.85;
+        cover*=1.-traffic;
+        polish=mix(polish,.94,scrape);
         groom*=flutes;
+        diffuseColor.rgb*=1.-traffic*vec3(.18,.12,.065);
         diffuseColor.rgb*=1.-polish*vec3(.29,.19,.085)+cover*vec3(.060,.052,.044);
       #endif
       #ifdef SCULPTED
@@ -264,20 +285,28 @@ export function alpineSnow(noise,shade){
         vec3 facing=abs(base*mat3(viewMatrix));
         float turnX=smoothstep(.35,.65,facing.x/(facing.x+facing.z+.0001));
         vec2 faceX=vec2(p.y,-snowPos.y), faceZ=vec2(p.x,-snowPos.y);
-        vec3 wind=texture2D(drifts,p/6.).rgb;
-        vec3 slab=texture2D(drifts,p/51.).rgb;
-        vec3 comb=texture2D(groomed,lane/3.).rgb;
+        // Shear the old wind slab under the grain. The long ridges break
+        // up over the contours rather than repeating at the tile interval.
+        vec2 warped=p+vec2(sheet,noiseAt(p*.087+36.))*2.35;
+        vec3 wind=texture2D(drifts,warped/6.).rgb;
+        vec3 slab=texture2D(drifts,(p+.43*warped.yx)/57.).rgb;
+        // The tiller wanders by a few centimetres. Drift the comb across
+        // the pass without letting the snow grain move with the camera.
+        vec2 cord=lane+vec2(.082*sheet+.054*patchwork,.8*sheet);
+        vec3 comb=texture2D(groomed,cord/3.).rgb;
         float rakeFade=1.-smoothstep(.012,.036,fwidth(lane.x));
-        float rake=sin(lane.x*104.71976+.24*sheet);
-        float rippleLight=.5+.5*cos(lane.x*104.71976+.24*sheet);
+        float phase=cord.x*104.71976+.46*sheet+.15*patchwork;
+        float rake=sin(phase);
+        float rippleLight=.5+.5*cos(phase);
         vec3 rut=texture2D(cuts,worn/24.).rgb;
         vec3 carve=texture2D(cuts,turns/vec2(28.,33.)+.34).rgb;
         float ruts=(rut.b-.315)*.82+(carve.b-.315)*.88;
-        float cut=trail*nearSnow*(1.-shaped)*wear;
+        float cut=trail*nearSnow*(1.-shaped)*wear*(1.-.75*traffic);
         float beaten=smoothstep(.03,.34,ruts);
         float depthFade=1.-smoothstep(55.,540.,depth);
-        float strength=nearSnow*(.47+powder*1.04+1.23*cover+.74*churn);
-        groom*=(1.-beaten)*smoothstep(-.51,.1,noiseAt(p*.39)+.24*frost);
+        float strength=nearSnow*(.43+powder*1.04+1.23*cover+.74*churn);
+        float combed=smoothstep(-.38,.13,sheet+.54*patchwork+.17*frost);
+        groom*=(1.-beaten)*(.29+.77*combed);
         vec2 windNorm=(wind.xy-.5)*strength+(slab.xy-.5)*(.21+1.05*powder)*depthFade;
         // The tall, windward crests break over a bank of softer,
         // wind-packed snow. A second scale avoids a uniform wavelength.
@@ -287,20 +316,22 @@ export function alpineSnow(noise,shade){
         #ifdef ALPINE
           // A soft windward shoulder and a steeper lee lip. Rotate the two
           // scales independently so the smaller folds break across the bank.
-          float fresh=smoothstep(.0,.11,exposure.z)*powder+.67*cover;
+          float fresh=smoothstep(.0,.11,exposure.z)*powder*(1.-.86*traffic)+.67*cover;
           vec2 ripple=mat2(.8,-.6,.6,.8)*p;
           vec2 shift=vec2(noiseAt(p*.097),noiseAt(p*.092+18.));
           vec3 bank=texture2D(banks,(p+shift*1.6)/12.).rgb;
           vec3 roll=texture2D(banks,(ripple-shift*1.9)/vec2(21.,16.)+.28).rgb;
           // Broken ridges pushed aside by ski edges. The crust normal
           // follows the same narrow, oblique ridges as the shading.
-          float piles=churn*(1.-smoothstep(24.,80.,depth));
+          float piles=min(1.,churn)*(1.-smoothstep(24.,80.,depth));
           float clumps=smoothstep(.22,.69,crust.b+.27*patchwork+.17*frost);
-          diffuseColor.rgb*=1.+piles*((clumps-.52)*vec3(.79,.62,.44)-.05);
+          diffuseColor.rgb*=1.+piles*((clumps-.52)*vec3(.94,.74,.53)-.065);
           normal=bend(base,q0,q1,curl,(crust.xy-.5)*vec2(2.28,-2.28)*piles);
-          windNorm*=1.-fresh*.72;
+          windNorm*=1.-fresh*.64;
           float hollow=.56*bank.b+.44*roll.b;
-          diffuseColor.rgb*=1.+fresh*((hollow-.44)*vec3(.87,.64,.34)+.26*(exposure.z-.21)*powder);
+          float pockets=smoothstep(.2,.53,hollow+.09*frost);
+          diffuseColor.rgb*=1.+fresh*((hollow-.44)*vec3(.96,.75,.38)+.26*(exposure.z-.21)*powder
+            -(1.-pockets)*vec3(.15,.104,.04));
           normal=bend(normal,q0,q1,p,(bank.xy-.5)*vec2(2.1,-2.1)*fresh);
           normal=bend(normal,q0,q1,ripple,(roll.xy-.5)*vec2(1.2,-1.2)*fresh);
           // A shallow pocket of compressed powder with a raised, broken rim.
@@ -314,29 +345,35 @@ export function alpineSnow(noise,shade){
         normal=bend(normal,q0,q1,worn,(rut.xy-.5)*vec2(.96,-.96)*cut);
         normal=bend(normal,q0,q1,turns,(carve.xy-.5)*vec2(1.09,-1.09)*cut);
         vec2 relief=(comb.xy-.5)*groom*.54;
-        relief.x+=.066*rake*rakeFade*groom;
+        relief.x+=.035*rake*rakeFade*groom;
         float ribs=rakeFade*groom*(1.-rippleLight);
-        diffuseColor.rgb*=1.-ribs*ribs*vec3(.17,.13,.075);
+        diffuseColor.rgb*=1.-ribs*ribs*vec3(.091,.072,.052);
         normal=bend(normal,q0,q1,lane,relief*vec2(1.,-1.));
         float bounce=(comb.b-.5)*groom*.54+(wind.b-.5)*strength*.5+(slab.b-.5)*.32*powder;
-        diffuseColor.rgb*=1.+bounce-vec3(.39,.30,.18)*ruts*cut;
+        diffuseColor.rgb*=1.+bounce-vec3(.53,.40,.25)*ruts*cut;
         normal=normalize(mix(normal,base,.69*polish));
         ice=max(polish,beaten*cut);
         #ifdef ALPINE
-          // Steep faces expose fractured bedding at two distinct scales.
-          float rock=noiseAt(folds*.13)+.58*noiseAt(folds*.7)+.25*noiseAt(folds*2.2);
-          float bedding=texture2D(cliffRelief,folds/203.).g-.5;
-          float ribslope=noiseAt(p*.031+.72*rock);
+          // Project across the dominant face of each outcrop. A single
+          // diagonal projection collapses into stripes on parallel walls.
+          vec2 bendRock=vec2(noiseAt(p*.0082),noiseAt(p*.013+35.));
+          float ribslope=noiseAt(p*.031+bendRock);
           float spur=noiseAt(p*.091+1.5*ribslope);
-          float ledge=pisteInfo.w+rock*.23+bedding*.42+.21*ribslope+.13*spur;
-          crag=smoothstep(.125,.295,ledge)*smoothstep(.0,.084,pisteInfo.w);
-          // Snow fingers in steep gullies share the broad rock strata.
+          vec2 fault=44.*bendRock+vec2(ribslope,spur)*6.;
+          vec2 ledgeX=(faceX+fault)/vec2(167.,158.);
+          vec2 ledgeZ=(faceZ-fault.yx)/vec2(194.,171.);
+          float rock=.9*ribslope+.56*spur+.47*sheet+.32*patchwork;
+          float bedding=mix(texture2D(cliffRelief,ledgeZ).g,texture2D(cliffRelief,ledgeX).g,turnX)-.5;
+          float ledge=pisteInfo.w+rock*.25+bedding*.42+.21*bendRock.y;
+          crag=smoothstep(.103,.302,ledge)*smoothstep(.0,.084,pisteInfo.w);
           float flank=smoothstep(.03,.24,pisteInfo.w);
-          normal=normalize(normal+mat3(viewMatrix)*vec3(ribslope,.45*bedding,spur)*flank*.35);
-          diffuseColor.rgb*=1.+flank*vec3(.52,.44,.28)*(ribslope+.39*spur);
+          normal=normalize(normal+mat3(viewMatrix)*vec3(ribslope,.45*bedding,spur)*flank*.41);
+          diffuseColor.rgb*=1.+flank*vec3(.56,.47,.30)*(ribslope+.39*spur);
+          faceX+=fault*.113;
+          faceZ-=fault.yx*.113;
           vec3 stone=mix(texture2D(cliff,faceZ/24.).rgb,texture2D(cliff,faceX/24.).rgb,turnX);
-          vec3 broad=texture2D(cliff,folds/203.).rgb;
-          stone=mix(stone,broad,.14+.66*smoothstep(50.,750.,depth))*(.65+rock*.65);
+          vec3 broad=mix(texture2D(cliff,ledgeZ).rgb,texture2D(cliff,ledgeX).rgb,turnX);
+          stone=mix(stone,broad,.14+.61*smoothstep(50.,750.,depth))*(.63+rock*.55);
           vec2 rx=texture2D(cliffRelief,faceX/24.).xy*2.-1., rz=texture2D(cliffRelief,faceZ/24.).xy*2.-1.;
           normal=bend(normal,q0,q1,faceX,rx*vec2(1.,-1.)*crag*turnX);
           normal=bend(normal,q0,q1,faceZ,rz*vec2(1.,-1.)*crag*(1.-turnX));
@@ -352,6 +389,18 @@ export function alpineSnow(noise,shade){
       float mogul=sin(lane.y*1.93+sin(lane.x*1.62)*1.5)*cos(lane.x*1.61+drift)*.23;
       float lines=(seam-.112*exp(-ridge*140.)+.018*cos(lane.x*1.293))*trail*(1.-shaped)*flutes;
       diffuseColor.rgb*=1.+drift*(.42+.69*powder)+nearSnow*(grainy+stable*(lines+mogul*max(0.,-pisteInfo.z)));
+      #ifdef ALPINE
+        // Fine snow streams along the wind direction over exposed snow.
+        // Two moving scales give the loose crystals a short breaking front.
+        float loft=smoothstep(2120.,2770.,snowPos.y)*(1.-crag)*(1.-shaped);
+        vec2 gust=mat2(.94,-.34,.34,.94)*p;
+        float plume=noiseAt(vec2(gust.x-6.2*elapsed,gust.y)*vec2(.115,.68));
+        float streak=noiseAt(vec2(gust.x-8.3*elapsed,gust.y)*vec2(.58,6.1));
+        float veil=smoothstep(.16,.52,plume+.15*streak+.18*sheet);
+        float lifting=loft*veil*smoothstep(1.,8.,depth)*(1.-smoothstep(38.,102.,depth));
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.28,1.39,1.56),
+          lifting*(.05+.13*powder+.19*cover)*(1.-polish));
+      #endif
       // Crystals live in the snow, not on the screen. The viewing angle
       // changes which of them light up as we pass.
       float flash=sin(57.*dot(normalize(vViewPosition)*mat3(viewMatrix),vec3(.6,.4,.7))+36.*frost);
@@ -359,10 +408,9 @@ export function alpineSnow(noise,shade){
       #ifdef ALPINE
         vec2 local=(p-shelterOrigin)/512.;
         float shade=texture2D(shelter,local).r*(1.-smoothstep(.38,.48,length(local-.5)));
-        vec2 driftWind=p-vec2(4.,1.4)*elapsed;
-        float cloud=noiseAt(driftWind*.0018)+.53*noiseAt(driftWind*.0041);
-        sunlightMask=exposure.x*(1.-.65*smoothstep(.07,.53,cloud))*(1.-shade*.70);
-        diffuseColor.rgb*=1.-shade*vec3(.31,.24,.14);
+        shade*=.64+.36*smoothstep(18.,48.,depth);
+        sunlightMask=exposure.x*(1.-cloudShadow(snowPos))*(1.-shade*.70);
+        diffuseColor.rgb*=1.-shade*vec3(.39,.32,.22);
         if(snowSession>1.5)sunlightMask*=.69;
         if(pisteInfo.w<0.){
           float water=smoothstep(.15,.83,-pisteInfo.w);
@@ -392,21 +440,15 @@ export function alpineSnow(noise,shade){
         indirect*=mix(vec3(.76,.89,1.13),vec3(1.),sunlightMask);
         indirect+=vec3(.011,.026,.043)*(1.-crag)*grazing;
       #endif
-      outgoingLight=direct*.87+indirect;
-      #if defined(ALPINE) && defined(USE_FOG)
-        // Low cloud catches the sun in the valley. Keep peaks above
-        // the inversion clear, and feather both edges on the foothills.
-        float valley=1.-smoothstep(1580.,2440.,snowPos.y+240.*cloud);
-        float haze=valley*smoothstep(320.,3600.,depth);
-        outgoingLight=mix(outgoingLight,fogColor,haze*.31);
-      #endif
-      // Snow close to the camera has the highest contrast. Air between
-      // successive ridges lifts the valleys before exponential distance fog.
-      #if defined(ALPINE) && defined(USE_FOG)
-        float airDepth=1.-exp(-depth*.000060);
-        outgoingLight=mix(outgoingLight,fogColor,airDepth*(.74+.26*valley));
+      outgoingLight=direct*.84+indirect;
+      #if defined(ALPINE) && defined(FOG_EXP2)
+        outgoingLight=airLight(outgoingLight,snowPos,fogColor,fogDensity);
       #endif
       #include <opaque_fragment>
+    `).replace('#include <fog_fragment>',`
+      #if !defined(ALPINE) || !defined(FOG_EXP2)
+        #include <fog_fragment>
+      #endif
     `);
   };
   return mat;

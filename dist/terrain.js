@@ -3,6 +3,7 @@ import { addRange, hasAlps, join, matchRange, survey } from './horizon.js';
 import { spindrift } from './weather.js';
 import { makeScenery } from './scenery.js';
 import { alpineSnow, reliefShadows } from './alpine.js';
+import { snowWear } from './snow-wear.js';
 import { createLandscape, phone, snowShade } from './landscape.js';
 import { buildLifts } from './lifts.js';
 import { createVenues, labelSprite } from './venue-view.js';
@@ -331,15 +332,16 @@ function parks(world,scene,noise,shade,shadeAt){
 export function buildTerrain(world,scene,noise,light){
   const shade=snowShade(light), shadeAt=reliefShadows(world,light), models=makeScenery();
   shade.boots=new T.Vector4();
+  shade.wear=snowWear();
   shade.session={value:0};
-  const land=createLandscape(world,scene,models,shade,shadeAt);
+  const land=createLandscape(world,scene,models,shade,shadeAt,noise);
   const lifts=buildLifts(world,scene,models), posts=markers(world,scene), venues=createVenues(world,scene);
   spindrift(world,scene,noise,light);
   const range=hasAlps()?addRange(world,scene,light,noise,phone):null;
   const map=range?survey(world):world;
   const tiles=new Map(), material=alpineSnow(noise,shade);
   const distant=range?matchRange(alpineSnow(noise,shade),range):material;
-  material.addEventListener('dispose',()=>shade.map.dispose());
+  material.addEventListener('dispose',()=>{shade.map.dispose();shade.wear.map.dispose();});
   const parkView=parks(world,scene,noise,shade,shadeAt);
   let ix,iz;
   function refresh(){
@@ -367,6 +369,7 @@ export function buildTerrain(world,scene,noise,light){
   }
   function update(run,helmet=false){
     shade.session.value=run.snowSession||0;
+    shade.wear.update(run);
     const a=floor(run.x/size),b=floor(run.z/size);
     if(a!==ix||b!==iz){ix=a;iz=b;refresh();}
     if(run.powder&&!run.air&&!run.ride)shade.boots.set(run.x,run.z,sin(run.yaw),-cos(run.yaw));
@@ -384,6 +387,8 @@ export function buildTerrain(world,scene,noise,light){
     if(!top)return bank;
     return bank+(world.relief(x,z)?world.surface(x,z):triangleHeight(position.array,u,v,n,3,1));
   }
+  update.wear=shade.wear;
+  update.shadeAt=shadeAt;
   update.driftAt=(x,z)=>sample(x,z,false);
   update.snowTopAt=(x,z)=>sample(x,z,true);
   return update;

@@ -222,10 +222,13 @@ export function snowShade(light){
         for(let i=start;i<end;i++)pixels[row+i]=Math.max(pixels[row+i],mask[src+i]);
       }
     },
-    stamp(p,d){
+    stamp(p){
       const tree=p.kind==='pine'||p.kind==='fir';
-      const radius=p.scale*(tree?2.45:p.kind==='rock'?1.5:2.6);
-      const reach=tree?Math.min(23,p.scale*5*length/light.y)*T.MathUtils.smoothstep(d,32**2,65**2):0;
+      const radius=p.scale*(tree?2.75:p.kind==='rock'?1.7:2.6);
+      const height=p.scale*tops[p.kind]*stretch(p);
+      // The landscape is refreshed in 24 m steps. Keep the shadow in
+      // world space through those steps and soften it in the snow shader.
+      const reach=Math.min(32,height*length/light.y);
       const x=p.x-origin.x-.5,z=p.z-origin.y-.5;
       const left=Math.max(0,Math.floor(x-radius+Math.min(0,reach*u)));
       const right=Math.min(size-1,x+radius+Math.max(0,reach*u));
@@ -234,16 +237,22 @@ export function snowShade(light){
       for(let j=top;j<=bottom;j++)for(let i=left;i<=right;i++){
         const a=i-x,b=j-z, along=a*u+b*v, across=a*v-b*u;
         const t=Math.max(0,Math.min(along,reach));
-        const r2=((along-t)**2+across**2)/radius**2;
-        if(r2<1)pixels[j*size+i]=Math.max(pixels[j*size+i],(1-r2)*(1-.55*t/(1+reach))*255);
+        // Taper the outline of each crown towards its tip. Ground
+        // contact stays dense even when the sun is behind the ridge.
+        const s=t/(1+reach);
+        const width=tree?radius*(1-.79*s*s):radius;
+        const r2=((along-t)**2+across**2)/width**2;
+        if(r2<1)pixels[j*size+i]=Math.max(pixels[j*size+i],(1-r2)*(1-.46*s)*255);
       }
     },
   };
 }
 
-export function createLandscape(world,scene,models,shade,shadeAt) {
+export function createLandscape(world,scene,models,shade,shadeAt,noise) {
   const material=new T.MeshLambertMaterial({vertexColors:true});
-  const buildings=kit.ready?villageMaterial(kit.materials.Buildings,world.forest):null;
+  const buildings=kit.ready?villageMaterial(kit.materials.Buildings,world.forest,noise):null;
+  // The untextured silhouettes share the village lighting and instance data.
+  const silhouettes=villageMaterial(material,world.forest,noise);
   const batches={}, matrix=new T.Matrix4();
   const budgets=phone?{pine:[140,860,3500],fir:[182,1120,4400],rock:[110,390,310],
     crag:[96,420,2100],chalet:[110,640,2400],residence:[60,420,1800]}:
@@ -253,8 +262,9 @@ export function createLandscape(world,scene,models,shade,shadeAt) {
   if(kit.ready){budgets.pine[2]+=1700;budgets.fir[2]+=2000;}
   const shrink=kit.ready?{pine:.3,fir:.3}:{};
   for(const [kind,looks] of Object.entries(makeLooks(models,material))) {
+    const house=kind==='chalet'||kind==='residence';
     batches[kind]=looks.map(levels=>levels.map(({geometry,material},lod)=>{
-      const surface=material===kit.materials.Buildings?buildings:material;
+      const surface=material===kit.materials.Buildings?buildings:house?silhouettes:material;
       const mesh=new T.InstancedMesh(geometry,surface,budgets[kind][lod]);
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.frustumCulled=false;
@@ -376,8 +386,7 @@ export function createLandscape(world,scene,models,shade,shadeAt) {
       const sx=w/(block?12:4.8),sy=height/(block?15:6.6),sz=d/(block?7:3.6);
       const y=world.ground(a,b);
       const bottom=shadeAt(a,b,y),top=shadeAt(a,b,y+height);
-      if(mesh.material===buildings)mesh.setColorAt(mesh.count,tint.setRGB(bottom,top,vary(b,a)));
-      else mesh.setColorAt(mesh.count,tint.setRGB(1-.72*bottom,1-.56*bottom,1-.26*bottom));
+      mesh.setColorAt(mesh.count,tint.setRGB(bottom,top,vary(b,a)));
       matrix.set(c*sx,0,s*sz,a, 0,sy,0,y, -s*sx,0,c*sz,b, 0,0,0,1);
       mesh.setMatrixAt(mesh.count++,matrix);
     }
@@ -415,7 +424,7 @@ export function createLandscape(world,scene,models,shade,shadeAt) {
         const dim=shadeAt(p.x,p.z,p.y+.6*tops[p.kind]*p.scale);
         mesh.setColorAt(mesh.count,tint.setRGB(1-.69*dim,1-.49*dim,1-.19*dim));
         mesh.setMatrixAt(mesh.count++,matrix);
-        if(d<254**2)shade.stamp(p,d);
+        if(d<254**2)shade.stamp(p);
         if(d<p.close) nearby.push(p);
       }
     }
