@@ -30,7 +30,13 @@ export function jumpMesh(world,line,f,shadeAt){
         dye*=.91+.09*Math.sin(x*63+z*13);
       }
       const wall=f.ramp?T.MathUtils.smoothstep(side,edge-.25,edge+.88)*Math.min(1,h):0;
-      tints.set([.89+.09*fresh-.93*dye-.27*wall,.94+.05*fresh-.54*dye-.165*wall,1-.054*wall],3*k);
+      // Blue ice under the thin groomed cap. Shade the bottom of the
+      // takeoff and the cut dividing a double jump, leaving a bright lip.
+      const toe=f.ramp?T.MathUtils.smoothstep(h,.02,.28)*(1-T.MathUtils.smoothstep(h,.28,.8)):0;
+      const split=f.kind==='double'?Math.exp(-side*side*1.6)*fresh:0;
+      const occlusion=.26*toe+.58*split+.42*wall;
+      tints.set([Math.max(.025,.89+.09*fresh-.95*dye-occlusion),
+        Math.max(.08,.94+.05*fresh-.66*dye-.76*occlusion),1-.26*occlusion],3*k);
       if(i<cols-1&&j<rows-1)faces.set([k,k+1,k+cols,k+1,k+cols+1,k+cols],6*b++);
     }
   }
@@ -60,8 +66,31 @@ function jib(line,f){
   return mesh;
 }
 
-export function freestyleLines(world,scene,surface,shadeAt){
-  const groups=[];
+// Flex the free edge of the Blender cloth in the wind. Chevrons follow
+// the same local coordinates on both faces and leave the pole untouched.
+function pennant(elapsed){
+  const cloth=kit.materials.ParkPaint.clone();
+  cloth.userData.kit=false;
+  cloth.onBeforeCompile=shader=>{
+    shader.uniforms.elapsed=elapsed;
+    shader.vertexShader='uniform float elapsed; varying vec2 flag;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>',`#include <begin_vertex>
+      flag=position.xy;
+      float phase=instanceMatrix[3].x*.61+instanceMatrix[3].z*.18;
+      float wave=sin(elapsed*3.9+phase-position.y*3.+position.x*5.);
+      transformed.z+=.17*max(0.,position.x-.04)*wave;`);
+    shader.fragmentShader='varying vec2 flag;\n'+shader.fragmentShader.replace(
+      '#include <color_fragment>',`#include <color_fragment>
+      float y=flag.y-abs(flag.x-.24)*.87;
+      float stripe=abs(fract(y*3.7)-.5);
+      float ink=smoothstep(.22,.32,stripe)*step(.89,y)*step(y,1.67)*step(.047,flag.x)*step(flag.x,.43);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.96,.96,.93),ink);`);
+  };
+  return cloth;
+}
+
+export function freestyleLines(world,scene,surface,shadeAt,elapsed){
+  const groups=[],cloth=kit.ready?pennant(elapsed):null;
   for(const line of world.parkLines){
     const group=new T.Group(),flags=[];
     for(const f of line.features){
@@ -76,8 +105,8 @@ export function freestyleLines(world,scene,surface,shadeAt){
       }
     }
     if(flags.length&&kit.ready){
-      const {geometry,material}=model('park_flag');
-      const mesh=new T.InstancedMesh(geometry,material,flags.length);
+      const {geometry}=model('park_flag');
+      const mesh=new T.InstancedMesh(geometry,cloth,flags.length);
       const color=new T.Color(colors[line.level]),matrix=new T.Matrix4();
       flags.forEach(({x,y,z,side},i)=>{
         matrix.makeRotationY(-line.yaw+(side<0?Math.PI:0)).setPosition(x,y-.07,z);

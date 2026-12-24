@@ -17,6 +17,56 @@ const forward=o=>new Vector3(0,0,-1).transformDirection(o.matrixWorld);
 const position=o=>o.getWorldPosition(new Vector3());
 const vertex=(mesh,i)=>mesh.getVertexPosition(i,new Vector3()).applyMatrix4(mesh.matrixWorld);
 
+test('a speed tuck keeps the shoulders nearly level, eyes down the run and hands low in both directions',()=>{
+  const {group,pose,rig}=createRider(true);
+  for(const goofy of [false,true])for(const switchStance of [0,1]){
+    group.rotation.y=Math.PI*switchStance;
+    for(const time of [0,1.25,2.5,3.75]){
+      pose({goofy,switchStance,time,speed:22,tuck:1});
+      group.updateMatrixWorld(true);
+      const shoulders=rig.limbs.map(({side})=>rig.torso.localToWorld(new Vector3(.216*side,.437,0)));
+      assert.ok(Math.abs(shoulders[0].y-shoulders[1].y)<.10);
+      const head=position(rig.head),gaze=forward(rig.head);
+      assert.ok(head.z<-.06&&head.z>-.30);
+      assert.ok(gaze.z<-.92&&Math.abs(gaze.y)<.2);
+      rig.limbs.forEach(({glove,sleeve},i)=>{
+        const hand=position(glove),elbow=position(sleeve);
+        assert.ok(hand.y<elbow.y&&elbow.y<shoulders[i].y-.13);
+        assert.ok(Math.abs(hand.z)<.60);
+        assert.ok(hand.distanceTo(shoulders[i])>.46);
+      });
+    }
+  }
+});
+
+test('the rider stays over the leading foot when loading a jump or absorbing contact in switch',()=>{
+  const {group,pose,rig}=createRider(true);
+  for(const switchStance of [0,1]){
+    group.rotation.y=Math.PI*switchStance;
+    for(const phase of [{charge:1},{landing:.86},{rebound:.7}]){
+      pose({speed:18,switchStance,...phase});
+      group.updateMatrixWorld(true);
+      assert.ok(position(rig.head).z<position(rig.torso).z);
+      assert.ok(forward(rig.head).z<-.9);
+    }
+  }
+});
+
+test('holding tuck through a loaded carve keeps both knees below their own hips',()=>{
+  const {pose,rig}=createRider(true);
+  for(const goofy of [false,true])for(const switchStance of [0,1])for(const turn of [-1,-.7,0,.7,1]){
+    for(const speed of [12,24,35]){
+      pose({goofy,switchStance,time:1.55,speed,turn,steer:turn,tuck:1,flex:Math.min(1,Math.abs(turn)*speed/16)});
+      for(const {side,thigh,shin} of rig.limbs){
+        const hip=new Vector3(.109*side,0,0).applyQuaternion(rig.pelvis).add(rig.torso.position);
+        assert.ok(hip.y-thigh.position.y>.105);
+        assert.ok(thigh.position.y-shin.position.y>.08);
+        assert.ok(Math.abs(thigh.scale.y-.448)<1e-6&&Math.abs(shin.scale.y-.448)<1e-6);
+      }
+    }
+  }
+});
+
 test('changing feet mirrors the boots, but both stances lean, look and edge into the turn',()=>{
   const {group,pose,rig,equipment:[deck]}=createRider(true);
   for(const goofy of [true,false])for(const switchStance of [1,0])for(const turn of [-1,1]){
@@ -41,6 +91,78 @@ test('a skid counter-rotates the shoulders without applying the yaw of the board
   pose({speed:12,brake:1,slip:-1.2});
   assert.ok(right-rig.torso.rotation.y>.6);
   assert.ok(deck.rotation.z>.3);
+});
+
+test('winding a spin turns the jacket farther than the pelvis while the bindings stay planted',()=>{
+  const {group,pose,rig}=createRider(true);
+  const twist=wind=>{
+    pose({speed:12,charge:1,wind});
+    group.updateMatrixWorld(true);
+    return {chest:rig.torso.quaternion.clone(),hip:rig.pelvis.clone(),boots:rig.limbs.map(l=>position(l.boot))};
+  };
+  const left=twist(-1),right=twist(1);
+  assert.ok(left.chest.angleTo(right.chest)>1);
+  assert.ok(left.hip.angleTo(right.hip)<.5);
+  left.boots.forEach((v,i)=>assert.ok(v.distanceTo(right.boots[i])<1e-6));
+  // The added bone must deform the fabric and conserve the skin weights
+  // at all three distances, including the first-person leg mesh.
+  group.traverse(mesh=>{
+    if(!mesh.isSkinnedMesh)return;
+    const {skinWeight:w,skinIndex:index}=mesh.geometry.attributes;
+    let waist=0;
+    for(let i=0;i<w.count;i++)if(index.getW(i)===joints.length){
+      assert.ok(Math.abs(w.getX(i)+w.getY(i)+w.getZ(i)+w.getW(i)-1)<1e-4);
+      if(w.getW(i)>.1&&w.getW(i)<.9)waist++;
+    }
+    assert.ok(waist>0);
+  });
+});
+
+test('the shoulders lead into a turn and the knees stay below the hips in a loaded heel carve',()=>{
+  const {group,pose,rig,equipment:[deck]}=createRider(true);
+  for(const goofy of [false,true])for(const switchStance of [0,1]){
+    group.rotation.y=Math.PI*switchStance;
+    const heel=(goofy?1:-1)*(switchStance?-1:1);
+    pose({goofy,switchStance,speed:14,steer:heel});
+    group.updateMatrixWorld(true);
+    assert.ok(forward(rig.head).x*heel>.12);
+    assert.equal(Math.abs(deck.rotation.z),0);
+    pose({goofy,switchStance,speed:12,time:1.33,turn:.9*heel,steer:.86*heel,flex:.59});
+    for(const {thigh} of rig.limbs)assert.ok(rig.torso.position.y-thigh.position.y>.12);
+  }
+});
+
+test('the back foot stays in reach throughout a nollie or ollie and the board levels out',()=>{
+  const {pose,rig,equipment:[deck]}=createRider(true);
+  for(const popFoot of [-1,1]){
+    for(let i=0;i<=24;i++){
+      const pop=1-i/24;
+      pose({speed:5,pop,popFoot,air:.3+i/24});
+      for(const {thigh,shin} of rig.limbs){
+        assert.ok(Math.abs(thigh.scale.y-.448)<1e-6);
+        assert.ok(Math.abs(shin.scale.y-.448)<1e-6);
+      }
+    }
+    assert.ok(Math.abs(deck.rotation.x)<.15);
+  }
+});
+
+test('the last push blends into the binding instead of snapping home at glide speed',()=>{
+  const {pose,rig}=createRider(true);
+  const start={points:[[0,0],[0,-500]]};
+  const hill={start,ground:(x,z)=>2000+.15*z,nearest:()=>null,area:()=>start,houseAt:()=>false,lifts:[]};
+  const run=new FreeRide(hill,true);
+  const boot=rig.limbs[1].boot, home=position(boot);
+  let previous=home, excursion=0;
+  for(let i=0;i<180;i++){
+    run.step(1/90,{tuck:true});
+    pose({...run,turn:run.edge});
+    const current=position(boot);
+    excursion=Math.max(excursion,current.distanceTo(home));
+    assert.ok(current.distanceTo(previous)<.05);
+    previous=current;
+  }
+  assert.ok(excursion>.25&&previous.distanceTo(home)<.001);
 });
 
 test('a heavy landing compresses deeper, a saved landing swings back over the board',()=>{

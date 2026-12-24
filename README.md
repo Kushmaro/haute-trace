@@ -24,11 +24,13 @@ Try a full loop on Bollin in Tignes or Combettes in Les Arcs. Ride down to the c
 
 Open **Settings** from the sliders button on the main menu or from the Free Ride pause menu. **Nearby riders** sets the maximum number of computer-controlled skiers and snowboarders on nearby pistes, from 0 (Off) to 32. The default is 12. The setting is saved on this device. Riders try to steer around you. A light bump slows or deflects you, while a hard impact can knock both riders down. Friends and timed Arcade races are unaffected.
 
-**Free Ride snow** in Settings lets you ride the same piste under three simulated conditions. **Freshly groomed** gives reliable grip on corduroy. In **Tracked afternoon**, polished patches take longer to brake on and piles of loose snow slow you down. **Fresh snowfall** softens the grooming and deepens drifts off piste. The label beside the resort name changes with the snow beneath your feet. Your choice is saved on this device. Shaped park lines keep their usual handling.
+**Graphics** defaults to Auto. It starts at the display’s resolution within a device budget and adjusts to sustained changes in frame time. Choose Low, Medium, High or Ultra to keep a fixed resolution budget. Higher settings extend the shadow range. High and Ultra add light bloom on compatible devices. The game saves the selection locally.
+
+**Free Ride snow** in Settings lets you ride the same piste under three simulated conditions. **Freshly groomed** gives reliable grip on corduroy. In **Tracked afternoon**, polished patches take longer to brake on and piles of loose snow slow you down. **Fresh snowfall** softens the grooming, deepens drifts off piste and brings falling snow and reduced visibility. The edges of your tracks pile up more in powder. The tracks are visual and do not change the terrain used for collisions. The label beside the resort name changes with the snow beneath your feet. Your choice is saved on this device. Shaped park lines keep their usual handling.
 
 Press **C** once, tap the camera or press **Y** on a controller for helmet view. Drag across the snow to look around without steering. Hold **[** or **]** on the keyboard or left or right on the D-pad to glance sideways. Release to look ahead. Try it on a chairlift to study the pistes below or inside a gondola to see where you’ll unload. Enclosed lifts share a modelled interior. The underground funicular keeps its tunnel view.
 
-The helmet follows your weight through turns, dips as you absorb a landing and keeps the landing in sight during tricks. Listen for pole plants on skis, the pushing boot on a snowboard and the outside edge biting as you turn. As you accelerate the camera lowers, the field of view widens and the wind builds. The speed display turns yellow at 80 km/h and red at 100 km/h. The system setting for reduced motion disables camera shake, speed-dependent zoom and peripheral blur.
+The helmet follows your weight through turns, dips as you absorb a landing and keeps the landing in sight during tricks. Listen for pole plants on skis, the pushing boot on a snowboard and the outside edge biting as you turn. As you accelerate the camera lowers, the field of view widens and the wind builds. The speed display turns yellow at 80 km/h and red at 100 km/h. The system setting for reduced motion disables camera shake, speed-dependent zoom, peripheral blur, falling flakes and wind animation.
 
 ## Snowboard practice
 
@@ -147,9 +149,15 @@ The browser stores records separately for each trail and rider. When you replay 
 
 Run `node --test tests/*.test.mjs` with Node.js 22.12 or later. `dist/vendor/trystero.js` is Trystero 0.27.0 bundled into one file with `esbuild --bundle --format=esm --minify` from an entry that re-exports `joinRoom`. It loads only when you join a room. The tests cover both mountain datasets, lift boarding and arrival, two descent and return trips, speed and camera scaling, trick inputs, grab poses, landings, arcade scoring, ghost playback and scene geometry.
 
+### Visual benchmarks
+
+With Chrome and the Playwright Node package available, run `FRAMES=180 node tools/visual-benchmark.cjs /tmp/haute-trace-captures`. The harness serves the local build in memory, sets a deterministic starting position and saves screenshots and frame timings for Double M, the Diebold approach to La Daille, Alpha Park in Tignes and Aiguille Rouge in Les Arcs. Alpha Park includes a charged 360, grab and landing replay on the M line. Timings are browser frame intervals after warm-up, excluding loading and shader compilation.
+
+Pass a build directory and graphics preset after the output directory to compare revisions, for example `dist ultra`. Use `MOBILE=1` for a 390 × 844 touch viewport or `SNOW=2` for fresh snow. Simulated touch does not measure phone hardware performance.
+
 ## Map accuracy
 
-Free ride uses [OpenSkiData piste and lift coordinates](MAPS.md) at real scale over [IGN terrain sampled every 20 m](ELEVATION.md). Both the interactive map and the 3D world use the same coordinates. Some paths have mapped area outlines. Where widths are missing, the game estimates them by difficulty. Some mapped routes have small uphill stretches. Hold W to traverse them.
+Free ride uses [OpenSkiData piste and lift coordinates](MAPS.md) at real scale over [IGN terrain sampled every 20 m](ELEVATION.md). A [Copernicus elevation grid](ELEVATION.md) continues the distant views beyond the local surveys. If that optional grid fails to load, the game uses the Blender panorama. Both the interactive map and the 3D world use the same coordinates. Some paths have mapped area outlines. Where widths are missing, the game estimates them by difficulty. Some mapped routes have small uphill stretches. Hold W to traverse them.
 
 The map uses [building footprints](BUILDINGS.md) and [lake outlines](LAKES.md) from IGN BD TOPO® and [restaurants and bars](VENUES.md) from OpenStreetMap. Near pistes and lifts, the 3D walls follow the mapped outlines, including gaps between wings. Estimated piste widths narrow at walls along village streets such as those in Arc 1950. The game omits building sections that block a mapped centreline or lift access. Snow cover, forests, rock formations, façades, lift equipment and travel times are simulated. The [Perce-Neige funicular in Tignes runs in a tunnel](https://etf.fr/mobilite-ferroviaire/a-2-800-metres-daltitude-etf-est-intervenue-dans-le-tunnel-du-funiculaire-perce-neige-de-tignes/). Its cab view uses a modelled interior and interpolates altitude between the stations.
 

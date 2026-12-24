@@ -23,3 +23,20 @@ row = (z + 9000) / 20
 ```
 
 Run `python3 tools/elevation.py` from the repository root to regenerate the two files. The script uses the Python standard library and [IGN's raster WMS](https://data.geopf.fr/wms-r?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities). It requests layer `ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES` in `IGNF:WGS84G` with the normal style and 32-bit BIL output. Half-cell padding places pixel centers on the game grid. The script checks the size and elevation range before writing each file.
+
+## The Alpine horizon
+
+Free Ride surrounds the local surveys with a single [Copernicus GLO-30](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) elevation grid for the French–Italian Alps. Both worlds use the same physical summits, projected from their respective map centres. The playing surface and the physics still use the local IGN data.
+
+[The terrain credit and liability notice](dist/data/alps.txt) accompany the distributed grid. Preserve them with copies of the game.
+
+| Property | Value |
+| --- | --- |
+| File | `dist/data/alps.bin`, unsigned little-endian 16-bit heights in metres |
+| Grid | 1,025 × 1,025 points at 100 m spacing, rows running south |
+| Centre | 6.91° E, 45.51° N, at column 512 and row 512 |
+| Source | GLO-30 cells N45 E006 and N45 E007, downloaded 24 December 2026 |
+
+The [renderer](dist/horizon.js) joins the outer mesh to the local tiles at 8 km from the centre tile along each axis. The mesh spacing progresses from 100 to 200 to 400 m. It ends at 48 km on desktop or 40 km on touch devices. Haze softens the boundary where the grid ends sooner. Relief at this distance is approximate. Snow, cliff exposure and shadows are simulated. The illustrated panorama remains available for Arcade and as a fallback if the distant terrain fails to load.
+
+From the repository root, run `uv run --with numpy --with tifffile --with imagecodecs python tools/alps.py` to rebuild from the two [Copernicus GeoTIFFs on AWS](https://registry.opendata.aws/copernicus-dem/). The conversion combines a local mean with a smaller contribution from the highest sampled point to preserve narrow ridgelines.

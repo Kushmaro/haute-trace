@@ -118,12 +118,24 @@ export function placeVenues(world,rows=[]){
 
 // 0 to 1: how loud the nearest après-ski music is where the rider stands.
 export function partyLevel(world,x,z){
-  let level=0;
+  return terraceMix(world,x,z,0).party;
+}
+
+// Rotate the stereo field with the listener. Keep it centred on the dance
+// floor and gradually roll off the high frequencies when facing away.
+export function terraceMix(world,x,z,yaw){
+  let party=0,partyPan=0,behind=0;
   for(const v of world.venues||[]){
     if(v.kind!=='party')continue;
     const at=v.terrace||v;
     const d=Math.hypot(at.x-x,at.z-z);
-    if(d<240)level=Math.max(level,(1-d/240)**2);
+    if(d>=240)continue;
+    const level=(1-d/240)**2;
+    if(level<=party)continue;
+    party=level;
+    const u=(at.x-x)/Math.max(14,d),w=(at.z-z)/Math.max(14,d);
+    partyPan=.82*(u*Math.cos(yaw)+w*Math.sin(yaw));
+    behind=Math.max(0,w*Math.cos(yaw)-u*Math.sin(yaw));
   }
-  return level;
+  return {party,partyPan,behind};
 }

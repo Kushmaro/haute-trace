@@ -144,3 +144,42 @@ dialog #rider-done{margin-top:16px}
   #board-feel{min-height:2.4em;font-size:14px;margin-bottom:6px}
   dialog #rider-done{margin:12px auto 0;height:46px}
 }
+
+/* Keep the slope open while riding. Retain the full touch targets and
+   contextual key hints, with a smaller instrument cluster on desktop. */
+.playing #tools .round{background:#0b1c32a8;border:1px solid #ffffff47;color:#fff;box-shadow:0 2px 6px #05162e28}
+.playing #tools .round:hover,.playing #tools .round:focus-visible{background:#082649ed;color:#ffd069}
+.playing #tools svg{width:19px;height:19px}
+#where{gap:17px;border-left-width:4px;background:linear-gradient(100deg,#08192ed9,#0d253fd4);box-shadow:0 3px 12px #112c421c}
+#where,#where div{transform:none}
+#where div+div{padding-left:17px;border-left:1px solid #ffffff52}
+#where small{color:#d5e8fc}
+#mini{border:2px solid #ffffffca;box-shadow:0 0 0 1px #0f223766,0 3px 12px #0517333d}
+#mini span{font-size:13px;font-weight:800;bottom:-9px;gap:4px;padding:3px 9px;background:#0b1c32eb}
+#mini span svg{width:15px;height:15px}
+@media(min-width:861px) and (pointer:fine){
+  .playing{--pad:clamp(23px,2.4vw,48px)}
+  .playing #tools{gap:7px}
+  .playing #tools .round{width:37px;height:37px}
+  #where{padding:10px 17px;border-radius:3px}
+  #where small{font-size:11px}
+  #where b{font:800 21px/1.26 Barlow,sans-serif;letter-spacing:0}
+  #where #elevation{font-variant-numeric:tabular-nums}
+  #mini,.helmet #mini{width:clamp(110px,9vw,146px);top:calc(max(var(--pad),env(safe-area-inset-top)) + 53px);opacity:.90}
+  #mini:hover,#mini:focus-visible{opacity:1}
+  #speedometer,.helmet #speedometer{min-width:120px;padding:8px 15px 11px;background:linear-gradient(110deg,#08192edb,#0d253fba);border:0;transform:none;border-radius:3px}
+  #speedometer strong{font-size:43px}
+  #speedometer small,#edge-label:not(:empty){font-size:11px}
+  #speedometer:before{height:4px}
+  #charge{bottom:4px}
+  #hints{font-size:14px;padding:7px 15px 9px 5px;background:#08192ec2}
+  #hints kbd{font-size:12px;padding:2px 5px}
+  #hints:has(kbd){max-width:80vw}
+  #coach{max-width:min(470px,57vw);top:calc(max(var(--pad),env(safe-area-inset-top)) + 7px);font-size:14px}
+  #hud:has(#race-chip:not([hidden])) #coach{display:none}
+}
+@media(max-width:600px){
+  #where{gap:9px}
+  #where div+div{padding-left:9px}
+  #where small{max-width:35vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:.08em}
+}

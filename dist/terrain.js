@@ -1,4 +1,6 @@
 import * as T from './vendor/three.module.js';
+import { addRange, hasAlps, join, matchRange, survey } from './horizon.js';
+import { spindrift } from './weather.js';
 import { makeScenery } from './scenery.js';
 import { alpineSnow, reliefShadows } from './alpine.js';
 import { createLandscape, phone, snowShade } from './landscape.js';
@@ -47,11 +49,15 @@ function drift(x,z,loose){
 }
 
 // Sample the same diagonal as the terrain triangles under the skis.
+function triangleHeight(field,u,v,n,stride,channel){
+  const i=floor(u),j=floor(v),k=(i+n*j)*stride+channel;
+  const a=u-i,b=v-j,x=field[k+stride],z=field[k+n*stride];
+  return a+b<=1?field[k]*(1-a-b)+x*a+z*b:
+    field[k+(n+1)*stride]*(a+b-1)+z*(1-a)+x*(1-b);
+}
+
 export function driftHeight(field,u,v,n=Math.sqrt(field.length)){
-  const i=floor(u),j=floor(v),k=i+n*j;
-  const a=u-i,b=v-j;
-  return a+b<=1?field[k]*(1-a-b)+field[k+1]*a+field[k+n]*b:
-    field[k+n+1]*(a+b-1)+field[k+n]*(1-a)+field[k+1]*(1-b);
+  return triangleHeight(field,u,v,n,1,0);
 }
 
 // Refine only the cells beneath snow formations, down to 1 m. Midpoints
@@ -113,20 +119,22 @@ function shapeTerrain(geo,world,left,top,n,forms){
 // Both resolutions meet at every edge without skirts or vertical seams.
 export function terrainTile(world,shadeAt,left,top,step,edge=-1){
   const horizon=edge>=0;
-  const n=horizon?261:size/step+1, rows=horizon?65:n;
+  const depth0=(rings+.5)*size,half=depth0/20;
+  const n=horizon?2*half+1:size/step+1, rows=horizon?65:n;
   const verts=new Float32Array(n*rows*3), sunlight=new Float32Array(n*rows);
   const tints=new Float32Array(n*rows*3), normals=new Float32Array(n*rows*3);
   const piste=new Float32Array(n*rows*4);
   const faces=new Uint16Array((n-1)*(rows-1)*6);
   const snow=new T.Color(0xf5faff), shade=new T.Color(0xb6cde3);
-  const tint=new T.Color(), height=world.ground, near=!horizon&&step<20;
+  const tint=new T.Color(), near=!horizon&&step<20;
+  const height=horizon&&world.stripHeight?world.stripHeight(left,top):world.ground;
   // Loose snow above the elevation model (groomed pistes sit lower). Far tiles
   // sample it at their 20 m vertices; near tiles everywhere, except along their
   // edges, which follow the same 20 m samples so neighbouring tiles always meet.
   const loose=new Float32Array(n*rows), banks=new Float32Array(n*rows), at20=(x,z)=>world.snow?.(x,z)||0;
   if(!horizon||world.snow)for(let j=0,k=0;j<(horizon?1:rows);j++)for(let i=0;i<n;i++,k++){
     if(horizon){
-      const depth=(rings+.5)*size,side=(i-130)*depth/130;
+      const depth=depth0,side=(i-half)*20;
       loose[k]=at20(left+[side,depth,-side,-depth][edge],top+[depth,-side,-depth,side][edge]);
       continue;
     }
@@ -140,7 +148,9 @@ export function terrainTile(world,shadeAt,left,top,step,edge=-1){
     let x=left+i*step,z=top+j*step;
     if(horizon){
       // The four outer strips share the 20 m seam, then widen towards the horizon.
-      const depth=(rings+.5)*size+j*90,side=(i-130)*depth/130;
+      const depth=world.stripHeight?depth0+(join-depth0)*j/(rows-1):depth0+j*90;
+      let side=(i-half)*depth/half;
+      if(world.stripHeight&&j===rows-1)side=Math.round(side/100)*100;
       x=left+[side,depth,-side,-depth][edge];
       z=top+[depth,-side,-depth,side][edge];
     }
@@ -279,7 +289,7 @@ function parks(world,scene,noise,shade,shadeAt){
   const surface=alpineSnow(noise,shade);
   surface.polygonOffset=true;surface.polygonOffsetFactor=-1;surface.polygonOffsetUnits=-2;
   parkSigns(world,scene);
-  const update=freestyleLines(world,scene,surface,shadeAt);
+  const update=freestyleLines(world,scene,surface,shadeAt,noise.userData.elapsed);
   for(const piste of world.parks||[]){
     const entry=world.sparkEntrance?.piste===piste?world.sparkEntrance:null;
     if(piste.park==='park'&&piste.sources&&!entry)continue;
@@ -324,16 +334,21 @@ export function buildTerrain(world,scene,noise,light){
   shade.session={value:0};
   const land=createLandscape(world,scene,models,shade,shadeAt);
   const lifts=buildLifts(world,scene,models), posts=markers(world,scene), venues=createVenues(world,scene);
+  spindrift(world,scene,noise,light);
+  const range=hasAlps()?addRange(world,scene,light,noise,phone):null;
+  const map=range?survey(world):world;
   const tiles=new Map(), material=alpineSnow(noise,shade);
+  const distant=range?matchRange(alpineSnow(noise,shade),range):material;
   material.addEventListener('dispose',()=>shade.map.dispose());
   const parkView=parks(world,scene,noise,shade,shadeAt);
   let ix,iz;
   function refresh(){
     const keep=new Set();
+    if(range)range.position.set((ix+.5)*size,0,(iz+.5)*size);
     for(let edge=0;edge<4;edge++){
       const key='sky'+ix+','+iz+','+edge;
-      const geo=terrainTile(world,shadeAt,(ix+.5)*size,(iz+.5)*size,20,edge);
-      const tile=new T.Mesh(geo,material);
+      const geo=terrainTile(map,shadeAt,(ix+.5)*size,(iz+.5)*size,20,edge);
+      const tile=new T.Mesh(geo,distant);
       scene.add(tile);tiles.set(key,tile);keep.add(key);
     }
     for(let j=-rings;j<=rings;j++)for(let i=-rings;i<=rings;i++){
@@ -341,7 +356,7 @@ export function buildTerrain(world,scene,noise,light){
       const key=a+','+b+','+near;
       keep.add(key);
       if(tiles.has(key))continue;
-      const tile=new T.Mesh(terrainTile(world,shadeAt,a*size,b*size,near?nearStep:20),material);
+      const tile=new T.Mesh(terrainTile(map,shadeAt,a*size,b*size,near?nearStep:20),material);
       tile.receiveShadow=near;
       scene.add(tile);
       tiles.set(key,tile);
@@ -358,11 +373,18 @@ export function buildTerrain(world,scene,noise,light){
     else shade.boots.set(0,0,0,0);
     land(run);posts(run);lifts(run,helmet,update.driftAt);venues(run);parkView(run);
   }
-  update.driftAt=(x,z)=>{
+  // The mapped ground is bilinear, while the actual drawn surface is
+  // triangular. Match that mesh for cuts so they can't float or disappear.
+  function sample(x,z,top){
     const a=floor(x/size),b=floor(z/size),tile=tiles.get(a+','+b+',true');
-    if(!tile)return 0;
-    const grid=tile.geometry.attributes.drift.array;
-    return driftScale(shade.session.value)*driftHeight(grid,(x-a*size)/nearStep,(z-b*size)/nearStep,size/nearStep+1);
-  };
+    if(!tile)return top?world.surface(x,z):0;
+    const {position,drift}=tile.geometry.attributes;
+    const u=(x-a*size)/nearStep,v=(z-b*size)/nearStep,n=size/nearStep+1;
+    const bank=driftScale(shade.session.value)*driftHeight(drift.array,u,v,n);
+    if(!top)return bank;
+    return bank+(world.relief(x,z)?world.surface(x,z):triangleHeight(position.array,u,v,n,3,1));
+  }
+  update.driftAt=(x,z)=>sample(x,z,false);
+  update.snowTopAt=(x,z)=>sample(x,z,true);
   return update;
 }
