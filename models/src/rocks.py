@@ -200,5 +200,8 @@ for i,(h,l) in enumerate(pairs[:len(defs)]):
     a.data.foreach_set('color',cc.ravel())
     me.polygons.foreach_set('use_smooth',[False]*len(me.polygons))
     obs.append(o)
+# Voxel decimation can leave coincident faces in very narrow seams.
+# Clean them in the source meshes as well as in the glTF exporter.
+for ob in obs:ob.data.validate()
 save('rocks')
 export('rocks',obs)

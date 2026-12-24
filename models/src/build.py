@@ -21,8 +21,14 @@ class B:
             if n not in skip.split(): s.rect(o,U,V,tile,col)
     def slab(s,rows,tile=SNOW,col=(1,1,1)):
         k=len(s.v); n=len(rows[0]); cx,cy=(tile%4)/4,(tile//4)/4
-        for i,r in enumerate(rows):
-            for j,p in enumerate(r): s.v.append(tuple(p)); s.uv.append((cx+.01+.23*((i*.13)%1),cy+.01+.23*((j*.11)%1))); s.c.append(col)
+        # Project onto the two broadest axes. A regular UV field prevents
+        # stretched streaks in the snow where its edge rolls under the cornice.
+        points=np.asarray(rows).reshape(-1,3)
+        size=np.ptp(points,axis=0)
+        axes=np.argsort(size)[-2:]
+        coords=(points[:,axes]-points[:,axes].min(axis=0))/np.maximum(size[axes],.08)
+        for p,(u,v) in zip(points,coords):
+            s.v.append(tuple(p)); s.uv.append((cx+.01+.23*u,cy+.01+.23*v)); s.c.append(col)
         for i in range(len(rows)-1):
             for j in range(n-1): s.f.append((k+i*n+j,k+i*n+j+1,k+(i+1)*n+j+1,k+(i+1)*n+j)); s.sm.append(True)
     def done(s,name,mat_):
@@ -30,7 +36,8 @@ class B:
         uv=me.uv_layers.new(name='UV'); vi=np.empty(len(me.loops),np.int32); me.loops.foreach_get('vertex_index',vi); uv.data.foreach_set('uv',np.array(s.uv)[vi].ravel())
         c=np.c_[np.array(s.c),np.ones(len(v))][vi]
         from mathutils.bvhtree import BVHTree                     # ambient shade per corner, stored in vertex colour
-        bv=BVHTree.FromPolygons(G2B(v).tolist(),s.f); g=np.random.default_rng(1); D=g.normal(size=(14,3)); D/=np.linalg.norm(D,axis=1,keepdims=True); l=0
+        bv=BVHTree.FromPolygons(G2B(v).tolist(),s.f); g=np.random.default_rng(1); D=g.normal(size=(14,3)); D/=np.linalg.norm(D,axis=1,keepdims=True)
+        shade=np.empty(len(vi))
         for p in me.polygons:
             ce=p.center; n=p.normal
             for i in p.loop_indices:
@@ -40,7 +47,10 @@ class B:
                     if k<0: d=-d; k=-k
                     w+=k; r=bv.ray_cast(q,d,3.2)
                     if r[0] is not None: h+=k*(1-r[3]/3.2)
-                c[i,:3]*=1-.62*h/w
+                shade[i]=1-.62*h/w
+        # Only the snow blankets share vertices. Reconcile adjacent faces'
+        # ambient occlusion so long drifts have no dark angular seams.
+        c[:,:3]*=(np.bincount(vi,shade)/np.bincount(vi))[vi,None]
         a=me.color_attributes.new('Color','FLOAT_COLOR','CORNER'); a.data.foreach_set('color',c.ravel()); me.materials.append(mat_)
         ob=bpy.data.objects.new(name,me); bpy.context.collection.objects.link(ob); return ob
 def material():
@@ -88,16 +98,27 @@ def roof(b,x0,x1,z0,z1,eave,pitch,over=.9,snow=.55,axis='x',M=np.eye(3),T=(0,0,0
             n=int((a1-a0)/1.1)
             for i in range(n+1):
                 x=a0+.12+(a1-a0-.24)*i/n; c0,c1=W(x,rg-w*tp-.09,zc+sg*(w-.05)),W(x,rg-(w-over)*tp-.09,zc+sg*(w-over)); d=c1-c0; L=np.linalg.norm(d); d/=L; s_=np.cross([0,1,0],d); s_/=np.linalg.norm(s_); b.box((c0+c1)/2,(.05,.08,L/2),BEAM,R=np.stack([s_,np.cross(d,s_),d],1),skip='top')
-        nx,nz=(max(6,int((a1-a0)/.8)),8) if detail==0 else (max(2,int((a1-a0)/4)),3); rows=[]
-        for i in range(nx+1):
-            r=[]; t=i/nx; x=a0-.10+(a1-a0+.2)*t; ed=min(1,min(t,1-t)*nx/1.0*.75+.0); ed=math.sqrt(max(1-(1-min(ed,1))**2,0))
-            for j in range(nz+1):
-                u=j/nz; z=u*(w+.12); f=math.sqrt(max(1-max((u-.80)/.20,0)**2,0)); nn=float(vnoise(np.array([x*.45+seed,z*.6*sg,seed*1.3]))); h=snow*(1+.28*nn)*(.12+.88*f)*(.15+.85*ed)*(1 if u>.03 else .97)
-                sag=.10*max(u-.85,0)/.15*(1+.8*float(vnoise(np.array([x*1.3,seed,4.])))); r.append(W(x,rg-z*tp+th+h-sag*2*(u==1),zc+sg*(z+sag)))
-            zb=W(x,rg-(w+.04)*tp+th*.6,zc+sg*(w+.03)); r.append(zb); rows.append(r[::-1] if sg<0 else r)
-        b.slab([[p for p in r] for r in (rows if axis!='q' else rows)])
-        for rr,fl in((rows[0],0),(rows[-1],1)):
-            base=[W((a0-.1) if rr is rows[0] else a1+.1,rg-min(j/nz,1)*(w+.12)*tp+th*.3,zc+sg*min(j/nz,1)*(w+.12)) for j in range(nz+2)]; base=base[::-1] if sg<0 else base; b.slab([base,rr] if fl^0 else [rr,base])
+        # Keep the underside of the overhanging snow wrapped around the
+        # edge, so neither the slate nor a hole can show through the crest.
+        nx=max(3,round((a1-a0)/3.2)) if detail else max(4,int((a1-a0)/.84))
+        profile=[(0,.98),(w-.35,1),(w+.136,.43),(w-.022,-.18)] if detail else [
+            (0,.97),(.21,1),(.34*w,1),(.66*w,1),(w-.39,.99),(w-.04,.82),
+            (w+.115,.54),(w+.136,.18),(w-.022,-.18)]
+        rows=[]
+        for i,x in enumerate(np.linspace(a0-.095,a1+.095,nx+1)):
+            edge=min(1,.53+min(i,nx-i)*.46)
+            row=[]
+            for z,load in profile:
+                drift=float(vnoise(np.array([x*.49,sg*z*.56,seed*1.3])))
+                sag=max(0,z-w+.3)*.14*math.sin(1.82*x+seed) if load>0 else 0
+                height=rg-min(z,w)*tp+th+load*snow*edge*(1+.21*drift)
+                row.append(W(x,height-sag,zc+sg*z))
+            rows.append(row if sg>0 else row[::-1])
+        b.slab(rows)
+        for x,row,left in [(a0+.009,rows[0],True),(a1-.009,rows[-1],False)]:
+            base=[W(x,rg-z*tp+th*.70,zc+sg*z) for z in np.linspace(0,w,len(row))]
+            if sg<0:base.reverse()
+            b.slab([base,row] if left else [row,base])
         if not detail:
             g=np.random.default_rng(int(abs(seed)*10)+5+sg)
             for i in range(int((a1-a0)*1.5)):
@@ -113,107 +134,566 @@ def gable(b,x0,x1,z,y0,pitch,tile,face=1,col=(1,1,1),M=np.eye(3),T=(0,0,0)):
         elif H(c)<1e-6: P.pop(2);U.pop(2)
         P=[M@np.array(p)+np.array(T) for p in P]; b.poly(P if face>0 else P[::-1],U if face>0 else U[::-1],tile,col)
 def chimney(b,x,y,z,h=2.2,w=.55):
-    b.box((x,y,z),(w,h/2+.6,w),STONE,skip='bottom'); t=y+h/2+.6; b.box((x,t+.06,z),(w+.12,.07,w+.12),CONC); b.box((x,t+.30,z),(w*.7,.18,w*.7),METAL,skip='bottom top'); b.box((x,t+.52,z),(w+.10,.05,w+.10),SLATE)
-    n=6; r=[[(x+(w+.12)*k*math.cos(a),t+.57+.26*math.sqrt(max(0,1-k**3)),z+(w+.12)*k*math.sin(a)) for a in np.linspace(math.pi*2,0,9)] for k in(0.02,.5,.8,1)]; b.slab(r)
+    """Projecting slate and flue beneath a rounded snow cap."""
+    b.box((x,y,z),(w,h/2+.6,w),STONE,skip='bottom')
+    t=y+h/2+.6
+    b.box((x,t+.06,z),(w+.12,.07,w+.12),CONC)
+    b.box((x,t+.30,z),(w*.7,.18,w*.7),METAL,skip='bottom top')
+    b.box((x,t+.52,z),(w+.10,.05,w+.10),SLATE)
+    radius=w+.126
+    edge=np.linspace(0,math.pi*2,9)
+    corners=np.stack([np.cos(edge),np.sin(edge)],axis=1)
+    corners/=np.abs(corners).max(axis=1,keepdims=True)
+    rows=[[(x+radius*k*u,t+.56+.22*math.sqrt(max(0,1-k**3)),z+radius*k*v)
+           for u,v in corners] for k in (.52,.84,1)]
+    b.slab(rows)
+    b.poly(rows[0][:-1][::-1],[(.5+.25*math.cos(a),.5+.25*math.sin(a)) for a in edge[:-1]],SNOW)
+
 RED,GREEN,BLUE_=(.62,.10,.07),(.13,.30,.20),(.20,.33,.50)
-def chalet(d=0):
-    b=B(); W_,D_=4.8,3.6; y1,y2,ev=1.35,4.2,4.25; pit=math.atan(.52); g=np.random.default_rng(2)
-    for (a,e) in(((-W_,D_),(W_,D_)),((W_,D_),(W_,-D_)),((W_,-D_),(-W_,-D_)),((-W_,-D_),(-W_,D_))):
-        w=Wall(b,a,e,d); L=w.L; w.rect(0,L,-3.2,y1,0,STONE); w.rect(0,L,y1,y2+.05,0,PL); w.bar(-.06,L+.06,y1-.08,y1+.12,0,.12,BEAM); 
-        if not d:
-            for x in(0,L): w.bar(x-.12,x+.12,y1,y2,-.1,.12,BEAM,skip='')
-        n=4 if L>8 else 3; front=a[1]>0 and e[1]>0
+
+def brace(b,a,c,width,tile=BEAM,col=(1,1,1)):
+    """Inclined timber between the centres of two joints."""
+    d=c-a
+    length=np.linalg.norm(d)
+    d=d/length
+    side=np.cross(d,[0,1,0] if abs(d[1])<.9 else [1,0,0])
+    side/=np.linalg.norm(side)
+    b.box((a+c)/2,(width,width,length/2),tile,col,np.stack([side,np.cross(d,side),d],1),'front back')
+
+class Facade(Wall):
+    """Bays in the rectangular chalet, hotel and apartment meshes."""
+    def bay(s,x,y,width,height,tile,shutters=None,tint=(1,1,1)):
+        a,b=x-width/2,x+width/2
+        top=y+height
+        # Mirror selected interiors without changing frame direction or the
+        # glass mask. Ground-floor cafes and lit rooms read as separate bays.
+        reverse=(int(x*7+y*5+s.a[0]*2+s.a[1])%3)==1
+        left,right=(1,0) if reverse else (0,1)
+        s.b.poly([s.p(a,y,.033),s.p(b,y,.033),s.p(b,top,.033),s.p(a,top,.033)],
+                 [(left,0),(right,0),(right,1),(left,1)],tile,tint)
+        if shutters:
+            for side,start in [(-1,a-.078),(1,b+.078)]:
+                end=start+side*min(.52,width*.41)
+                left,right=sorted([start,end])
+                s.rect(left,right,y,top,.073,SHUT,shutters,fit=True)
+                if not s.d:
+                    p=s.p(end,y,.073 if side==1 else 0)
+                    q=s.p(end,y,0 if side==1 else .073)
+                    s.b.rect(p,q-p,(0,height,0),BEAM)
+        if s.d:return
+        # The setback between pane and outer trim creates a moving shadow.
+        for left,right in ((a-.078,a),(b,b+.078)):
+            s.bar(left,right,y-.028,top+.018,0,.136,BEAM,skip='top bottom back')
+        s.bar(a-.113,b+.113,top,top+.102,0,.162,BEAM)
+        if tile in (WLIT,WDARK):
+            s.bar(a-.114,b+.114,y-.094,y,.006,.207,BEAM,skip='back top')
+            s.bar(a-.104,b+.104,y,y+.059,.042,.20,SNOW,skip='back bottom')
+
+    def deck(s,a,b,y,depth=1.27):
+        """Cantilevered balcony on brackets with projecting handrail caps."""
+        n=max(1,round((b-a)/2.37))
+        if s.d:
+            s.rect(a,b,y-.182,y,depth,BEAM,DARK)
+            s.b.rect(s.p(a,y,depth),s.p(b,y,depth)-s.p(a,y,depth),s.p(a,y,0)-s.p(a,y,depth),BEAM,DARK)
+        else:s.bar(a,b,y-.182,y,0,depth,BEAM,DARK)
         for i in range(n):
-            x=L*(i+.5)/n; lit=(i+(a[0]>0))%2==0
-            if front: w.opening(x,1.75 if i in(0,3) else 1.62,1.15 if i in(0,3) else 1.3,1.35 if i in(0,3) else 2.15,(WLIT if lit else WDARK) if i in(0,3) else (DLIT if i==1 else DDARK),RED if i in(0,3) else None)
-            else: w.opening(x,2.05,1.05,1.25,WLIT if lit else WDARK,RED)
-        if front:
-            w.balcony(-.25,L+.25,1.5,1.35); w.opening(2.2,-1.75,1.25,2.35,DLIT); w.opening(6.6,-1.05,1.3,1.1,WLIT)
+            l=a+(b-a)*i/n;r=a+(b-a)*(i+1)/n
+            s.rect(l,r,y+.031,y+.953,depth-.048,CARVE,fit=True)
+            if not s.d:
+                p=s.p(r,y+.031,depth-.06)
+                s.b.rect(p,s.p(l,y+.031,depth-.06)-p,(0,.922,0),CARVE,DARK,fit=True)
+        for x in (a,b):
+            p=s.p(x,y+.031,depth-.05)
+            q=s.p(x,y+.031,.01)
+            s.b.rect(p,q-p,(0,.922,0),CARVE,fit=True)
+            s.b.rect(q,p-q,(0,.922,0),CARVE,fit=True)
+        if s.d:
+            s.rect(a-.032,b+.032,y+.935,y+1.031,depth+.046,BEAM)
+            s.rect(a-.032,b+.032,y+1.031,y+1.143,depth+.06,SNOW)
+            return
+        s.bar(a-.032,b+.032,y+.935,y+1.031,depth-.132,depth+.046,BEAM,skip='')
+        for i in range(n+1):
+            x=a+.056+(b-a-.112)*i/n
+            s.bar(x-.05,x+.05,y,y+.96,depth-.14,depth+.016,BEAM,skip='top bottom')
+            x=max(.139,min(s.L-.139,x))
+            s.bar(x-.072,x+.072,y-.345,y-.181,0,depth-.023,BEAM,skip='top back')
+            brace(s.b,s.p(x,y-.88,.03),s.p(x,y-.34,depth*.72),.068)
+        rows=[]
+        for x in np.linspace(a-.044,b+.044,2*n+2):
+            h=y+1.16+.021*math.sin(5.1*x+y)
+            rows.append([s.p(x,y+1.032,depth-.13),s.p(x,h,depth-.09),
+                         s.p(x,h-.014,depth+.034),s.p(x,y+1.036,depth+.067)])
+        s.b.slab(rows)
+
+
+    def steps(s,a,b,depth,top=.063):
+        """Stone treads emerge below the threshold on the downhill side."""
+        count=max(1,round(depth/.27))
+        if s.d:
+            s.bar(a,b,-2.62,top-.074,0,depth,STONE,skip='back bottom')
+            return
+        for i in range(count):
+            y=top-.18*i
+            near,far=depth*i/count,depth*(i+1)/count
+            s.bar(a,b,-2.62,y,near,far,STONE,skip='back bottom top')
+            corner=s.p(a,y,far)
+            s.b.rect(corner,s.p(b,y,far)-corner,s.p(a,y,near)-corner,CONC,(.84,.878,.945))
+
+    def terrace(s):
+        """Short lateral stairs keep the shop entrance under the upper balcony."""
+        middle=s.L/2
+        a,b=middle-1.355,middle+1.355
+        s.bar(a,b,-2.62,.054,0,.983,STONE,skip='back bottom')
+        for x in (a,b):
+            p=s.p(x,0,.983)[[0,2]]
+            q=s.p(x,0,.01)[[0,2]]
+            side=Facade(s.b,q if x==a else p,p if x==a else q,s.d)
+            side.steps(0,side.L,a-.249,-.126)
+        if s.d:return
+        s.bar(a,b,.918,.983,.869,.944,METAL)
+        s.bar(a,b,.983,1.046,.863,.951,SNOW,skip='bottom')
+        for x in (a+.051,b-.051):
+            s.bar(x-.035,x+.035,.023,.936,.868,.942,METAL,skip='top bottom')
+            sign=-1 if x<middle else 1
+            end=x+sign*(a-.245)
+            brace(s.b,s.p(x,.962,.905),s.p(end,-.63,.905),.036,METAL)
+            s.bar(end-.036,end+.036,-1.633,-.61,.87,.94,METAL,skip='bottom')
+
+def lantern(w,x,top):
+    """Amber porch light beneath a pitched metal hood."""
+    w.bar(x-.035,x+.035,top-.054,top,0,.32,METAL)
+    lower=[w.p(x+dx,top-.40,.27+dz) for dx,dz in ((-.09,.09),(.09,.09),(.09,-.09),(-.09,-.09))]
+    upper=[w.p(x+dx,top-.14,.27+dz) for dx,dz in ((-.114,.114),(.114,.114),(.114,-.114),(-.114,-.114))]
+    peak=w.p(x,top-.014,.27)
+    for i in range(4):
+        w.b.poly([lower[i-1],lower[i],upper[i],upper[i-1]],[(.684,.711),(.749,.711),(.749,.798),(.684,.798)],WLIT,(1,.84,.72))
+        w.b.poly([upper[i-1],upper[i],peak],[(.2,.2),(.3,.2),(.25,.36)],METAL)
+    w.bar(x-.10,x+.10,top-.45,top-.396,.17,.37,METAL,skip='top')
+
+def woodpile(w,x0):
+    # Cut ends face out under the balcony. The top row catches the sun.
+    rng=np.random.default_rng(7)
+    for j in range(4):
+        y=.057+.132*j
+        for i in range(7-j):
+            x=x0+(i+.5*j)*.156
+            z=.53+rng.uniform(-.041,.041)
+            ring=[(.079*math.cos(a),.079*math.sin(a)) for a in np.linspace(0,2*math.pi,7)[:-1]]
+            face=[w.p(x+dx,y+dy,z) for dx,dy in ring]
+            w.b.poly(face,[(.51+dx,.51+dy) for dx,dy in ring],LIGHTW,(1.2,1.05,.82))
+            for k,p in enumerate(face):
+                if i in (0,6-j) or (j==3 and k<3):
+                    w.b.rect(p,w.p(x,y,.04)-w.p(x,y,z),face[(k+1)%6]-p,BEAM)
+        w.rect(x0+j*.078,x0+(6-j*.5)*.156,y-.067,y+.067,.454,BEAM,DARK)
+
+def skis(w,center):
+    """A pair propped under the awning. The turned-up shovels lean out."""
+    for side in (-1,1):
+        x=center+.073*side
+        def p(y,across=0,tip=0):return w.p(x+y*.101+across,y,.46-.235*y+tip)
+        profile=[(-.11,.059,.011),(.87,.047,0),(1.51,.062,0),(1.59,.065,.037),(1.662,.046,.083)]
+        for (a,l,h),(b,r,k) in zip(profile,profile[1:]):
+            w.b.poly([p(a,-l,h),p(a,l,h),p(b,r,k),p(b,-r,k)],[(.1,.1),(.2,.1),(.2,.5),(.1,.5)],PLAS,(.83,.11,.056) if a>0 else (.09,.28,.48))
+        for y in (.63,.93):
+            w.b.box(p(y,tip=.037),(.048,.071,.043),METAL,skip='back')
+def woodpile(w,x0):
+    # Cut ends face out under the projecting balcony.
+    rng=np.random.default_rng(7)
+    for j in range(4):
+        for i in range(8-j):
+            x=x0+(i+.5*j)*.147
+            y=.04+.128*j
+            z=.54+rng.uniform(-.043,.044)
+            ring=[(.071*math.cos(a),.071*math.sin(a)) for a in np.linspace(0,2*math.pi,7)[:-1]]
+            face=[w.p(x+dx,y+dy,z) for dx,dy in ring]
+            w.b.poly(face,[(.51+dx,.51+dy) for dx,dy in ring],LIGHTW,(1.2,1.05,.82))
+            for k,p in enumerate(face):
+                q=face[(k+1)%6]
+                if (q-p)[1]<0 or j==3:
+                    w.b.rect(p,w.p(x,y,.04)-w.p(x,y,z),q-p,BEAM)
+
+def chalet(d=0):
+    """A two-storey Savoyard chalet, with loft, timber gables and woodshed."""
+    b=B(); width=4.8; depth=3.6
+    floor=2.29;eave=4.75;pitch=math.atan(.418)
+    for side in (-1,1):
+        w=Facade(b,(-side*width,side*depth),(side*width,side*depth),d)
+        flank=Facade(b,(side*width,side*depth),(side*width,-side*depth),d)
+        for bay in (w,flank):
+            L=bay.L
+            bay.rect(0,L,-3.6,floor,0,STONE)
+            bay.rect(0,L,floor,eave,0,PL)
+            if d:bay.rect(0,L,floor-.146,floor+.015,.06,BEAM)
+            else:bay.bar(-.1,L+.1,floor-.146,floor+.015,0,.147,BEAM)
             if not d:
-                for i in range(6):                                          # firewood under the balcony
-                    for j in range(11): b.box(w.p(7.65+j*.17,-1.55+i*.17,.28),(.075,.075,.26),LIGHTW,(1,.85,.7) if (i+j)%3 else (.7,.55,.42),w.R(),'back')
-    for f in(1,-1):
-        gable(b,-W_,W_,f*D_,y2,pit,PL,f)
-        w=Wall(b,(-W_*f,D_*f),(W_*f,D_*f),d); w.opening(W_,4.75,1.15,1.15,WLIT if f>0 else WDARK,None)
-        if f>0: w.balcony(W_-1.6,W_+1.6,4.5,.9)
-    roof(b,-D_,D_,-W_,W_,y2,pit,1.05,.52,axis='z',seed=3,detail=d); chimney(b,-2.3,6.6,-1.4,2.0,.42); return b
+                for x in (.035,L-.035):bay.bar(x-.097,x+.097,floor,eave,-.067,.106,BEAM,skip='top bottom')
+        for i,tile in enumerate((WDARK,WLIT,WDARK)):
+            x=flank.L*(i+.5)/3
+            flank.bay(x,floor+.60,1.05,1.24,tile,RED)
+            if i!=1:flank.bay(x,.77,1.12,1.16,WDARK if side<0 else tile)
+        if not d:
+            # Eavestrough and downpipe jog back under the rafters.
+            y=eave-.418*1.04
+            flank.bar(-1.04,flank.L+1.04,y-.104,y+.021,1.02,1.18,METAL,skip='top')
+            x=.10
+            brace(b,flank.p(x,y-.07,1.09),flank.p(x,y-.47,.19),.064,METAL)
+            flank.bar(x-.058,x+.058,-.32,y-.436,.13,.25,METAL,skip='bottom')
+        front=side>0
+        for i,tile in enumerate((WLIT,DLIT,DDARK,WDARK)):
+            x=w.L*(i+.5)/4
+            if i in (0,3) or not front:
+                w.bay(x,floor+.58,1.05,1.25,WLIT if i==(3 if front else 0) else WDARK,RED)
+            else:w.bay(x,floor+.078,1.48,2.0,tile)
+        if front:
+            w.deck(-.06,w.L+.06,floor,1.31)
+            w.bay(1.37,.64,1.37,1.26,WDARK)
+            w.bay(3.96,.034,1.47,2.016,DLIT)
+            w.bay(6.41,.71,1.48,1.17,WLIT)
+            w.bar(.13,w.L-.13,-3.04,-.024,0,.584,STONE,skip='back bottom')
+            front_step=Facade(b,w.p(0,0,.584)[[0,2]],w.p(w.L,0,.584)[[0,2]],d)
+            front_step.steps(2.943,4.954,.747,-.198)
+            if not d:
+                woodpile(w,7.88)
+                lantern(w,5.184,1.956)
+                skis(w,2.61)
+                for x in (.16,9.43):w.bar(x-.105,x+.105,-3.03,floor-.18,.80,1.01,BEAM,skip='bottom top')
+        else:
+            for x in (1.4,4.8,8.2):w.bay(x,.71,1.28,1.2,WDARK)
+        gable(b,-width,width,side*depth,eave,pitch,PL,side)
+        w.bay(width,eave+.23,1.27,1.04,WLIT if front else WDARK)
+        if not d:
+            w.bar(0,w.L,eave-.07,eave+.112,0,.17,BEAM)
+            for x in (width-1.6,width+1.6):
+                w.bar(x-.076,x+.076,eave,eave+1.35,0,.144,BEAM,skip='back top bottom')
+                brace(b,w.p(x,eave+.85,.08),w.p(x,eave+1.26,.84),.073)
+    roof(b,-depth,depth,-width,width,eave,pitch,1.04,.49,axis='z',seed=3,detail=d)
+    # A dormer cut into the east pitch. Its apron intersects the main
+    # snow blanket and the rear of the little ridge tucks under the crest.
+    east=Facade(b,(4.28,1.48),(4.28,-.89),d)
+    east.rect(0,east.L,4.96,6.42,0,PL)
+    east.bay(east.L/2,5.75,1.34,.565,WDARK)
+    gable(b,-east.L/2,east.L/2,0,6.42,math.atan(.338),PL,M=np.array([[0,0,1],[0,1,0],[-1,0,0]]),T=(4.28,0,.295))
+    for z,side in ((1.48,1),(-.89,-1)):
+        edge=Wall(b,((2.12 if side>0 else 4.28),z),((4.28 if side>0 else 2.12),z))
+        edge.rect(0,edge.L,4.96,6.42,0,PL)
+    roof(b,.04,4.28,-.89,1.48,6.42,math.atan(.338),.34,.23,seed=8,detail=d,end=(0,1))
+    chimney(b,-2.14,6.42,-1.37,1.86,.39)
+    return b
+
+
+def arcade(w,first):
+    """Three stone arches carry the entry terrace, with a lantern on each inner pier."""
+    ledge=2.49
+    w.steps(.184,w.L-.184,2.288)
+    gap=(w.L-.49)/3
+    spring=2.04
+    for i in range(4):
+        x=.245+gap*i
+        w.bar(x-.16,x+.16,-1.62,spring,ledge-.42,ledge,STONE,skip='bottom top')
+        if not w.d:
+            w.bar(x-.193,x+.193,-1.62,.39,ledge-.45,ledge+.034,STONE,skip='bottom')
+            w.bar(x-.193,x+.193,spring-.109,spring+.037,ledge-.45,ledge+.034,CONC)
+    for i in range(3):
+        x=.245+gap*(i+.5)
+        radius=gap*.5-.16
+        angles=np.linspace(-math.pi/2,math.pi/2,7 if w.d else 12)
+        for k,(a,c) in enumerate(zip(angles,angles[1:])):
+            def arch(angle,trim,depth):
+                return w.p(x+(radius+trim)*math.sin(angle),spring+(.585+trim)*math.cos(angle),depth)
+            left,right=arch(a,0,ledge),arch(c,0,ledge)
+            above=[w.p(x+gap*.5*math.sin(t),first-.147,ledge) for t in (a,c)]
+            w.b.poly([left,right,above[1],above[0]],[(.1,.1),(.28,.1),(.28,.42),(.1,.42)],STONE)
+            if w.d:continue
+            # Individual dressed stones and the underside of the arch.
+            points=[arch(a,0,ledge+.014),arch(c,0,ledge+.014),arch(c,.155,ledge+.014),arch(a,.155,ledge+.014)]
+            colour=(.84,.77,.71) if k%2 else (.68,.61,.52)
+            w.b.poly(points,[(.25,.25),(.42,.25),(.42,.32),(.25,.32)],CONC,colour)
+            back=arch(a,0,ledge-.42)
+            w.b.rect(back,right-left,left-back,STONE)
+    # Back the gaps between spandrels above each pier.
+    for i in range(4):
+        x=.245+i*gap
+        w.rect(x-.16,x+.16,spring,first-.15,ledge-.013,STONE)
+    crest(w,first,ledge+.185)
+    if w.d:return
+    front=Facade(w.b,w.p(0,0,ledge)[[0,2]],w.p(w.L,0,ledge)[[0,2]])
+    for i in (1,2):lantern(front,.245+gap*i,1.92)
+
 def hotel(d=0):
-    """Savoyard hotel: stone arcade, timber upper floors, twin projecting gables. 24 x 14 m plan."""
-    b=B(); X,Z=12.,6.2; F=3.; top=14.2; pit=math.radians(33); g=np.random.default_rng(5); wt=lambda:(WLIT if g.random()<.42 else WDARK)
-    def body(x0,x1,z,zb,floors,shops):
-        for (a,e,k) in(((x0,z),(x1,z),'f'),((x1,z),(x1,zb),'s'),((x1,zb),(x0,zb),'b'),((x0,zb),(x0,z),'s')):
-            w=Wall(b,a,e,d); L=w.L; w.rect(0,L,-3.6,3.2,0,STONE); w.rect(0,L,3.2,9.2,0,PLAS); w.rect(0,L,9.2,floors,0,PL); w.bar(-.08,L+.08,3.05,3.3,0,.16,BEAM); w.bar(-.06,L+.06,9.1,9.3,0,.14,BEAM); n=max(1,round(L/2.9)) if L>2 else 0
-            if not d and L>2:
-                for x in(0,L): w.bar(x-.16,x+.16,-1.2,9.1,-.1,.07,STONE,(1.1,1.08,1.05),skip='')
-            for fl in range(int((floors-3.2)//F)+0):
-                y=3.2+fl*F
-                for i in range(n):
-                    x=L*(i+.5)/n
-                    if k=='f': w.opening(x,y+.12,1.45,2.15,DLIT if g.random()<.4 else DDARK)
-                    else: w.opening(x,y+.95,1.15,1.3,wt(),(RED if fl<2 else GREEN) if L>6 else None)
-                if k=='f': w.balcony(.15,L-.15,y,1.25,o=0)
+    """Stone arcade and guest balconies under two projecting timber gables."""
+    b=B()
+    half,inner=11.66,3.8
+    back,front,wing=-6.06,5.12,6.54
+    first,storey=3.18,2.83
+    eave=first+4*storey
+    g=np.random.default_rng(59)
+    def lights(door=False):
+        lit=g.random()<.30
+        if door:return DLIT if lit else DDARK
+        return WLIT if lit else WDARK
+    # Draw only the perimeter. Joined wings have no duplicate internal walls.
+    def body(a,end,kind,n=0):
+        w=Facade(b,a,end,d)
+        L=w.L
+        upper=first+2*storey
+        w.rect(0,L,-4.95,first,0,STONE)
+        w.rect(0,L,first,upper,0,PLAS,(1,.94,.83))
+        w.rect(0,L,upper,eave,0,PL)
+        for y in (first,upper):
+            if d:w.rect(0,L,y-.132,y+.051,.076,BEAM)
+            else:w.bar(0,L,y-.132,y+.051,0,.146,BEAM)
+        if not n:return w
+        if not d:
+            for x in (.094,L-.094):
+                w.bar(x-.14,x+.14,first,upper,-.045,.084,STONE,skip='back top bottom')
+                w.bar(x-.09,x+.09,upper,eave,-.053,.127,BEAM,skip='back top bottom')
+        bay=L/n
+        for i in range(n):
+            x=(i+.5)*bay
+            if kind=='entry':w.bay(x,.079,1.66,2.24,DLIT if i==1 else DDARK)
+            elif kind=='wing' and i==1:w.bay(x,.147,2.18,2.36,SHOP)
+            else:w.bay(x,.83,1.37,1.51,lights())
+        for j in range(4):
+            y=first+storey*j
+            if kind=='wing':decks=[(0,3)]
+            elif kind=='entry' and j in (0,2):decks=[(0,3)]
+            elif kind=='back' and j in (1,2):decks=[(1,3),(5,7)]
+            else:decks=[]
             for i in range(n):
-                x=L*(i+.5)/n
-                if k=='f' and shops: w.opening(x,-.0,2.3,2.6,SHOP)
-                elif L>2: w.opening(x,.9,1.2,1.4,wt())
-    body(-X,X,Z,-Z,top,True)
-    xs=((-10.6,-4.2),(4.2,10.6))
-    for i,(p,q) in enumerate(xs): body(p,q,Z+2.3,Z-.2,top+.0,True)
-    rg=roof(b,-X,X,-Z,Z,top,pit,1.1,.62,seed=9,detail=d)
-    for f in(1,-1): gable(b,-Z,Z,0,top,pit,PL,1,M=np.array([[0,0,f],[0,1,0],[-f,0,0.]]),T=(f*X,0,0)); w=Wall(b,(X*f,Z*f),(X*f,-Z*f),d); w.opening(Z,top+.9,1.3,1.5,wt()); 
-    for (p,q) in xs:
-        m=(p+q)/2; h=(q-p)/2; roof(b,-(Z+2.3),-1.0,p,q,top-.02,math.radians(40),.95,.55,axis='z',seed=p,detail=d,end=(1,0)) if False else roof(b,-1.,Z+2.3,-q,-p,top,math.radians(38),.95,.55,axis='z',seed=p+20,detail=d,end=(0,1),M=np.diag([-1.,1.,1.])@np.diag([1.,1,1])) if False else roofz(b,p,q,0.5,Z+2.3,top,math.radians(38),d,p+20)
-        gable(b,p,q,Z+2.3,top,math.radians(38),PL,1); w=Wall(b,(p,Z+2.3),(q,Z+2.3),d); w.opening(h,top+.15,1.5,1.8,DLIT); w.balcony(h-1.5,h+1.5,top+.05,.95)
-    w=Wall(b,(-4.2,Z),(4.2,Z),d)                                           # entrance canopy and sign
-    w.bar(.5,7.9,2.75,2.95,0,2.9,PL,DARK); w.bar(.4,8.0,2.95,3.38,.02,3.0,SNOW,skip='back bottom')
-    for x in(.8,7.6): w.bar(x-.14,x+.14,-1.2,2.75,2.5,2.78,BEAM,skip='')
-    w.bar(2.0,6.4,5.55,6.35,1.27,1.38,METAL,(.6,.6,.7),skip='')
-    lettering(b,w,4.2,5.72,'HOTEL') if not d else None
-    for x in(-7.5,0.,7.6): chimney(b,x,rg+.35,-1.6 if x else -2.2,2.2,.6)
-    for x in(-2.4,2.4): dormer(b,x,top+1.0,Z-2.2,d)
+                x=(i+.5)*bay
+                if any(start<=i<stop for start,stop in decks):
+                    w.bay(x,y+.10,1.47,2.107,lights(True))
+                else:
+                    shut=GREEN if j<2 else (.268,.094,.069)
+                    if kind=='back' and i in (0,3,4,7):shut=None
+                    w.bay(x,y+.86,1.21,1.34,lights(),shut)
+            for start,stop in decks:
+                depth=2.53 if kind=='entry' and not j else 1.26
+                w.deck(start*bay+.132,stop*bay-.132,y,depth)
+        if kind=='entry':arcade(w,first)
+        if kind=='wing':w.terrace()
+        return w
+
+    body((-inner,front),(inner,front),'entry',3)
+    body((half,back),(-half,back),'back',8)
+    peak=math.atan(.513)
+    ridge=roof(b,-half,half,back,front,eave,peak,1.10,.58,seed=12,detail=d)
+    for side in (-1,1):
+        x=side*half
+        p,q=sorted([side*inner,x])
+        wingpitch=math.atan(.544)
+        wall=body((p,wing),(q,wing),'wing',3)
+        face=body((x,wing if side>0 else back),(x,back if side>0 else wing),'side',4)
+        body((side*inner,front if side>0 else wing),(side*inner,wing if side>0 else front),'return')
+        gable(b,p,q,wing,eave,wingpitch,PL)
+        # Cut the projecting ridges into the main roof along the valley.
+        # Without this cut a ledge would run through the attic side windows.
+        start=len(b.v)
+        roofz(b,p,q,-.51,wing,eave,wingpitch,d,p+20)
+        for k in range(start,len(b.v)):
+            u,y,z=b.v[k]
+            seam=front+max(p-u,u-q)*math.tan(wingpitch)/math.tan(peak)-.383
+            b.v[k]=(u,y,seam+(z+.51)*(wing+.967-seam)/(wing+.967+.51))
+        wall.bay((q-p)/2,eave+.189,1.41,1.17,lights())
+        span=(front-back)/2
+        rotation=np.array([[0,0,side],[0,1,0],[-side,0,0]])
+        gable(b,-span,span,0,eave,peak,PL,M=rotation,T=(x,0,(back+front)/2))
+        middle=span+(wing-front if side>0 else 0)
+        for sign in (-1,1):face.bay(middle+sign*1.065,eave+.284,1.084,1.43,lights())
+        if not d:
+            wall.bar(0,wall.L,eave-.144,eave+.094,0,.17,BEAM)
+            for t in (1.55,wall.L-1.55):
+                wall.bar(t-.087,t+.087,eave,eave+.915,0,.137,BEAM,skip='back bottom')
+                brace(b,wall.p(t,eave+.32,.105),wall.p(t,eave+.77,.802),.080)
+        chimney(b,side*7.61,ridge-.22,-2.14,1.996,.478)
+    dormer(b,eave,front,d)
     return b
-def lettering(b,w,x,y,text,size=.62):
-    F={'H':[(0,0,.16,1),(.5,0,.66,1),(.16,.42,.5,.58)],'O':[(0,0,.16,1),(.5,0,.66,1),(.16,0,.5,.16),(.16,.84,.5,1)],'T':[(.25,0,.41,1),(0,.84,.66,1)],'E':[(0,0,.16,1),(.16,0,.62,.16),(.16,.42,.54,.58),(.16,.84,.62,1)],'L':[(0,0,.16,1),(.16,0,.62,.16)]}
-    adv=.90*size; x0=x-adv*len(text)/2+.1*size
-    for i,ch in enumerate(text):
-        for a,c,e,f in F[ch]: w.bar(x0+i*adv+a*size,x0+i*adv+e*size,y+c*size*.75,y+f*size*.75,1.38,1.43,PLAS,(1.25,1.15,1.0))
-def roofz(b,p,q,z0,z1,eave,pit,d,seed): return roof(b,z0,z1,-q,-p,eave,pit,.95,.55,axis='x',M=np.array([[0,0,-1],[0,1,0],[1,0,0.]]),seed=seed,detail=d,end=(0,1))
-def dormer(b,x,y,z,d):
-    gable(b,x-1.1,x+1.1,z+2.0,y+1.5,math.radians(38),PL,1); w=Wall(b,(x-1.1,z+2.),(x+1.1,z+2.),d); w.rect(0,2.2,y-.6,y+1.5,0,PL); w.opening(1.1,y+.15,1.2,1.25,WLIT)
-    for a,e in(((x+1.1,z+2.),(x+1.1,z-1.4)),((x-1.1,z-1.4),(x-1.1,z+2.))): Wall(b,a,e,d).rect(0,3.4,y-.6,y+1.5,0,PL)
-    roofz(b,x-1.1,x+1.1,z-1.6,z+2.,y+1.5,math.radians(38),max(d,0),x)
+
+def crest(w,y,depth):
+    """Three burnished peaks on a chamfered metal plaque."""
+    mid=w.L/2
+    border=[(-1.46,.262),(-1.33,.139),(1.33,.139),(1.46,.262),
+            (1.46,.883),(1.33,1.001),(-1.33,1.001),(-1.46,.883)]
+    def face(points,offset,tile,tint):
+        w.b.poly([w.p(mid+x,y+h,depth+offset) for x,h in points],
+                 [(.5+x*.319,h*.78) for x,h in points],tile,tint)
+    face(border,.00,METAL,(.45,.54,.57))
+    for k,(x,h) in enumerate(border):
+        a,b=border[k-1]
+        if not w.d:
+            # The edge of the plaque projects just beyond the carved timber.
+            left=w.p(mid+a,y+b,depth-.069)
+            right=w.p(mid+x,y+h,depth-.069)
+            w.b.rect(left,right-left,w.p(mid+a,y+b,depth)-left,METAL)
+        face([(a,b),(x,h),(.975*x,h*.91+.051),(.975*a,b*.91+.051)],.012,PLAS,(.82,.52,.225))
+    for a,x,b,h in [(-1.20,-.652,-.08,.657),(.034,.73,1.17,.73),(-.807,.041,.72,.90)]:
+        peak=(x,h)
+        foot=(x-.19,.304)
+        z=.036 if h>.8 else .023
+        face([(a,.304),foot,peak],z,PLAS,(1,.82,.473))
+        face([foot,(b,.304),peak],z,PLAS,(.65,.364,.103))
+
+def roofz(b,p,q,z0,z1,eave,pit,d,seed,over=.967,snow=.507):
+    return roof(b,z0,z1,-q,-p,eave,pit,over,snow,M=np.array([[0,0,-1],[0,1,0],[1,0,0.]]),seed=seed,detail=d,end=(0,1))
+
+def dormer(b,eave,front,d):
+    pitch=math.atan(.484)
+    y=eave+2.145
+    z=front-.13
+    w=Facade(b,(-1.68,z),(1.68,z),d)
+    w.rect(0,w.L,eave,y,0,PL)
+    for x in (.946,2.414):w.bay(x,eave+.97,.986,1.038,WDARK)
+    gable(b,-1.68,1.68,z,y,pitch,PL)
+    for x in (-1.68,1.68):
+        a,end=(0,z) if x<0 else (z,0)
+        Wall(b,(x,a),(x,end),d).rect(0,z,eave,y,0,PL)
+    roofz(b,-1.68,1.68,-.58,z,y,pitch,d,5,.408,.366)
+
+def loggia(w,y,depth,glass):
+    """The terrace boards cant outwards below a continuous snowy rail."""
+    left,right=.124,w.L-.124
+    span=(right-left)/3
+    steel=(.45,.53,.58)
+    if w.d:
+        w.rect(0,w.L,y-.19,y,depth,CONC)
+    else:
+        w.bar(0,w.L,y-.19,y,0,depth,CONC,skip='back left right')
+    for i in range(3):
+        a,b=left+i*span,left+(i+1)*span
+        lo,hi=y+.094,y+.894
+        face=[w.p(a,lo,depth-.35),w.p(b,lo,depth-.35),w.p(b,hi,depth-.062),w.p(a,hi,depth-.062)]
+        if glass:
+            # One uninterrupted blue-tinted section between the muntins.
+            w.b.poly(face,[(.16,.27),(.414,.27),(.414,.56),(.16,.56)],WDARK,(.74,.94,1))
+        else:
+            w.b.poly(face,[(0,0),(.88,0),(.88,.28),(0,.28)],LIGHTW,(.90,.82,.778))
+        if w.d:continue
+        w.b.poly(face[::-1],[(0,0),(1,0),(1,.31),(0,.31)],PL,DARK)
+        for t in ((.5,1) if glass else (1,)):
+            x=a+(b-a)*t
+            brace(w.b,w.p(x,y+.018,depth-.35),w.p(x,y+.965,depth-.025),.036,METAL)
+    if w.d:
+        w.rect(left,right,y+.893,y+.995,depth,METAL,steel)
+        w.rect(left,right,y+.995,y+1.106,depth+.019,SNOW)
+    else:
+        w.bar(left,right,y+.87,y+.991,depth-.131,depth+.027,METAL,steel,skip='left right')
+        rows=[]
+        for x in np.linspace(left,right,9):
+            level=y+1.106+.022*math.sin(1.82*x+4*y)
+            rows.append([w.p(x,y+.991,depth-.120),w.p(x,level,depth-.081),
+                         w.p(x,level+.012,depth+.026),w.p(x,y+.986,depth+.049)])
+        w.b.slab(rows)
+
 def residence(d=0):
-    """1960s Tignes slab block: concrete frame, timber loggias, stepped snowy roofline. 24 x 14 m."""
-    b=B(); X,Z=12.,6.2; g=np.random.default_rng(8)
-    for (x0,x1,H) in((-12,-4,14.2),(-4,4,17.2),(4,12,14.2)):
-        for (a,e,k) in(((x0,Z),(x1,Z),'f'),((x1,Z),(x1,-Z),'s'),((x1,-Z),(x0,-Z),'b'),((x0,-Z),(x0,Z),'s')):
-            w=Wall(b,a,e,d); w.rect(0,w.L,-6,2.2,0,CONC,(.8,.8,.8)); w.rect(0,w.L,2.2,H,0,CONC if k!='b' else PLAS)
-            if k=='s':
-                for y in np.arange(2.8,H-2,3):
-                    for x in(3.1,6.2,9.3): w.opening(x,y+.6,1.2,1.35,WLIT if g.random()<.3 else WDARK)
-                continue
-            for y in np.arange(2.2,H-2,3):
-                for i in range(3): x=w.L*(i+.5)/3; w.opening(x,y+.1,2.2,2.2,DLIT if g.random()<.35 else DDARK)
-                w.bar(.0,w.L,y-.2,y,0,1.5,CONC,skip='back')
+    """Stepped apartment lodge with larch loggias and an exposed concrete frame."""
+    b=B()
+    g=np.random.default_rng(38)
+    first,storey=2.924,2.822
+    front,back=5.946,-5.868
+    wing=first+4*storey
+    concrete=(.827,.865,.896)
+    wood=(.83,.77,.71)
+    def light(door=False):
+        lit=g.random()<.258
+        return (DLIT if lit else DDARK) if door else (WLIT if lit else WDARK)
+
+    for x0,x1,count in [(-12,-4,4),(-4,4,5),(4,12,4)]:
+        height=first+count*storey
+        center=count==5
+        for sign in (-1,1):
+            terrace=sign>0 or center
+            z=front if sign>0 else back
+            w=Facade(b,(x0 if sign>0 else x1,z),(x1 if sign>0 else x0,z),d)
+            w.rect(0,w.L,-5.7,first,0,STONE)
+            w.rect(0,w.L,first,height,0,PL if terrace else CONC,wood if terrace else concrete)
+            bay=w.L/3
+            depth=1.55 if center else 1.389
+            for i in range(3):
+                x=(i+.5)*bay
+                if sign>0:
+                    tile=(DDARK,DLIT,DDARK)[i] if center else (WDARK,SHOP,WDARK)[i]
+                    if tile==WDARK:w.bay(x,.724,1.70,1.584,tile)
+                    else:w.bay(x,.067,2.08,2.37,tile)
+                else:w.bay(x,.886,1.338,1.284,WDARK)
+            for level in range(count):
+                y=first+level*storey
                 for i in range(3):
-                    a_,c_=w.L*i/3,w.L*(i+1)/3; w.bar(a_+.12,c_-.12,y,y+.92,1.38,1.48,LIGHTW if (i+int(y))%2 else PL,skip=''); w.bar(a_+.1,c_-.1,y+.92,y+1.05,1.33,1.52,SNOW,skip='bottom')
-            for i in range(4): x=w.L*i/3; w.bar(max(x-.13,0),min(x+.13,w.L),-1.2,H,0,1.55,CONC,(.92,.92,.92))
-            if k=='f' and not d:
-                for i in range(3): w.opening(w.L*(i+.5)/3,-.6,2.2,2.4,SHOP)
-        roofcap(b,[(x0-.25,Z+1.75),(x1+.25,Z+1.75),(x1+.25,-Z-1.75),(x0-.25,-Z-1.75)],H,.62,d,x0)
-        b.box(((x0+x1)/2,H+1.2,-1),(1.4,1.2,1.2),CONC,skip='bottom'); roofcap(b,[((x0+x1)/2-1.6,.4),((x0+x1)/2+1.6,.4),((x0+x1)/2+1.6,-2.4),((x0+x1)/2-1.6,-2.4)],H+2.4,.4,d,x0+3)
+                    x=(i+.5)*bay
+                    if terrace:w.bay(x,y+.075,2.102,2.26,light(True))
+                    else:w.bay(x,y+.769,1.65,1.398,light())
+                if terrace:loggia(w,y,depth,center)
+                elif not d:w.bar(0,w.L,y-.11,y+.014,0,.136,BEAM)
+            if terrace:
+                for x in (.064,w.L-.064):
+                    w.bar(x-.064,x+.064,-1.7,height-.089,0,depth+.021,CONC,concrete,skip='back top bottom')
+                # The timber fins screen neighbouring terraces.
+                for x in (bay,w.L-bay):
+                    if d:w.rect(x-.069,x+.069,first,height-.089,.51,BEAM)
+                    else:w.bar(x-.061,x+.061,first,height-.089,0,.82,PL,skip='back top bottom')
+            if sign>0 and not center:w.terrace()
+            if center and sign>0:
+                w.steps(.175,w.L-.175,1.584)
+                roofcap(b,x0+.125,x1-.125,front+.916,front+2.546,first-.04,.284,d,3)
+                if not d:
+                    for side in (-1,1):
+                        x=w.L/2+side*2.88
+                        w.bar(x-.082,x+.082,-1.64,1.52,2.03,2.19,METAL,skip='top bottom')
+                        for slope in (-1,1):brace(b,w.p(x,1.39,2.11),w.p(x+.587*slope,first-.39,2.11),.072,METAL)
+                        lantern(w,w.L/2+side*1.372,2.242)
+            if not terrace and not d:
+                for x in (.249,bay,2*bay,w.L-.249):
+                    brace(b,w.p(x,height-1.071,.058),w.p(x,height-.38,1.24),.106)
+        roofcap(b,x0-.237,x1+.237,-7.568,7.757,height,.639,d,x0)
+
+    # End walls and the stairwell rising above the two lower roofs.
+    middle=wing+storey
+    for side in (-1,1):
+        a,end=(front,back) if side>0 else (back,front)
+        w=Facade(b,(side*12,a),(side*12,end),d)
+        w.rect(0,w.L,-5.7,first,0,STONE)
+        w.rect(0,w.L,first,wing,0,CONC,concrete)
+        w.bar(4.198,7.616,-1.32,wing-.25,0,.117,PL,wood)
+        strip=Facade(b,w.p(4.198,0,.117)[[0,2]],w.p(7.616,0,.117)[[0,2]],d)
+        for i in range(4):
+            y=first+i*storey
+            strip.bay(strip.L/2,y+.051,1.542,1.534,light())
+            for x in (2.18,w.L-2.18):w.bay(x,y+.778,1.83,1.489,light())
+        for x in (2.18,w.L-2.18):w.bay(x,.948,1.39,1.18,WDARK)
+        if not d:
+            for x in (4.208,7.606):w.bar(x-.067,x+.067,-1.36,wing-.34,.11,.21,METAL)
+        attic=Facade(b,(side*4,a),(side*4,end),d)
+        attic.rect(0,attic.L,wing,middle,0,PL)
+        for x in (2.31,5.91,9.52):attic.bay(x,wing+1.013,1.387,1.038,WDARK)
+
+    # A low stair enclosure and a pair of flues on the sheltered roof.
+    b.box((-.25,middle+1.06,-1.28),(2.02,1.091,1.61),PL,skip='bottom top')
+    roofcap(b,-2.54,2.04,-3.16,.627,middle+2.227,.483,d,9)
+    if not d:
+        for i in range(5):b.box((.10,middle+1.021+.153*i,.382),(.97,.053,.138),METAL,skip='back')
+    for x in (-8.85,-7.829):chimney(b,x,wing+.54,-3.794,1.04,.299)
     return b
-def roofcap(b,ring,y,snow,d=0,seed=0):
-    """Timber fascia and a domed snow cap on any convex outline."""
-    r=np.array(ring,float); c=r.mean(0); n=len(r); P=[]
-    for i in range(n):
-        m=1 if d else max(1,int(np.linalg.norm(r[(i+1)%n]-r[i])/1.2)); P+=[r[i]+(r[(i+1)%n]-r[i])*k/m for k in range(m)]
-    P=np.array(P); P=np.vstack([P,P[:1]])
-    for i in range(n): a,e=r[i],r[(i+1)%n]; w=Wall(b,a,e,d); w.rect(0,w.L,y-.35,y+.05,0,BEAM); 
-    b.poly([(p[0],y-.35,p[1]) for p in r[::-1]],[(0,0),(1,0),(1,1),(0,1)][:n] if n==4 else [(.5+.5*math.cos(i),.5+.5*math.sin(i)) for i in range(n)],PL,DARK)
-    rows=[]; sz=np.abs(P-c).max()
-    for k,h in((1.0,-.02),(1+.10/sz,.35),(1+.02/sz,.78),(1-.45/sz,1.0),(.55,1.12),(.02,1.18)): rows.append([(c[0]+(p[0]-c[0])*k,y+snow*h*(1+(.22*float(vnoise(np.array([p[0]*.5,p[1]*.5,seed*1.]))) if h>0 else 0)),c[1]+(p[1]-c[1])*k) for p in P])
-    b.slab(rows[::-1])
+
+def roofcap(b,x0,x1,z0,z1,y,snow,d,seed):
+    """Continuous snow on a rectangular terrace roof with a rolled edge."""
+    b.box(((x0+x1)/2,y-.15,(z0+z1)/2),((x1-x0)/2,.20,(z1-z0)/2),BEAM,skip='top bottom')
+    b.rect((x0,y-.35,z0),(x1-x0,0,0),(0,0,z1-z0),PL,DARK,fit=True)
+    def axis(a,end):
+        span=end-a
+        lip=min(.104,span*.061)
+        edge=[(.015,-.03),(-lip,.61)] if d else [(.015,-.03),(-lip,.39),(-lip*.57,.817)]
+        count=1 if d else max(1,round(span/1.49))
+        return ([(a+x,h) for x,h in edge]+
+                [(v,1.089) for v in np.linspace(a+.385,end-.385,count+1)]+
+                [(end-x,h) for x,h in edge[::-1]])
+    rows=[]
+    for x,hx in axis(x0,x1):
+        row=[]
+        for z,hz in axis(z0,z1):
+            drift=float(vnoise(np.array([x*.46,z*.43,seed*1.])))
+            row.append((x,y+snow*min(hx,hz)*(1+.173*drift),z))
+        rows.append(row)
+    b.slab(rows)
+
 def footprint(b,ring,ground,height,seed=0,detail=0):
     """The façade kit on a mapped outline: this is what footprintGeometry() would become in the game."""
     r=np.array(ring,float); 
