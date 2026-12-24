@@ -193,45 +193,77 @@ function skin(rig,bones,board,state){
   }
 }
 
-// Extract just the legs and equipment, or one glove and pole, using their
-// original bone weights. Share vertices and UVs with the full Blender model.
+// Extract first-person pieces using their original Blender bone weights.
 const firstPerson={};
 function limbs(kind,geometry,joints,partName){
   const key=kind+partName;
   if(firstPerson[key])return firstPerson[key];
   const {skinIndex,skinWeight,position}=geometry.attributes;
-  const keep=new Uint8Array(position.count),board=kind==='rider_board';
+  const keep=new Uint8Array(position.count),board=kind==='rider_board',sleeve=partName.startsWith('fore');
   for(let v=0;v<keep.length;v++){
     let weight=0;
     for(let i=4*v;i<4*v+4;i++){
       const joint=joints[skinIndex.array[i]];
       const visible=partName==='legs'?/^(gear|shin|thigh)/.test(joint)||board&&joint.startsWith('pole'):
-        joint==='hand'+partName||!board&&joint==='pole'+partName;
+        sleeve?joint===partName:joint==='hand'+partName||!board&&joint==='pole'+partName;
       if(visible)weight+=skinWeight.array[i];
     }
-    keep[v]=weight>.015;
+    keep[v]=weight>(sleeve?.16:.015);
   }
   const part=new T.BufferGeometry(), indices=[], {array}=geometry.index;
   Object.assign(part.attributes,geometry.attributes);
-  const g=geometry.groups[1]; // everything except the jacket
+  const g=geometry.groups[sleeve?0:1];
   for(let i=g.start;i<g.start+g.count;i+=3){
     if(keep[array[i]]&&keep[array[i+1]]&&keep[array[i+2]])indices.push(array[i],array[i+1],array[i+2]);
   }
   part.setIndex(indices);
+  if(sleeve){
+    // Fit the sculpted folds and original fabric UVs into the helmet rig's
+    // wrist-to-elbow span. The first 13.5 cm are covered by the glove.
+    const {hand,elbow}=rest[partName.at(-1)];
+    const axis=a.subVectors(elbow,hand), length=axis.length();
+    const align=q.setFromUnitVectors(axis.normalize(),b.set(0,1,0));
+    const cloth=part.toNonIndexed();
+    cloth.deleteAttribute('skinIndex');
+    cloth.deleteAttribute('skinWeight');
+    cloth.translate(-hand.x,-hand.y,-hand.z).applyQuaternion(align);
+    cloth.translate(0,-.135,0).scale(1,1/(length-.135),1);
+    // The exported sleeve is bent around the elbow. Ease that bend out
+    // before stretching it and tuck the cut edge into the upper arm.
+    const p=cloth.attributes.position;
+    for(let i=0;i<p.count;i++){
+      const y=p.getY(i), roll=T.MathUtils.smoothstep(y,-.05,1);
+      const x=p.getX(i)-(partName==='foreL'?1:-1)*.014*roll;
+      const z=p.getZ(i)-.039*roll;
+      const r=Math.hypot(x,z);
+      const radius=.068+.024*roll+.25*(r-.06-.022*roll);
+      const cuff=T.MathUtils.smoothstep(y,-.11,.04);
+      const scale=radius*cuff*(1-T.MathUtils.smoothstep(y,.79,1.13))/Math.max(.01,r);
+      p.setXYZ(i,x*scale,Math.max(-.11,y),z*scale);
+    }
+    cloth.userData.kit=true;
+    return firstPerson[key]=cloth;
+  }
   part.userData.kit=true;
   return firstPerson[key]=part;
 }
 
 // Rigid grips share the Blender mesh's vertices and UVs.
 // The wrist is the local pivot, so the fingers stay wrapped around the pole.
-export function forearms(board){
+export function forearms(board,weather){
   const kind=board?'rider_board':'rider_ski';
   const arms=new T.Group();
   for(const s of sides){
     const geometry=limbs(kind,kit.meshes[kind].geometry,kit.joints[kind],s);
-    const arm=new T.Group(),mesh=new T.Mesh(geometry,kit.materials[kind]);
+    const glove=kit.materials[kind];
+    const arm=new T.Group(),mesh=new T.Mesh(geometry,weather?coatedMaterial(glove,weather):glove);
     mesh.position.copy(rest[s].hand).negate();
     arm.wrist=rest[s].elbow.clone().sub(rest[s].hand).normalize();
+    arm.sleeve=color=>{
+      const cloth=limbs(kind,kit.meshes[kind].geometry,kit.joints[kind],'fore'+s);
+      const shell=jacketMaterial(kind,color);
+      return new T.Mesh(cloth,weather?coatedMaterial(shell,weather):shell);
+    };
     mesh.receiveShadow=true;
     arm.add(mesh);
     arms.add(arm);

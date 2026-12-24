@@ -678,14 +678,9 @@ export function jacketSleeves(group,jacket){
   const wrist=new THREE.Vector3(),elbow=new THREE.Vector3();
   for(const [i,arm] of group.children.slice().entries()){
     const side=i?1:-1,shoulder=new THREE.Vector3(.2*side,-.26,.24);
-    const fore=part(group,material,loft=>loft([
-      [-.035,.059,.059,ink],[0,.068,.068,navy],[.055,.069,.069,slate],
-      [.069,.07,.07,ink],[.13,.073,.073,fold],[.155,.082,.084,shell],
-      [.23,.084,.085,shell],[.285,.081,.082,fold],[.314,.086,.084,shell],
-      [.34,.084,.086,shell],[.5,.088,.091,shell],[.68,.088,.09,fold],
-      [.70,.094,.093,shell],[.82,.095,.096,shell],[.89,.089,.092,fold],
-      [.93,.097,.097,shell],[1,.09,.088,shell],[1.13,.06,.062,shell]
-    ],24));
+    const fore=arm.sleeve(jacket);
+    group.add(fore);
+    const bind=new THREE.Quaternion().setFromUnitVectors(up,arm.wrist);
     const upper=part(group,material,loft=>loft([
       [-.10,.07,.07,shell],[0,.091,.092,shell],[.12,.094,.097,fold],
       [.16,.101,.1,shell],[.6,.105,.106,shell],[1,.094,.097,shell]
@@ -698,6 +693,7 @@ export function jacketSleeves(group,jacket){
       elbow.copy(wrist).multiplyScalar(.37+(reach-.37)*grip).add(arm.position);
       wrist.multiplyScalar(.135).add(arm.position);
       span(fore,wrist,elbow);
+      fore.quaternion.multiplyQuaternions(arm.quaternion,bind);
       span(upper,elbow,shoulder);
     };
   }

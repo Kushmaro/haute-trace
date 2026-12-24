@@ -423,7 +423,7 @@ export class View {
     }
     this.rider=createRider(board,look.jacket,look,this.weather);
     if(kit.ready){
-      this.arms=forearms(board);
+      this.arms=forearms(board,this.weather);
       jacketSleeves(this.arms,look.jacket);
       this.arms.visible=false;
       this.scene.add(this.arms);

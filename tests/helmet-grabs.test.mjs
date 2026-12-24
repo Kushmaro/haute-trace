@@ -50,6 +50,28 @@ const onScreen=(arm,camera)=>{
   assert.ok(Math.max(Math.abs(p.x),Math.abs(p.y),Math.abs(p.z))<1,JSON.stringify(p));
 };
 
+test('the first-person sleeve keeps the sculpted cuff and jacket UVs for both sports',()=>{
+  for(const board of [false,true]){
+    const {arms,frame}=setup(board);
+    frame({grabDir:'up',grip:1,air:1.2});
+    for(const i of [2,4]){
+      const {geometry,material}=arms.children[i];
+      const {position:p,normal,uv}=geometry.attributes;
+      assert.equal(material.color.getHex(),0x33ccee);
+      assert.ok(p.count>600&&uv.count===p.count&&normal.count===p.count);
+      assert.ok(uv.array.every(v=>Number.isFinite(v)&&v>=0&&v<=1));
+      let cuff=false,elbow=false;
+      for(let j=0;j<p.count;j++){
+        const radius=Math.hypot(p.getX(j),p.getZ(j));
+        assert.ok(radius<.12);
+        if(p.getY(j)<.04&&radius>.05)cuff=true;
+        if(p.getY(j)>.9&&radius>.04)elbow=true;
+      }
+      assert.ok(cuff&&elbow);
+    }
+  }
+});
+
 test('helmet gloves follow all eight board holds through switch, mirror, spin and tweaks',()=>{
   const {arms,frame,limbs}=setup();
   for(const grabDir of Object.keys(moves))for(const stance of [0,1])for(const goofy of [false,true]){
