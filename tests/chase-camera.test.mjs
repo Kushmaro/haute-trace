@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Group, PerspectiveCamera, Vector3, Vector4 } from '../dist/vendor/three.module.js';
-import { View } from '../dist/view.js';
+import { View, orientRider } from '../dist/view.js';
 import { FreeRide } from '../dist/resort.js';
+import { createRider } from '../dist/rider.js';
 
 // Exercise the real follow rig, including projection, without a WebGL context.
 function scene({aspect=1.6,reduced=false,ground=()=>2200}={}){
@@ -26,6 +27,21 @@ function scene({aspect=1.6,reduced=false,ground=()=>2200}={}){
   return {run,camera,draw,view};
 }
 
+test('frontflips dive down the line and corks tip to the same side in switch',()=>{
+  const pivot=new Group();
+  for(const yaw of [-1.4,0,.84])for(const direction of [-1,1]){
+    const attitude=(switchStance,flip,cork)=>{
+      orientRider(pivot,{yaw,switchStance,air:2,spin:0,flip,cork},0,0);
+      return new Vector3(0,1,0).applyQuaternion(pivot.quaternion);
+    };
+    const normal=attitude(false,direction*.25,0),reverse=attitude(true,direction*.25,0);
+    const travel=new Vector3(Math.sin(yaw),0,-Math.cos(yaw));
+    assert.ok(travel.dot(normal)*direction<-.99&&normal.distanceTo(reverse)<.001);
+    const tilt=direction*1.1;
+    assert.ok(attitude(false,0,tilt).distanceTo(attitude(true,0,tilt))<.001);
+  }
+});
+
 test('branch clearance follows the airborne rider and switches off inside the helmet',()=>{
   const {run,view,camera,draw}=scene({ground:(x,z)=>2650+.33*z});
   const target=new Vector4();
@@ -41,18 +57,37 @@ test('branch clearance follows the airborne rider and switches off inside the he
   assert.equal(target.w,0);
 });
 
-function drift(){
-  const {run,view}=scene();
-  const mountain=Object.assign(()=>{},{driftAt:()=>.4,snowTopAt:()=>2200.48,shadeAt:()=>0});
+function drift(grade=0){
+  const {run,view}=scene({ground:(x,z)=>2200+grade*z});
+  const mountain=Object.assign(()=>{},{driftAt:()=>.4,snowTopAt:(x,z)=>2200.48+grade*z,shadeAt:()=>0});
   Object.assign(view,{mountain, weather:{coating:{},sunlit:{}}, lightOffset:new Vector3(-64,34,-32),
-    pass:{adaptLight(){}}, pivot:new Group(), pose(){}, drawCrew(){},drawGate(){},spray(){},aimSun(){},follow(){}});
+    pass:{adaptLight(){}}, pivot:new Group(), rider:createRider(true), drawCrew(){},drawGate(){},spray(){},aimSun(){},follow(){}});
+  view.pivot.add(view.rider.group);
   const draw=air=>{
     run.air=air;
     view.drawFree(run,1/60,0);
     return view.pivot.position.y;
   };
-  return {run,draw};
+  return {run,draw,rider:view.rider};
 }
+
+test('a steep landing brings the deck under the body before the last airborne frame',()=>{
+  for(const grade of [-.35,.27,.54]){
+    const {run,draw,rider}=drift(grade);
+    run.spot=1;
+    const deck=rider.equipment[0];
+    let prev;
+    for(let i=14;i>=0;i--){
+      const height=i*.11;
+      draw(height);
+      const point=deck.getWorldPosition(new Vector3());
+      point.y-=height;
+      if(prev)assert.ok(prev.distanceTo(point)<.12);
+      if(i===0)assert.ok(Math.abs(point.z)<.01);
+      prev=point;
+    }
+  }
+});
 
 test('crossing the painted piste boundary neither drops the deck nor kicks it upwards',()=>{
   const {run,draw}=drift();

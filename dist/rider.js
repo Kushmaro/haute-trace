@@ -393,6 +393,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     const trick = trickDir ? fold*(1-grab)*THREE.MathUtils.smoothstep(turnLeft,0,.44) : 0;
     const spin = trickDir?.includes('left') ? -trick : trickDir?.includes('right') ? trick : 0;
     const flip = trickDir?.includes('up') ? -trick : trickDir?.includes('down') ? trick : 0;
+    const rollPhase=Math.abs(inversions)%1;
     const key = boardGrabs[grabDir] ? grabDir : 'right';
     const side = key.includes('left') ? -1 : key.includes('right') ? 1 : 0;
     const end = key.includes('up') ? -1 : key.includes('down') ? 1 : 0;
@@ -432,6 +433,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
       layer(action,clips.rail,railPhase,Math.max(grind,follow)*(1-grab)*(1-crash));
       if(!reduced&&butter)layer(action,clips.balance,time%2.25/2.25,butter*(.55+.45*Math.abs(balance)));
       if(takeoff&&drive)layer(action,clips.extend,airTime/.32,(1-grab)*(1-spot)*(1-charge));
+      if(rollPhase)layer(action,inversions<0?clips.frontRoll:clips.backRoll,rollPhase,jump*(1-grab)*(1-spot));
       if(!reduced&&airTime>.24)layer(action,clips.float,(airTime-.24)/1.2,fold*(1-grab));
       if(!reduced&&grab&&airTime>.22)layer(action,clips.hold,(airTime-.22)/1.36,fold*grab);
     }
@@ -468,7 +470,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
       + bankChest - .08*leadIn - hinge - .14*edge*bankIn;
     const forwardBend=mix(.14+(board?.5:.72)*tuckIn+.16*glide+.33*load+.15*landing+.08*weight-.10*rebound,
       .09+.13*tuckIn+.07*glide+.19*load+.07*landing+.04*weight-.065*rebound,ridePose);
-    const pitch = mix(nose*(-forwardBend+.15*extend-.17*fold) + flip*.20 - .16*climb - .12*trudge - .1*skate
+    const pitch = mix(nose*(-forwardBend+.15*extend-.17*fold) + lead*flip*.20 - .16*climb - .12*trudge - .1*skate
       - .20*press + .29*along,
       board ? chest[0] : end<0 ? -.51 : end>0 ? .15 : -.46,grab)+nod*lead;
     // Skating, the body rides over the gliding ski while the other pushes out.
@@ -509,10 +511,14 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
       // Pop from the loaded foot, then level out as the knees draw up.
       const pitch=pressAngle+(popFoot?-.28*popFoot:.16)*extend;
       const pivot=slip===undefined?-.45*brake:0;
-      snowboard.rotation.set(mix(.12*fold+pitch-.13*flip,tip,grab),
+      // Draw the rear knee in first on a frontflip, then reach for the
+      // landing with that foot. The motion reverses on a backflip.
+      const scissor=inversions?.30*Math.sin(inversions*2*Math.PI)*jump*(1-spot):-.13*flip;
+      snowboard.rotation.set(mix(pitch+lead*(.12*fold+scissor),tip,grab),
         mix(pivot+.34*spin*mirror,twist,grab)+tweakYaw,bank,'YXZ');
       const floor=Math.max(0,(.64-.15*butter-.155*grind)*Math.abs(Math.sin(pitch))-air);
-      snowboard.position.set(0,.14*Math.abs(Math.sin(bank))+.13*fold+floor,pivotOffset);
+      const tuckUp=.074*Math.sin(Math.PI*rollPhase)**2*fold;
+      snowboard.position.set(0,.14*Math.abs(Math.sin(bank))+.13*fold+tuckUp+floor,pivotOffset);
       if(grab)snowboard.position.lerp(target,grab);
       // The leading edge bites before the tail. Release the loaded end of
       // an ollie first and damp the tip oscillation faster than the knees.

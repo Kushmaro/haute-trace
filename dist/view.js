@@ -24,14 +24,42 @@ const tau=2*Math.PI;
 const aerialLift=type=>/chair|gondola|cable_car|mixed_lift/.test(type||'');
 const ease=(a,b,speed,dt)=>a+(b-a)*(1-Math.exp(-speed*dt));
 
+const flightWeight=air=>T.MathUtils.smoothstep(air,0,1.85);
+
 // Spin around the local slope normal. This keeps both edges on the snow
 // in switch and across a sloping box, even on a steep fall line.
-function orientRider(pivot,s,pitch,roll){
-  const rise=Math.min(1,s.air*2);
-  pivot.rotation.set(pitch*(1-rise*.7),-s.yaw,roll*(1-rise),'YXZ');
-  pivot.rotateY(-tau*(s.spin+(s.butterSpin||0)+(s.catchTurn||0)+(s.switchStance?.5:0)+(s.slide||0)*.25));
+export function orientRider(pivot,s,pitch,roll,ground){
+  const rise=flightWeight(s.air);
+  pivot.rotation.set(pitch*(1-rise),-s.yaw,roll*(1-rise),'YXZ');
+  if(ground!==undefined){
+    // At touchdown the pivot is 83 cm up the slope normal. Ease towards
+    // that point before contact instead of jumping downhill in one frame.
+    pivot.position.set(s.x,ground+s.air+.86*rise,s.z);
+    pivot.translateY(.83*(1-rise));
+  }
+  pivot.rotateY(-tau*(s.spin+(s.butterSpin||0)+(s.catchTurn||0)+(s.slide||0)*.25));
   pivot.rotateX(s.flip*tau);
   pivot.rotateZ(s.cork||0);
+  // Change the leading foot inside the flip. Rotating that foot first
+  // would turn a frontflip into a backflip when riding switch.
+  if(s.switchStance)pivot.rotateY(Math.PI);
+}
+
+// Estimate the centre of mass from the posed joints so the knees can pull
+// the board towards the jacket without making the head orbit the boots.
+// Lump 65% of the weight 28 cm above the hips and the rest at the joints.
+const mass=new T.Vector3(),shovel=new T.Vector3();
+export function centerFlight({group,rig},air){
+  group.position.set(0,-.83,0);
+  if(!air)return;
+  const {torso,limbs}=rig;
+  mass.set(0,.28,0).applyQuaternion(torso.quaternion).add(torso.position).multiplyScalar(.65);
+  for(const {sleeve,glove,thigh,shin} of limbs){
+    mass.addScaledVector(sleeve.position,.025).addScaledVector(glove.position,.015);
+    mass.addScaledVector(thigh.position,.065).addScaledVector(shin.position,.07);
+  }
+  // Give control back to the base of the deck near either snow contact.
+  group.position.lerp(mass.multiply(group.scale).negate(),flightWeight(air));
 }
 
 function freestylePose(s){
@@ -524,18 +552,14 @@ export class View {
         const fx=Math.sin(s.yaw), fz=-Math.cos(s.yaw);
         const pitch=atan((h(x+fx*3,z+fz*3)-h(x-fx*3,z-fz*3))/6);
         const roll=atan((h(x-fz*3,z+fx*3)-h(x+fz*3,z-fx*3))/6*Math.cos(pitch));
-        pivot.position.set(x,y+s.air+.82,z);
-        orientRider(pivot,s,pitch,s.grind>.1?0:roll);
         // Friends sink into deep powder like you do (not the groomed edge berm), less when fast.
-        if(!s.air){
-          const bank=this.mountain.driftAt(x,z);
-          pivot.position.y=y+bank-immersion(bank,s.speed||0,o.board&&s.boardType);
-          pivot.translateY(.83);
-        }
+        const bank=s.air?0:this.mountain.driftAt(x,z);
+        orientRider(pivot,s,pitch,s.grind>.1?0:roll,y+bank-immersion(bank,s.speed||0,o.board&&s.boardType));
         rider.pose({...freestylePose(s),time:run.time,turn:s.edge,tuck:s.tuck,brake:s.brake,air:s.air,grab:s.grip,bank:roll,slip:s.yaw-s.heading,
           grabDir:s.gd,trickDir:s.td,crash:Math.min(1,s.crash*3),speed:s.speed,
           gait:s.ga,stride:s.stride,cadence:run.time*2*Math.PI*(s.ga==='walk'?1.1:o.board?1.5:1.25)});
       }
+      if(o.board)centerFlight(rider,s.l<0?s.air:0);
       const distance=Math.hypot(x-eye.x,z-eye.z);
       pivot.visible=body && distance<1800;
       rider.lod(distance);
@@ -619,8 +643,9 @@ export class View {
     const cut=this.mountain.wear?.relief.update(run)||0;
     const depth=Math.max(run.sink,cut);
     let y=base;
-    if((run.powder||run.sink>.001)&&!ride&&!run.rail){
+    if(air<1.15&&!ride&&!run.rail){
       // Bridge the visual drift and the physics surface at both ends of a jump.
+      // The bank can extend inside a mapped piste boundary.
       const deck=top-depth;
       y=T.MathUtils.lerp(deck,base,T.MathUtils.smoothstep(air,0,1.15));
     }
@@ -646,17 +671,25 @@ export class View {
       y=Math.max(top,Math.min(top+.072,Math.max(touch(along),touch(-along))))-depth;
     }
     pivot.visible=!ride;
-    pivot.position.set(x,y+air+.87,z);
-    orientRider(pivot,run,pitch,roll);
-    if(!air){
-      // The Blender deck base is 6 mm above the rig origin. Let its low
-      // edge bite under load, keeping the soft contact shadow on top.
-      const bite=run.board&&!park&&!run.rail?.014+.015*load*(1-.72*(run.snow?.firm||0)):0;
-      pivot.position.y=y+.012-bite;
-      pivot.translateY(.83);
-      if(this.contact.position)this.contact.position.y=bite;
-    }
+    // The Blender deck base is 6 mm above the rig origin. Let its low
+    // edge bite under load, keeping the soft contact shadow on top.
+    const bite=!air&&run.board&&!park&&!run.rail?.014+.015*load*(1-.72*(run.snow?.firm||0)):0;
+    orientRider(pivot,run,pitch,roll,y+.012-bite);
+    if(this.contact.position)this.contact.position.y=bite;
     this.pose(run,mode);
+    if(run.board)centerFlight(this.rider,run.hop?0:air);
+    if(run.board&&air>0&&air<1.4&&run.piste?.features){
+      // On a slow spin between adjacent kickers the centre can clear the
+      // lip while one shovel still overlaps its neighbour's shoulder.
+      const deck=this.rider.equipment[0];
+      deck.updateWorldMatrix(true,false);
+      let lift=0;
+      for(const end of [-.59,.59]){
+        const p=shovel.set(0,.01,end).applyMatrix4(deck.matrixWorld);
+        lift=Math.max(lift,h(p.x,p.z)-p.y);
+      }
+      pivot.position.y+=Math.min(.10,lift);
+    }
     if(run.riders.length && !this.traffic)this.traffic=createTraffic(c,this.scene);
     this.traffic?.(run);
     this.drawCrew(run,this.others);

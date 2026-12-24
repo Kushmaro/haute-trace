@@ -5,6 +5,7 @@ import { RiderMotion, moves } from '../dist/freestyle.js';
 import { createRider } from '../dist/rider.js';
 import { deckPoint } from '../dist/body.js';
 import { FreeRide } from '../dist/resort.js';
+import { orientRider } from '../dist/view.js';
 
 const forward=o=>new Vector3(0,0,-1).transformDirection(o.matrixWorld);
 
@@ -155,6 +156,23 @@ test('the shoulders follow a fast edge change without snapping with the deck',()
     }
     assert.ok(Math.abs(edge-body)<=3);
     assert.ok(run.inclination>1);
+  }
+});
+
+test('frontflips lead with the shovel, then the rider sees the landing before the board levels',()=>{
+  const {group,rig,pose,equipment:[deck]}=createRider(true);
+  for(const switchStance of [0,1])for(const goofy of [false,true]){
+    const state={speed:16,air:3,trickDir:'up',rotations:1,goofy,switchStance};
+    pose({...state,airTime:.45,flip:-.23});
+    group.rotation.set(0,Math.PI*switchStance,0);
+    group.updateMatrixWorld(true);
+    const nose=new Vector3(0,0,switchStance?1:-1).transformDirection(deck.matrixWorld);
+    assert.ok(nose.y<-.12);
+    pose({...state,airTime:1.28,flip:-.91});
+    orientRider(group,{...state,yaw:0,spin:0,flip:-.91},0,0);
+    group.updateMatrixWorld(true);
+    const gaze=forward(rig.head);
+    assert.ok(gaze.y<-.05&&gaze.z<-.83);
   }
 });
 

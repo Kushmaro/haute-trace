@@ -8,6 +8,7 @@ import { forearms } from '../dist/body.js';
 import { moves } from '../dist/freestyle.js';
 import { helmetEye, poseArms, setEye } from '../dist/helmet.js';
 import { lens, paceAt } from '../dist/speed.js';
+import { centerFlight } from '../dist/view.js';
 
 for(const name of ['rider_board','rider_ski']){
   const file=readFileSync(new URL('../dist/models/'+name+'.glb',import.meta.url));
@@ -32,6 +33,7 @@ function setup(board=true){
     pivot.rotation.set(-.102,-heading,0,'YXZ');
     pivot.rotateY(-Math.PI*(stance+2*spin));
     rider.pose({...run,turn:run.edge,helmet:true,grab:grip,switchStance:stance});
+    if(board)centerFlight(rider,air);
     const {rise,fov}=lens(1,reduced?0:paceAt(speed),aspect<.87);
     const eye=helmetEye(run,ground,heading,-.34,rise,reduced);
     const camera=new PerspectiveCamera(fov,aspect,.08,14000);

@@ -74,6 +74,31 @@ clips = {
         (16,   0, 2,  1, 1,-2, -7, 2, -1, 8, 0,  6,-9,-3),
         (20,   3, 1,  3, 4,-4, -6, 1, -4, 4,-3,  8,-4,-7),
     ],
+    # One cycle per inversion. The shoulders start the dive, knees draw
+    # in, then the chin comes over the chest ahead of the feet. Keep a
+    # free trailing hand for balance when the board flattens out.
+    'frontRoll': [
+        neutral,
+        (2,    2,-5,  -8,-4, 3,  -7,-5, -12, -9,-8,  14,12,10),
+        (5,    4,-6,  -7,-5, 1, -10,-8,  -8,-14,-2,  12, 4,-5),
+        (9,    6,-3,  -2,-3,-5, -12,-6,  -3, -9, 3,   4,-7,-4),
+        (12,   5, 2,   4, 3,-4, -19, 3,  -1, -7, 0,   3,-5, 2),
+        (15,   4, 6,  -2, 8, 3, -34, 8,  -7,-15,-5,  11, 6,11),
+        (18,   1, 3,  -5, 4, 2, -39, 3, -12,-18,-7,  18,17, 7),
+        (20,   0, 0,   0, 0, 0,   0, 0,   0,  0, 0,   0, 0, 0),
+    ],
+    # A backflip opens through the hips. Look over the trailing shoulder
+    # before bringing the feet back into sight underneath the rider.
+    'backRoll': [
+        neutral,
+        (2,    1, 4,  12, 3,-4,   8, 7,  -6,14,-4,  15,21, 6),
+        (5,    3, 5,   7, 6,-2,  13, 9, -12,11, 4,   9, 9, 2),
+        (9,    6, 1,  -6, 1, 2,   8, 5,  -2,-9,-5,   5,-9,-4),
+        (12,   5,-4,  -8,-5, 4,  14,-4,  -4,-6,-2,   4,-3, 3),
+        (15,   3,-4,   3,-8, 5,  16,-8, -15, 8, 5,   8,-7, 4),
+        (18,   1, 1,   5,-3, 2,   7,-3, -11, 4,-3,  16,13, 7),
+        (20,   0, 0,   0, 0, 0,   0, 0,   0, 0, 0,   0, 0, 0),
+    ],
     # Hold the grab with one hand. The other sweeps across the direction
     # of rotation, then drops as the eyes pick out the landing. The first
     # seven channels never move the pelvis or torso off the held edge.
