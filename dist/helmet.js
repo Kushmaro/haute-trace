@@ -38,16 +38,22 @@ export function helmetEye(run,y,yaw,grade,rise,reduced,lookPitch=0,deckPitch=gra
     aim+=(clamp(angle,-.3,.29)-aim)*(1-speed/2)*Math.max(0,cos(yaw-spot.yaw));
   }
   const lead=reduced?0:.062*edge+.092*arc*moving+.055*run.balance-.06*run.wind;
-  return {x,y:eyeY,z,yaw:yaw+lead,pitch:aim};
+  // Glance down at a sustained hold and lift the gaze as the legs open
+  // to spot the landing. Leave the eye level through flips and off-axis tricks.
+  const hold=board&&!reduced&&!run.flip&&!run.cork?
+    min(run.grip||0,(run.grab??.32)/.32,air/.95,1-(run.spot||0)):0;
+  const glance=min(.115,.75+aim)*hold*hold*(3-2*hold);
+  return {x,y:eyeY,z,yaw:yaw+lead,pitch:aim,glance};
 }
 
 export function setEye(camera,eye,look,lean){
   camera.position.set(eye.x,eye.y,eye.z);
   const yaw=look?.yaw||0,pitch=look?.pitch||0;
-  camera.rotation.set(clamp(eye.pitch+pitch,-1.42,1.3),-eye.yaw-yaw,-lean*Math.cos(yaw),'YXZ');
+  const glance=(eye.glance||0)*clamp(1-Math.hypot(yaw,pitch)/.105,0,1);
+  camera.rotation.set(clamp(eye.pitch+pitch-glance,-1.42,1.3),-eye.yaw-yaw,-lean*Math.cos(yaw),'YXZ');
 }
 
-const hand=new Vector3(),elbow=new Vector3(),bend=new Quaternion();
+const hand=new Vector3(),elbow=new Vector3(),normal=new Vector3(),bend=new Quaternion();
 
 // The hands balance against the loaded edge. A glance turns only the head,
 // leaving the gloves, pole grips and deck in the direction of travel.
@@ -69,6 +75,7 @@ export function poseArms(group,run,eye,lean,aspect,reduced,rig){
     if(eye.seated){
       arm.position.set(s*.192,-.414,-.374);
       arm.rotation.set(.76,s*.27,s*.13,'YXZ');
+      arm.curl?.(0,run);
       arm.fit();
       continue;
     }
@@ -97,14 +104,20 @@ export function poseArms(group,run,eye,lean,aspect,reduced,rig){
       elbow.lerp(arm.position,.64);
       elbow.y-=.23;
       elbow.z+=.24;
+      // A low elbow can otherwise cut through the deck as a held edge
+      // rolls. Lift the forearm clear of the active topsheet.
+      limb.gear.updateWorldMatrix(true,false);
+      normal.set(0,1,0).transformDirection(limb.gear.matrixWorld).applyQuaternion(bend.copy(group.quaternion).invert());
+      elbow.sub(hand);
+      elbow.addScaledVector(normal,Math.max(0,.42*elbow.length()-elbow.dot(normal)));
       arm.position.lerp(hand,grip);
-      arm.quaternion.slerp(bend.setFromUnitVectors(arm.wrist,elbow.sub(hand).normalize()),grip);
+      arm.quaternion.slerp(bend.setFromUnitVectors(arm.wrist,elbow.normalize()),grip);
     }
     if(board){
-      // The sculpted glove starts in a pole grip. Turn its palm down as
-      // the fingers hook the edge, rolling about the sewn cuff.
+      // Roll about the sewn cuff before hooking the fingers over the edge.
       const roll=1.1+.11*s*turn-.15*trailing+.12*jump+.15*tuck;
       arm.rotateOnAxis(arm.wrist,s*(roll+(1.8-roll)*grip));
+      arm.curl(grip,run,limb?.gear);
     }
     arm.fit(grip);
   }

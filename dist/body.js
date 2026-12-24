@@ -18,7 +18,7 @@ function frame(rig,out){
     o.hip.set(.109*g,0,0).applyQuaternion(rig.pelvis).add(torso.position);
     o.shoulder.set(.218*g,.437,0).applyQuaternion(qt).add(torso.position);
     o.knee.copy(thigh.position);o.ankle.copy(shin.position);
-    o.elbow.copy(sleeve.position);o.hand.copy(glove.position);
+    o.elbow.copy(sleeve.position);o.hand.copy(glove.position);o.grip=glove.grip;
     o.gear.compose(gear.position,gear.quaternion,gear.scale);
     if(boot){boot.updateMatrix();o.boot.copy(boot.matrix);}
     if(pole)o.pole.set(0,1,0).applyQuaternion(pole.quaternion);
@@ -61,7 +61,20 @@ export function setRest(rig){
   rest.torsoInverse=rest.torso.clone().invert();
   rest.headInverse=rest.head.clone().invert();
   rest.turnInverse=rest.turn.clone().invert();
-  for(const s of sides)rest[s].gearInverse=rest[s].gear.clone().invert();
+  for(const s of sides){
+    const o=rest[s];
+    o.gearInverse=o.gear.clone().invert();
+    // The mitten axes match handframe() in the Blender generator. The
+    // skier's pole runs along the row of knuckles in the shared rest pose.
+    o.side=s==='L'?-1:1;
+    o.fore=V().subVectors(o.hand,o.elbow).normalize();
+    o.fingers=o.fore.clone().projectOnPlane(o.pole).normalize();
+    o.normal=V().crossVectors(o.pole,o.fingers);
+    o.bind=Q().setFromRotationMatrix(m.makeBasis(o.normal,o.pole,o.fingers)).invert();
+    o.normal.multiplyScalar(-o.side);
+    o.knuckle=o.hand.clone().addScaledVector(o.normal,.016).addScaledVector(o.fingers,.026);
+    o.thumb=o.hand.clone().addScaledVector(o.pole,.042).addScaledVector(o.normal,-.014).addScaledVector(o.fingers,-.008);
+  }
 }
 export const hasRest=()=>!!rest;
 
@@ -69,8 +82,8 @@ export const hasRest=()=>!!rest;
 const strapped=new T.Matrix4().makeRotationY(-Math.PI/2-.24).setPosition(0,0,.29);
 const now=blank(), k0=V(), k1=V(), axis=V();
 
-// Both Blender rigs have the same skeleton. Add two attachment points to
-// the single trunk, and use the boarder's spare pole bones for the tips.
+// Reuse the boarder's spare pole bones for the deck tips. Its mittens
+// bend independently of the sewn cuffs. Ski gloves stay on the poles.
 const mount=.40, tipWeight=z=>Math.min(1,(Math.abs(z)-mount)/.42);
 function weightRider(geometry,joints,board){
   if(geometry.userData.flex)return;
@@ -78,6 +91,9 @@ function weightRider(geometry,joints,board){
   const deck=joints.indexOf('gearL'), nose=joints.indexOf('poleL'), tail=joints.indexOf('poleR');
   const torso=joints.indexOf('torso'), pelvis=joints.indexOf('pelvis');
   const pack=joints.indexOf('pack'), hood=joints.indexOf('hood');
+  const left=joints.indexOf('handL'), right=joints.indexOf('handR');
+  const mitt=s=>[joints.indexOf('palm'+s),joints.indexOf('digits'+s),joints.indexOf('thumb'+s)];
+  const mittL=mitt('L'),mittR=mitt('R');
   const jacket=new Uint8Array(position.count),fabric=geometry.groups[0];
   for(let i=fabric.start;i<fabric.start+fabric.count;i++)jacket[geometry.index.getX(i)]=1;
   for(let i=0;i<position.count;i++){
@@ -93,6 +109,22 @@ function weightRider(geometry,joints,board){
       }
     }
     if(!board)continue;
+    const index=skinIndex.getX(i);
+    if(index===left||index===right){
+      // Softly blend from the wrist seam through the palm to the thumb
+      // web and insulated finger pouch. Share these weights in both views.
+      const o=index===left?rest.L:rest.R;
+      const [palm,digits,opposed]=index===left?mittL:mittR;
+      const p=a.fromBufferAttribute(position,i).sub(o.hand);
+      const x=p.dot(o.normal), y=p.dot(o.pole), z=p.dot(o.fingers);
+      const smooth=T.MathUtils.smoothstep;
+      const flex=smooth(p.dot(o.fore),-.075,-.014);
+      const thumb=flex*smooth(y,.016,.047)*smooth(-x,.002,.023)*(1-smooth(z,.031,.047));
+      const fingers=(flex-thumb)*smooth(z,.006,.043);
+      skinIndex.setXYZW(i,index,palm,digits,opposed);
+      skinWeight.setXYZW(i,1-flex,flex-thumb-fingers,fingers,thumb);
+      continue;
+    }
     // The exported rig has a single trunk. Split the vest from the hips,
     // feathering through the waist. The packer leaves the fourth slot free.
     const belt=1-T.MathUtils.smoothstep(position.getY(i),.99,1.30);
@@ -137,6 +169,49 @@ export function deckPoint(deck,point){
   }
 }
 
+const palm=Q(), wrist=Q(), toEdge=Q(), radial=V(), across=V(), down=V();
+function mitten(bones,s,turn,hand,grip,state,deck,shape){
+  const o=rest[s],side=o.side;
+  const touch=T.MathUtils.smoothstep(grip,.42,.98);
+  palm.copy(turn);
+  if(grip>0){
+    // Follow the tipped deck. Fingers curl below the metal edge, with the
+    // thumb on top. At the ends the wrist rolls over the upturned shovel.
+    const dir=state.grabDir||'right';
+    if(dir==='up'||dir==='down'){
+      radial.set(0,.69,dir==='up'?-1:1).transformDirection(dir==='up'?shape.nose:shape.tail);
+    }else radial.set(dir.endsWith('left')?-1:1,.09,0);
+    radial.transformDirection(deck).multiplyScalar(-side);
+    down.set(0,-1,0).transformDirection(deck).projectOnPlane(radial).normalize();
+    across.crossVectors(down,radial);
+    toEdge.setFromRotationMatrix(m.makeBasis(radial,across,down)).multiply(o.bind);
+    // Pronation rolls the whole cuff. Flexion starts at the heel of the
+    // palm, leaving the sleeve axis and the wrist's IK contact unchanged.
+    a.copy(o.fore).applyQuaternion(toEdge);
+    b.copy(o.fore).applyQuaternion(turn);
+    swing.setFromUnitVectors(b,a);
+    wrist.copy(swing).invert().multiply(toEdge);
+    // If a spin takes the edge directly behind the forearm, relax the
+    // wrist instead of snapping between opposite half-turns.
+    const roll=T.MathUtils.smoothstep(Math.abs(turn.dot(wrist)),0,.34);
+    turn.slerp(wrist,roll*T.MathUtils.smoothstep(grip,.04,.96));
+    palm.identity().slerp(swing,touch).multiply(turn);
+  }
+  about(bones['hand'+s],turn,o.hand,hand);
+  const base=bones['palm'+s],digits=bones['digits'+s],thumb=bones['thumb'+s];
+  about(base,palm,o.hand,hand);
+  // Open on approach, then cup the board on contact. A loaded crouch
+  // tightens both hands slightly. Everything is a function of this pose.
+  const load=Math.max(state.chargePose??state.charge??0,state.landing||0);
+  const curl=(-.52+.22*load-.19*Math.sin(Math.PI*grip))*(1-touch)+.13*touch;
+  about(digits,q.setFromAxisAngle(o.pole,side*curl),o.knuckle,o.knuckle);
+  digits.premultiply(base);
+  q.setFromAxisAngle(o.pole,side*(-.06+.44*touch));
+  q.premultiply(swing.setFromAxisAngle(o.normal,side*(.42-.56*touch)));
+  about(thumb,q,o.thumb,o.thumb);
+  thumb.premultiply(base);
+}
+
 function skin(rig,bones,board,state){
   const B=frame(rig,now), A=rest;
   bones.torso.multiplyMatrices(B.torso,A.torsoInverse);
@@ -160,8 +235,8 @@ function skin(rig,bones,board,state){
     if(!board){
       a.copy(o.pole).applyQuaternion(q2);
       q2.premultiply(swing.setFromUnitVectors(a,n.pole));
-    }
-    about(bones['hand'+s],q2,o.hand,n.hand);
+      about(bones['hand'+s],q2,o.hand,n.hand);
+    }else mitten(bones,s,q2,n.hand,n.grip,state,n.gear,rig.limbs[0].gear);
 
     // Turn each thigh about its own length until the knee patch faces forwards.
     aim(q,rot,o.hip,o.knee,n.hip,n.knee);
@@ -200,14 +275,15 @@ function limbs(kind,geometry,joints,partName){
   if(firstPerson[key])return firstPerson[key];
   const {skinIndex,skinWeight,position}=geometry.attributes;
   const keep=new Uint8Array(position.count),board=kind==='rider_board',sleeve=partName.startsWith('fore');
+  const visible=joints.map(joint=>{
+    if(partName==='legs')return /^(gear|shin|thigh)/.test(joint)||board&&joint.startsWith('pole');
+    if(sleeve)return joint===partName;
+    return joint==='hand'+partName||(!board?joint==='pole'+partName:
+      joint==='palm'+partName||joint==='digits'+partName||joint==='thumb'+partName);
+  });
   for(let v=0;v<keep.length;v++){
     let weight=0;
-    for(let i=4*v;i<4*v+4;i++){
-      const joint=joints[skinIndex.array[i]];
-      const visible=partName==='legs'?/^(gear|shin|thigh)/.test(joint)||board&&joint.startsWith('pole'):
-        sleeve?joint===partName:joint==='hand'+partName||!board&&joint==='pole'+partName;
-      if(visible)weight+=skinWeight.array[i];
-    }
+    for(let i=4*v;i<4*v+4;i++)if(visible[skinIndex.array[i]])weight+=skinWeight.array[i];
     keep[v]=weight>(sleeve?.16:.015);
   }
   const part=new T.BufferGeometry(), indices=[], {array}=geometry.index;
@@ -238,7 +314,7 @@ function limbs(kind,geometry,joints,partName){
       const r=Math.hypot(x,z);
       const radius=.068+.024*roll+.25*(r-.06-.022*roll);
       const cuff=T.MathUtils.smoothstep(y,-.11,.04);
-      const scale=radius*cuff*(1-T.MathUtils.smoothstep(y,.79,1.13))/Math.max(.01,r);
+      const scale=radius*cuff*(1-T.MathUtils.smoothstep(y,.86,1.17))/Math.max(.01,r);
       p.setXYZ(i,x*scale,Math.max(-.11,y),z*scale);
     }
     cloth.userData.kit=true;
@@ -248,19 +324,34 @@ function limbs(kind,geometry,joints,partName){
   return firstPerson[key]=part;
 }
 
-// Rigid grips share the Blender mesh's vertices and UVs.
-// The wrist is the local pivot, so the fingers stay wrapped around the pole.
+// The helmet rig shares the exact mitten vertices, weights and UVs.
+const localDeck=new T.Matrix4();
 export function forearms(board,weather){
   const kind=board?'rider_board':'rider_ski';
-  const arms=new T.Group();
+  const arms=new T.Group(),joints=riderJoints(kind,board),bones={};
+  const skeleton=board?makeSkeleton(joints,bones):null;
+  weightRider(kit.meshes[kind].geometry,joints,board);
+  const glove=kit.materials[kind];
+  const material=weather?coatedMaterial(glove,weather):glove;
   for(const s of sides){
-    const geometry=limbs(kind,kit.meshes[kind].geometry,kit.joints[kind],s);
-    const glove=kit.materials[kind];
-    const arm=new T.Group(),mesh=new T.Mesh(geometry,weather?coatedMaterial(glove,weather):glove);
+    const geometry=limbs(kind,kit.meshes[kind].geometry,joints,s);
+    const arm=new T.Group(),mesh=board?new T.SkinnedMesh(geometry,material):new T.Mesh(geometry,material);
+    if(board){
+      mesh.bindMode=T.DetachedBindMode;
+      mesh.bind(skeleton,identity);
+      mesh.boundingSphere=bounds;
+      arm.curl=(grip,state,deck)=>{
+        if(grip){
+          arm.updateWorldMatrix(true,false);
+          localDeck.copy(arm.matrixWorld).invert().multiply(deck.matrixWorld);
+        }
+        mitten(bones,s,q2.identity(),rest[s].hand,grip,state,localDeck,deck);
+      };
+    }
     mesh.position.copy(rest[s].hand).negate();
     arm.wrist=rest[s].elbow.clone().sub(rest[s].hand).normalize();
     arm.sleeve=color=>{
-      const cloth=limbs(kind,kit.meshes[kind].geometry,kit.joints[kind],'fore'+s);
+      const cloth=limbs(kind,kit.meshes[kind].geometry,joints,'fore'+s);
       const shell=jacketMaterial(kind,color);
       return new T.Mesh(cloth,weather?coatedMaterial(shell,weather):shell);
     };
@@ -314,16 +405,22 @@ function outfitMaterial(kind,look){
 
 const frozen=new Map();
 const identity=new T.Matrix4(), bounds=new T.Sphere(new T.Vector3(0,.8,0),2.3);
-export function createBody(board,look,weather){
-  const kind=board?'rider_board':'rider_ski', bones={};
+function riderJoints(kind,board){
   const joints=[...kit.joints[kind]];
-  if(board)joints.push('pelvis');
+  if(board)joints.push('pelvis','palmL','digitsL','thumbL','palmR','digitsR','thumbR');
   joints.push('pack','hood');
-  const skeleton=new T.Skeleton(joints.map(name=>{
+  return joints;
+}
+function makeSkeleton(joints,bones){
+  return new T.Skeleton(joints.map(name=>{
     const bone=new T.Bone();
     bones[name]=bone.matrixWorld;
     return bone;
   }),joints.map(()=>identity));
+}
+export function createBody(board,look,weather){
+  const kind=board?'rider_board':'rider_ski', bones={};
+  const joints=riderJoints(kind,board),skeleton=makeSkeleton(joints,bones);
   const group=new T.Group();
   const materials=[jacketMaterial(kind,look.jacket),outfitMaterial(kind,look)];
   if(weather)for(let i=0;i<materials.length;i++)materials[i]=coatedMaterial(materials[i],weather);

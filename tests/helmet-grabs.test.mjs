@@ -127,3 +127,62 @@ test('balancing hands stay in frame on phone and desktop and keep poles clear du
     }
   }
 });
+
+test('only the reaching helmet mitten closes, then opens again on release',()=>{
+  const {arms,frame}=setup();
+  const fingerReach=(i,grip)=>{
+    frame({grabDir:'up',grip});
+    const mesh=arms.children[i].children[0],{geometry:g}=mesh;
+    let reach=0;
+    for(const v of g.index.array)if(g.attributes.skinWeight.getZ(v)>.85){
+      const p=mesh.getVertexPosition(v,new Vector3()).add(mesh.position);
+      reach=Math.max(reach,p.length());
+    }
+    return reach;
+  };
+  const neutral=fingerReach(0,0),open=fingerReach(0,.45),held=fingerReach(0,1);
+  assert.ok(open>neutral&&held<neutral-.004);
+  assert.equal(fingerReach(0,0),neutral);
+  assert.equal(fingerReach(1,1),fingerReach(1,0));
+});
+
+test('the helmet glance eases into a hold and yields to landing, manual look and reduced motion',()=>{
+  const camera=new PerspectiveCamera();
+  const pitch=(grip,overrides={},look=null,reduced=false)=>{
+    const run={board:true,free:true,x:0,z:0,speed:14,air:2,vy:1,time:1,edge:0,tuck:0,charge:0,
+      landing:0,rebound:0,balance:0,wind:0,grip,grab:.42,...overrides};
+    setEye(camera,helmetEye(run,2000,0,-.2,1.52,reduced),look,0);
+    return camera.rotation.x;
+  };
+  const idle=pitch(0),held=pitch(1);
+  assert.ok(idle-held>.07&&idle-held<.13);
+  assert.ok(pitch(.5)>held&&pitch(.5)<idle);
+  for(const state of [{spot:1},{cork:.7},{flip:.5},{grab:0},{air:0}]){
+    assert.equal(pitch(1,state),pitch(0,state));
+  }
+  const manual={yaw:.25,pitch:-.12};
+  assert.equal(pitch(1,{},manual),pitch(0,{},manual));
+  assert.equal(pitch(1,{},null,true),pitch(0,{},null,true));
+});
+
+test('helmet view keeps the top of each pair of pants closed on a switch grab',()=>{
+  for(const board of [false,true]){
+    const rider=createRider(board);
+    rider.show(false,true);
+    let geometry;
+    rider.group.traverseVisible(o=>{if(o.isSkinnedMesh&&!o.geometry.groups.length)geometry=o.geometry;});
+    const p=geometry.attributes.position,triangles=geometry.index.array;
+    // UV islands split the same point into several vertex records. Weld by
+    // bind position before counting the triangles touching each upper edge.
+    const point=i=>[p.getX(i),p.getY(i),p.getZ(i)].join(',');
+    const edges=new Map();
+    for(let i=0;i<triangles.length;i+=3)for(let k=0;k<3;k++){
+      const a=triangles[i+k],b=triangles[i+(k+1)%3];
+      if(p.getY(a)<.58||p.getY(b)<.58)continue;
+      const key=[point(a),point(b)].sort().join(' ');
+      edges.set(key,(edges.get(key)||0)+1);
+    }
+    assert.ok(edges.size>200);
+    for(const n of edges.values())assert.equal(n,2);
+  }
+});

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MeshLambertMaterial, Vector3 } from '../dist/vendor/three.module.js';
+import { DoubleSide, Mesh, MeshLambertMaterial, Raycaster, Vector3 } from '../dist/vendor/three.module.js';
 import { kit, readGLB } from '../dist/kit.js';
 import { createRider } from '../dist/rider.js';
 import { deckPoint } from '../dist/body.js';
+import { moves } from '../dist/freestyle.js';
 
 for(const kind of ['rider_board','rider_ski']){
   const glb=readFileSync(new URL('../dist/models/'+kind+'.glb',import.meta.url));
@@ -70,4 +71,75 @@ test('torsion, ollie pressure and landing flex affect the board ends and leave t
   const shock=t=>height({impact:1,touchdownAge:t},-.82);
   assert.ok(shock(.03)>.015&&shock(.09)<0&&shock(.32)===0);
   assert.ok(Math.abs(shock(.15))<shock(.03)*.25);
+});
+
+test('both footbeds sit on the snowboard and support the boot soles across their width',()=>{
+  const deck=new Mesh(kit.meshes.rider_board.geometry,new MeshLambertMaterial({side:DoubleSide}));
+  // Probe through the base, footbed, and sole in Blender bind space. At a
+  // sound contact one enters the next solid before leaving the previous one.
+  for(const z of [-.29,.29])for(const x of [-.08,-.04,.001,.04,.08]){
+    const ray=new Raycaster(new Vector3(x,0,z),new Vector3(0,1,0),0,.05);
+    const hits=ray.intersectObject(deck);
+    assert.ok(hits.length>=5);
+    let inside=0;
+    for(const hit of hits){
+      inside+=hit.face.normal.y<0?1:-1;
+      assert.ok(inside>0,`gap at (${x},${z}) and height ${hit.point.y}`);
+    }
+  }
+});
+
+for(const kind of ['rider_board','rider_ski'])test(kind+' · each shell sleeve ends inside the gauntlet and clear of the palm',()=>{
+  const {position,skinIndex}=kit.meshes[kind].geometry.attributes;
+  const joints=kit.joints[kind];
+  const rest=createRider(false,0,{simple:true}).rig.limbs;
+  for(const [i,{sleeve,glove}] of rest.entries()){
+    const s=i?'R':'L',axis=sleeve.position.clone().sub(glove.position).normalize();
+    let hem=Infinity,cuff=-Infinity;
+    for(let j=0;j<position.count;j++){
+      const bone=joints[skinIndex.getX(j)];
+      if(bone!=='fore'+s&&bone!=='hand'+s)continue;
+      const d=new Vector3().fromBufferAttribute(position,j).sub(glove.position).dot(axis);
+      if(bone==='fore'+s)hem=Math.min(hem,d);
+      else cuff=Math.max(cuff,d);
+    }
+    assert.ok(hem>.075&&cuff-hem>.02,`${s} sleeve ${hem}, gauntlet ${cuff}`);
+  }
+});
+
+test('mittens open on approach and hook under the held edge on all three decks',()=>{
+  const {group,pose,rig}=createRider(true);
+  const mesh=group.getObjectByProperty('isSkinnedMesh',true);
+  const {skinIndex:index,skinWeight:w}=mesh.geometry.attributes;
+  const fingers=['handL','handR'].map(name=>{
+    const hand=kit.joints.rider_board.indexOf(name), vertices=[];
+    for(let i=0;i<index.count;i++)if(index.getX(i)===hand&&w.getZ(i)>.85)vertices.push(i);
+    assert.ok(vertices.length>60);
+    return vertices;
+  });
+  const point=new Vector3();
+  for(const grabDir of Object.keys(moves))for(const boardType of ['all','freestyle','powder']){
+    const state={air:2,speed:14,grabDir,boardType};
+    pose({...state,grab:1});
+    const i=+!!rig.limbs[1].glove.grip;
+    const {gear,glove}=rig.limbs[i];
+    gear.updateMatrix();
+    const inverse=gear.matrix.clone().invert();
+    const target=glove.position.clone().applyMatrix4(inverse);
+    const axis=grabDir==='up'||grabDir==='down'?'z':'x';
+    // The wrist is at the contact target. The finger pouch should descend
+    // past the base and wrap at least a centimetre back inside that edge.
+    const under=fingers[i].some(v=>{
+      mesh.getVertexPosition(v,point).applyMatrix4(inverse);
+      return point.y<target.y-.057 && Math.abs(point[axis])<Math.abs(target[axis])-.010;
+    });
+    assert.ok(under,boardType+' '+grabDir);
+    const reach=grab=>{
+      pose({...state,grab});
+      return Math.max(...fingers[i].map(v=>mesh.getVertexPosition(v,point).distanceTo(glove.position)));
+    };
+    const open=reach(.45),held=reach(1);
+    assert.ok(open>held+.004);
+    assert.ok(Math.abs(reach(.45)-open)<1e-7);
+  }
 });

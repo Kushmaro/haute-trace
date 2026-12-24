@@ -14,27 +14,37 @@ fore={s:(hand[s]-elb[s])/np.linalg.norm(hand[s]-elb[s]) for s in S}
 wrist={s:hand[s]-fore[s]*.075 for s in S}
 def jacket(p,off=0):
     q=xf(p,T)
-    d=loft(q,[(-.112,.203,.176,.024),(-.07,.203,.174,.022),(-.02,.194,.160,.014),(.09,.168,.132,.0),(.20,.180,.135,-.004),(.33,.210,.146,-.002),(.42,.196,.132,.004),(.49,.130,.105,.008),(.53,.085,.09,.0)])
+    d=loft(q,[(-.149,.204,.174,.024),(-.125,.212,.177,.024),(-.080,.214,.181,.020),
+              (-.015,.204,.168,.010),(.038,.180,.143,.001),(.10,.181,.145,.0),
+              (.20,.184,.146,-.004),(.32,.195,.151,-.002),(.42,.191,.136,.004),
+              (.49,.132,.110,.008),(.538,.092,.10,-.016)])
     for s in S:
         x=sg[s]
         d=smin(d,cone(q,(.05*x,.475,.01),(.205*x,.440,.005),.070,.080),.05)
         d=smin(d,cone(q,(.09*x,.30,-.055),(.11*x,.36,-.045),.075,.075),.05)   # chest
-        d=smin(d,cone(p,sho[s],(sho[s]+elb[s])/2,.080,.071),.035)
-        a=smin(cone(p,(sho[s]+elb[s])/2,elb[s],.071,.063),cone(p,elb[s],wrist[s],.063,.044),.03)
-        d=smin(d,a,.02)
+        # A soft cap runs into a roomy sleeve. Stop the cuff inside the
+        # gauntlet instead of ending in a sphere that pokes out of the palm.
+        cap=(sho[s]+elb[s])/2
+        upper=cone(p,sho[s],cap,.081,.078)
+        sleeve=smin(cone(p,cap,elb[s],.078,.070),cone(p,elb[s],wrist[s],.070,.049),.038)
+        sleeve=smax(sleeve,.103+(p-hand[s])@fore[s],.012)
+        d=smin(d,smin(upper,sleeve,.012),.027)
     d=smin(d,cone(q,(0,.50,0),(0,.585,-.02),.082,.080),.03)
     return d+off
 def pants(p,off=0):
     q=xf(p,T)
-    d=loft(q,[(-.11,.160,.135,.012),(-.02,.158,.130,.012),(.05,.145,.112,.004)])
-    d=smin(d,ell(q,(0,-.05,.05),(.145,.10,.105)),.05)
+    # Taper the gusset between the thighs instead of carrying the full
+    # width of the pelvis down into a square bridge between the knees.
+    d=loft(q,[(-.084,.099,.085,.017),(-.043,.152,.128,.012),(.05,.148,.118,.004)])
+    d=smin(d,ell(q,(0,-.029,.050),(.153,.078,.099)),.045)
     for s in S:
         m=(hip[s]+knee[s])/2
-        l=smin(cone(p,hip[s],m,.092,.094),cone(p,m,knee[s],.094,.081),.03)
-        a=ank[s]+(knee[s]-ank[s])*.18
-        l=smin(l,cone(p,knee[s],a,.081,.084),.03)
-        l=smin(l,cone(p,a,ank[s]+(knee[s]-ank[s])*.02,.085,.094),.03)
-        d=smin(d,l,.028)
+        l=smin(cone(p,hip[s],m,.100,.105),cone(p,m,knee[s],.105,.091),.034)
+        a=ank[s]+(knee[s]-ank[s])*.24
+        l=smin(l,cone(p,knee[s],a,.091,.092),.03)
+        l=smin(l,cone(p,a,ank[s],.092,.099),.025)
+        l=smax(l,.167-p[...,1],.011)
+        d=smin(d,l,.041)
     return d+off
 def cloth(name,f,lo,hi,vox,pin,grow,frames=38,seed=0):
     body=sdfmesh(name+'_body',lambda p:f(p,.016),lo,hi,vox*1.3,2)
@@ -44,9 +54,9 @@ def cloth(name,f,lo,hi,vox,pin,grow,frames=38,seed=0):
     g=ob.vertex_groups.new(name='pin'); w=np.clip(pin(v),0,1)
     for i in np.nonzero(w>.01)[0]: g.add([int(i)],float(w[i]),'REPLACE')
     k=ob.modifiers.new('cloth','CLOTH'); c=k.settings
-    c.quality=6; c.mass=.25; c.tension_stiffness=c.compression_stiffness=28; c.shear_stiffness=8; c.bending_stiffness=.35
+    c.quality=6; c.mass=.25; c.tension_stiffness=c.compression_stiffness=28; c.shear_stiffness=8; c.bending_stiffness=.62
     c.tension_damping=c.compression_damping=12; c.air_damping=3; c.vertex_group_mass='pin'; c.pin_stiffness=1; c.shrink_min=-grow
-    c.use_pressure=True; c.uniform_pressure_force=.9
+    c.use_pressure=True; c.uniform_pressure_force=1.6
     c.effector_weights.gravity=.3
     k.collision_settings.distance_min=.003; k.collision_settings.collision_quality=3
     sc=bpy.context.scene; sc.frame_start=1; sc.frame_end=frames; k.point_cache.frame_end=frames
@@ -59,7 +69,10 @@ def cloth(name,f,lo,hi,vox,pin,grow,frames=38,seed=0):
     return ob
 def pinJ(v):
     q=xf(v,T); w=np.maximum(sst(-.065,-.10,q[:,1]),sst(.47,.52,q[:,1])*(np.abs(q[:,0])<.13))
-    for s in S: w=np.maximum(w,sst(.07,.03,np.linalg.norm(v-wrist[s],axis=1)))
+    for s in S:
+        w=np.maximum(w,sst(.135,.076,np.linalg.norm(v-wrist[s],axis=1)))
+        # Retain space between the taped chest seam and the compression straps.
+        w=np.maximum(w,.55*sst(.18,.065,np.linalg.norm(v-sho[s],axis=1)))
     ax=np.abs(q[:,0]); y=q[:,1]
     w=np.maximum(w,.9*sst(.034,.02,np.abs(ax-.115))*(y>.06)*(y<.5)); w=np.maximum(w,.9*sst(.034,.016,np.abs(y-.035)))
     w=np.maximum(w,.6*(q[:,2]>.05)*(ax<.12)*(y>.05)*(y<.42))
@@ -70,8 +83,8 @@ def pinP(v):
     return w
 which=sys.argv[-1]
 if __name__!='__main__' or which not in('jacket','pants'): pass
-elif which=='jacket': cloth('jacket',jacket,(-.56,.66,-.42),(.56,1.66,.42),.0115,pinJ,.125)
-else: cloth('pants',pants,(-.36,.12,-.30),(.36,1.14,.34),.0115,pinP,.12,seed=5)
+elif which=='jacket': cloth('jacket',jacket,(-.56,.66,-.42),(.56,1.66,.42),.0105,pinJ,.071)
+else: cloth('pants',pants,(-.36,.12,-.30),(.36,1.14,.34),.0105,pinP,.068,seed=5)
 if __name__=='__main__':
     ob=bpy.data.objects[which]
     np.savez(out('blend','hi_'+which+'.npz'),v=coords(ob),f=np.array([list(p.vertices) for p in ob.data.polygons]))
