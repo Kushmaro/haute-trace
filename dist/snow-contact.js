@@ -210,7 +210,12 @@ function trackBuffer(scene,driftAt,snowTopAt,sun,wear,crowd){
         }
       }
     }
-    wear?.stamp((last.x+x)*.5,(last.z+z)*.5,Math.max(.25,half+(board?0:.13)+lipWidth),load,time);
+    // Sample one pressure footprint per metre, independent of how far
+    // the rider travelled in a rendered frame. The first is centred at .5 m.
+    let stamp=last.stamp??.5;
+    if(wear)for(;stamp<d;stamp++){
+      wear.stamp(last.x+nz*stamp,last.z-nx*stamp,Math.max(.25,half+(board?0:.13)+lipWidth),load,time);
+    }
     if(spray){
       if(run.powder)run.altitude=(c.surface||c.ground)(x,z);
       spray(run,base(x,z));
@@ -220,7 +225,7 @@ function trackBuffer(scene,driftAt,snowTopAt,sun,wear,crowd){
       attr.addUpdateRange(banks*3+next*48,48);
     }
     geo.setDrawRange(0,Math.max(geo.drawRange.count,(next+1)*60));
-    const end={x,z,board,slot:next,time};
+    const end={x,z,board,slot:next,time,stamp:wear?stamp-d:undefined};
     when[next]=time;
     next=(next+1)%segments;
     return end;

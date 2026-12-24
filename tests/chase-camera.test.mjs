@@ -26,10 +26,8 @@ function scene({aspect=1.6,reduced=false,ground=()=>2200}={}){
   return {run,camera,draw,view};
 }
 
-test('a jump from a deep drift follows the deck smoothly back into the snow',()=>{
+function drift(){
   const {run,view}=scene();
-  run.speed=18;
-  run.powder=true;
   const mountain=Object.assign(()=>{},{driftAt:()=>.4,snowTopAt:()=>2200.48,shadeAt:()=>0});
   Object.assign(view,{mountain, weather:{coating:{},sunlit:{}}, lightOffset:new Vector3(-64,34,-32),
     pass:{adaptLight(){}}, pivot:new Group(), pose(){}, drawCrew(){},drawGate(){},spray(){},aimSun(){},follow(){}});
@@ -38,6 +36,28 @@ test('a jump from a deep drift follows the deck smoothly back into the snow',()=
     view.drawFree(run,1/60,0);
     return view.pivot.position.y;
   };
+  return {run,draw};
+}
+
+test('crossing the painted piste boundary neither drops the deck nor kicks it upwards',()=>{
+  const {run,draw}=drift();
+  run.speed=5;
+  const start=draw(0);
+  run.powder=true;
+  assert.ok(Math.abs(draw(0)-start)<.06);
+  for(let i=0;i<60;i++)draw(0);
+  const deep=draw(0);
+  assert.ok(start-deep>.2);
+  run.powder=false;
+  assert.ok(Math.abs(draw(0)-deep)<.06);
+  for(let i=0;i<60;i++)draw(0);
+  assert.ok(Math.abs(draw(0)-start)<.002);
+});
+
+test('a jump from a deep drift follows the deck smoothly back into the snow',()=>{
+  const {run,draw}=drift();
+  run.speed=18;
+  run.powder=true;
   const start=draw(0);
   assert.ok(Math.abs(draw(.02)-start)<.075,'takeoff');
   for(let i=0;i<60;i++)draw(2);

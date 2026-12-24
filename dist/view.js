@@ -35,7 +35,9 @@ function orientRider(pivot,s,pitch,roll){
 }
 
 function freestylePose(s){
-  return {charge:s.chargePose??s.charge,wind:s.wind,pop:s.pop,spot:s.spot,landing:s.landing,rebound:s.rebound,
+  // A small natural hop keeps the trick loaded. Save the ollie animation
+  // until the rider releases, or the roller turns into a real jump.
+  return {charge:s.chargePose??s.charge,wind:s.wind,pop:s.hop?0:s.pop,spot:s.spot,landing:s.landing,rebound:s.rebound,
     crashProgress:s.crash?1-s.crash:0,crashSide:s.crashSide,slam:s.slam,landingGrade:s.landingGrade,catchTurn:s.catchTurn,
     switchStance:s.stance,reversed:!!s.switchStance,tweak:s.tweak,grind:s.grind,slide:s.slide,press:s.press,balance:s.balance,
     steer:s.turn,pump:s.pump,lip:s.lip,impact:s.impact,touchdownAge:s.time-s.touchdown,
@@ -583,10 +585,15 @@ export class View {
     // the rendered triangles. Allow soft snow to swallow the edges.
     const park=run.piste?.park, snow=this.mountain.snowTopAt;
     const top=park?Math.max(snow(x,z),base+bank):snow(x,z);
+    // The map's piste boundary is sharp. The deck takes a fraction of a
+    // second to settle in deeper snow and plane back out on the other side.
+    const target=run.powder&&!ride&&!run.rail?immersion(bank,run.speed,run.board&&run.boardType):0;
+    if(run.sink===undefined||snap&&!run.rewinding||ride||run.rail)run.sink=target;
+    else if(!run.rewinding)run.sink=ease(run.sink,target,8,dt);
     let y=base;
-    if(run.powder&&!ride&&!run.rail){
+    if((run.powder||run.sink>.001)&&!ride&&!run.rail){
       // Bridge the visual drift and the physics surface at both ends of a jump.
-      const deck=top-immersion(bank,run.speed,run.board&&run.boardType);
+      const deck=top-run.sink;
       y=T.MathUtils.lerp(deck,base,T.MathUtils.smoothstep(air,0,1.15));
     }
     const slope=d=>(h(x+fx*d,z+fz*d)-h(x-fx*d,z-fz*d))/(2*d);
@@ -608,7 +615,7 @@ export class View {
       };
       // Ignore a large step onto a bank, box or rail. These are resolved
       // by the simulation rather than lifting the rider on approach.
-      y=Math.max(top,Math.min(top+.072,Math.max(touch(along),touch(-along))));
+      y=Math.max(top,Math.min(top+.072,Math.max(touch(along),touch(-along))))-run.sink;
     }
     pivot.visible=!ride;
     pivot.position.set(x,y+air+.87,z);
@@ -630,9 +637,10 @@ export class View {
   }
 
   pose(run,mode){
-    const {time,turn,brake,air,crash,speed,grip,grabDir,trickDir}=run;
+    const {time,turn,brake,crash,speed,grip,grabDir,trickDir}=run;
+    const air=run.hop?run.air*.25*T.MathUtils.smoothstep(run.airTime,0,.07):run.air;
     this.rider.pose({...freestylePose(run),helmet:mode===1,reduced:this.reduced,time,turn:run.edge??turn,tuck:run.tuck,brake:run.brakeAmount??+brake,air,bank:this.tilt?.roll,
-      airTime:run.airTime,loadAtTakeoff:run.loadAtTakeoff,
+      airTime:run.hop?undefined:run.airTime,loadAtTakeoff:run.loadAtTakeoff,
       grab:grip,grabDir,trickDir,crash:Math.min(1,crash*3),speed,gait:run.gait,stride:run.stride,cadence:run.cadence});
   }
 

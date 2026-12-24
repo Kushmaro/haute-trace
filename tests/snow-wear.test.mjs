@@ -1,6 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { snowWear } from '../dist/snow-wear.js';
+import { tracks } from '../dist/snow-contact.js';
+import { Scene } from '../dist/vendor/three.module.js';
+
+test('the same fast straight edge leaves continuous pressure independent of frame rate',()=>{
+  const carve=fps=>{
+    const wear=snowWear(), run={x:.1875,z:0,time:0,snowSession:0,course:{ground:()=>2200},
+      speed:36,board:true,carving:true,edge:.8};
+    wear.update(run);
+    const step=tracks(new Scene(),undefined,undefined,undefined,wear);
+    for(let i=0;i<=fps;i++){
+      run.time=i/fps;
+      run.z=-run.speed*run.time;
+      step(run);
+    }
+    return Array.from({length:88},(_,i)=>wear.map.image.data[128+256*(126-i)]);
+  };
+  const reference=carve(60);
+  for(const fps of [20,30,120]){
+    const pressure=carve(fps);
+    assert.ok(pressure.every(v=>v>0));
+    assert.deepEqual(pressure,reference);
+  }
+});
 
 test('distant passes stay in history without uploading an unchanged map',()=>{
   const wear=snowWear(), run={x:0,z:0,time:1,snowSession:0};
