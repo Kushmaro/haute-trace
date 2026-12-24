@@ -31,6 +31,17 @@ test('moving across a corner swaps complete terrain rings and keeps the shared s
   assert.equal(tiles.has('1,1,true'),false);
 });
 
+test('a steep powder field holds snow above its rock while a vertical face sheds it',()=>{
+  const field=slope=>terrainTile({ground:x=>2800+slope*x,snow:()=>SNOW.depth,
+    water:()=>false,nearest:()=>null,area:()=>null},()=>0,0,0,4);
+  const bank=field(Math.tan(36*Math.PI/180)),cliff=field(3);
+  const depths=bank.attributes.drift.array;
+  assert.ok(depths.every(depth=>depth>.08));
+  assert.ok(cliff.attributes.drift.array.every(depth=>depth===0));
+  bank.dispose();
+  cliff.dispose();
+});
+
 test('powder banks meet across tiles and stay off packed snow, water and cliffs', () => {
   const world = {
     ground: x => 2400 + Math.max(0, x - 280) * 2,

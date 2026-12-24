@@ -12,6 +12,7 @@ export function snowNoise(light=new T.Vector3(-64,34,-32),evening=false){
   noise.generateMipmaps=true;
   noise.wrapS=noise.wrapT=T.RepeatWrapping;
   noise.userData.elapsed={value:0};
+  noise.userData.parallax={value:true};
   noise.userData.sky={skySun:{value:light.clone().normalize()},sundown:{value:Number(!!evening)}};
   noise.needsUpdate=true;
   return noise;
@@ -175,6 +176,7 @@ export function alpineSnow(noise,shade){
     if(kit.ready){
       const m=kit.maps;
       Object.assign(shader.uniforms,{
+        parallax:noise.userData.parallax,
         groomed:{value:m.snow_groomed_normal},drifts:{value:m.snow_powder_normal},cuts:{value:m.snow_cuts},
         banks:{value:m.snow_banks},
         cliff:{value:m.cliff_color},cliffRelief:{value:m.cliff_normal}
@@ -222,6 +224,7 @@ export function alpineSnow(noise,shade){
       #endif
       #ifdef SCULPTED
       uniform sampler2D groomed, drifts, cuts, banks, cliff, cliffRelief;
+      uniform bool parallax;
       // Transform tangent-space slopes to the surface, even where an
       // oblique piste runs across the gradient of the mountain.
       vec3 bend(vec3 n,vec3 q0,vec3 q1,vec2 uv,vec2 slope){
@@ -229,6 +232,11 @@ export function alpineSnow(noise,shade){
         vec3 u=cross(q1,n)*a.x+cross(n,q0)*b.x, v=cross(q1,n)*a.y+cross(n,q0)*b.y;
         float size=max(dot(u,u),dot(v,v));
         return normalize(n+(u*slope.x+v*slope.y)*inversesqrt(max(size,1.e-16)));
+      }
+      // The blue channel in the crossed tracks records pressure. A dark
+      // deposit stands above the plane, a compressed rut falls below it.
+      float cutHeight(float pressure){
+        return (.315-pressure)*(pressure>.315?.033:.081);
       }
       #endif
     `+shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
@@ -241,9 +249,11 @@ export function alpineSnow(noise,shade){
       float glint=0., crag=0., ice=0., sunlightMask=1.;
       // The spread of the old ski cuts is independent of the grooming
       // lanes. Crossings keep their scuffs, even when piste UVs change.
-      vec2 worn=mat2(.91,-.415,.415,.91)*p;
+      const mat2 oldCuts=mat2(.91,-.415,.415,.91);
+      const mat2 newCuts=mat2(.975,.222,-.222,.975);
+      vec2 worn=oldCuts*p;
       worn.x+=1.2*noiseAt(worn*.11);
-      vec2 turns=mat2(.975,.222,-.222,.975)*p;
+      vec2 turns=newCuts*p;
       turns.x+=2.*noiseAt(turns*.065);
       vec2 lane=pisteInfo.xy;
       float stable=1.;
@@ -313,6 +323,17 @@ export function alpineSnow(noise,shade){
       #endif
       #ifdef SCULPTED
         vec3 q0=dFdx(-vViewPosition), q1=dFdy(-vViewPosition);
+        // World space anchors the grain. Differentiate locally: a millimetre
+        // of rounding on a distant 9 km coordinate would stipple the normals.
+        vec3 localPos=-vViewPosition*mat3(viewMatrix);
+        vec2 relative=localPos.xz;
+        // Offset by the height intersected along the eye ray. The 3D
+        // displacement of the larger wind slab is already in the mesh.
+        vec3 eyeRay=normalize(vViewPosition);
+        float rise=dot(eyeRay,base);
+        float closeUp=parallax?1.-smoothstep(8.,24.,depth):0.;
+        vec2 lateral=((eyeRay-base*rise)*mat3(viewMatrix)).xz*(closeUp/max(.48,rise));
+        mat2 footprint=mat2(dFdx(relative),dFdy(relative));
         vec3 facing=abs(base*mat3(viewMatrix));
         float turnX=smoothstep(.35,.65,facing.x/(facing.x+facing.z+.0001));
         vec2 faceX=vec2(p.y,-snowPos.y), faceZ=vec2(p.x,-snowPos.y);
@@ -325,12 +346,21 @@ export function alpineSnow(noise,shade){
         // the pass without letting the snow grain move with the camera.
         vec2 cord=lane+vec2(.082*sheet+.054*patchwork,.8*sheet);
         vec3 comb=texture2D(groomed,cord/3.).rgb;
-        float rakeFade=1.-smoothstep(.012,.036,fwidth(lane.x));
-        float phase=cord.x*104.71976+.46*sheet+.15*patchwork;
-        float rake=sin(phase);
-        float rippleLight=.5+.5*cos(phase);
+        mat2 rake=mat2(dFdx(lane),dFdy(lane));
+        if(closeUp*groom>.01&&abs(determinant(footprint))>1.e-10){
+          vec2 offset=rake*inverse(footprint)*lateral*(comb.b-.5)*.017;
+          // Widen the footprint by 47% to filter the foreshortened side of a tooth.
+          comb=textureGrad(groomed,(cord+offset)/3.,rake[0]*.49,rake[1]*.49).rgb;
+        }
         vec3 rut=texture2D(cuts,worn/24.).rgb;
         vec3 carve=texture2D(cuts,turns/vec2(28.,33.)+.34).rgb;
+        if(closeUp*trail*wear>.01){
+          mat2 a=oldCuts/24.;
+          vec2 span=vec2(28.,33.);
+          rut=textureGrad(cuts,worn/24.+a*lateral*cutHeight(rut.b),a*footprint[0],a*footprint[1]).rgb;
+          carve=textureGrad(cuts,(turns+newCuts*lateral*cutHeight(carve.b))/span+.34,
+            newCuts*footprint[0]/span,newCuts*footprint[1]/span).rgb;
+        }
         // Wind fills the two generations of tracks at different rates.
         // Fade both the trough and its normal across each drift.
         vec3 filled=vec3(.5,.5,.315);
@@ -357,19 +387,45 @@ export function alpineSnow(noise,shade){
           vec2 shift=vec2(noiseAt(p*.097),noiseAt(p*.092+18.));
           vec3 bank=texture2D(banks,(p+shift*1.6)/12.).rgb;
           vec3 roll=texture2D(banks,(ripple-shift*1.9)/vec2(21.,16.)+.28).rgb;
+          if(closeUp*fresh>.01){
+            float height=(bank.b-.416)*.36+(roll.b-.416)*.14;
+            vec2 offset=lateral*height*fresh;
+            bank=textureGrad(banks,(p+shift*1.6+offset)/12.,footprint[0]/12.,footprint[1]/12.).rgb;
+            vec3 shifted=textureGrad(drifts,(warped+offset)/6.,footprint[0]/6.,footprint[1]/6.).rgb;
+            windNorm+=(shifted.xy-wind.xy)*strength;
+            wind=shifted;
+          }
           // Broken ridges pushed aside by ski edges. The crust normal
           // follows the same narrow, oblique ridges as the shading.
           float piles=min(1.,churn)*(1.-smoothstep(24.,80.,depth));
           float clumps=smoothstep(.22,.69,crust.b+.27*patchwork+.17*frost);
           diffuseColor.rgb*=1.+piles*((clumps-.52)*vec3(.94,.74,.53)-.065);
-          normal=bend(base,q0,q1,curl,(crust.xy-.5)*vec2(2.28,-2.28)*piles);
+          normal=bend(base,q0,q1,mat2(1.,-.35,.35,1.)*relative,(crust.xy-.5)*vec2(2.28,-2.28)*piles);
           windNorm*=1.-fresh*.64;
           float hollow=.56*bank.b+.44*roll.b;
           float pockets=smoothstep(.2,.53,hollow+.09*frost);
           diffuseColor.rgb*=1.+fresh*((hollow-.44)*vec3(.96,.75,.38)+.26*(exposure.z-.21)*powder
             -(1.-pockets)*vec3(.15,.104,.04));
-          normal=bend(normal,q0,q1,p,(bank.xy-.5)*vec2(2.1,-2.1)*fresh);
-          normal=bend(normal,q0,q1,ripple,(roll.xy-.5)*vec2(1.2,-1.2)*fresh);
+          normal=bend(normal,q0,q1,relative,(bank.xy-.5)*vec2(2.1,-2.1)*fresh);
+          normal=bend(normal,q0,q1,mat2(.8,-.6,.6,.8)*relative,(roll.xy-.5)*vec2(1.2,-1.2)*fresh);
+          // At junctions a groomer crosses the old corduroy. Run the
+          // broken final pass in a fixed direction near the fall line,
+          // fading before a change of heading instead of stretching UVs.
+          float crossover=trail*(1.-stable)*(1.-shaped)*flutes*(1.-beaten)*nearSnow;
+          if(crossover>.01){
+            float angle=atan(aspect.x,aspect.z+1.e-6)*2.546479;
+            float pass=floor(angle+.5);
+            float c=cos(pass*.3926991),s=sin(pass*.3926991);
+            mat2 across=mat2(c,s,-s,c);
+            mat2 change=across*footprint;
+            vec2 track=across*p+vec2(.068*sheet+.049*patchwork,.73*sheet);
+            float width=abs(change[0].x)+abs(change[1].x);
+            float marks=crossover*(1.-smoothstep(.013,.041,width))*smoothstep(.016,.14,length(aspect.xz));
+            marks*=1.-smoothstep(.26,.5,abs(angle-pass));
+            vec3 crossing=textureGrad(groomed,track/3.,change[0]/3.,change[1]/3.).rgb;
+            windNorm+=across*(crossing.xy-.5)*.39*marks;
+            diffuseColor.rgb*=1.+(crossing.b-.55)*.44*marks;
+          }
           // A shallow pocket of compressed powder with a raised, broken rim.
           vec2 foot=p-boots.xy;
           float reach=dot(foot,boots.zw);
@@ -377,13 +433,14 @@ export function alpineSnow(noise,shade){
           float dent=(1.-smoothstep(.23,.48,rim))-.28*(1.-smoothstep(.0,.13,abs(rim-.52)));
           diffuseColor.rgb*=1.-vec3(.48,.36,.19)*dent*fresh*dot(boots.zw,boots.zw);
         #endif
-        normal=bend(normal,q0,q1,p,windNorm*vec2(1.,-1.));
-        normal=bend(normal,q0,q1,worn,(rut.xy-.5)*vec2(.96,-.96)*cut);
-        normal=bend(normal,q0,q1,turns,(carve.xy-.5)*vec2(1.09,-1.09)*cut);
-        vec2 relief=(comb.xy-.5)*groom*.54;
-        relief.x+=.035*rake*rakeFade*groom;
-        float ribs=rakeFade*groom*(1.-rippleLight);
-        diffuseColor.rgb*=1.-ribs*ribs*vec3(.091,.072,.052);
+        normal=bend(normal,q0,q1,relative,windNorm*vec2(1.,-1.));
+        normal=bend(normal,q0,q1,oldCuts*relative,(rut.xy-.5)*vec2(.96,-.96)*cut);
+        normal=bend(normal,q0,q1,newCuts*relative,(carve.xy-.5)*vec2(1.09,-1.09)*cut);
+        // Softened ribs and chipped edges come from the same pressed
+        // surface. A rut in the trough receives less bounced skylight.
+        vec2 relief=(comb.xy-.5)*groom*.68;
+        float ribs=clamp((.51-comb.b)*3.,0.,1.)*groom;
+        diffuseColor.rgb*=1.-ribs*ribs*vec3(.17,.13,.076);
         normal=bend(normal,q0,q1,lane,relief*vec2(1.,-1.));
         float bounce=(comb.b-.5)*groom*.54+(wind.b-.5)*strength*.5+(slab.b-.5)*.32*powder;
         diffuseColor.rgb*=1.+bounce-vec3(.53,.40,.25)*ruts*cut;
@@ -407,6 +464,9 @@ export function alpineSnow(noise,shade){
             float outcrop=smoothstep(.118,.49,bed+rock*.33+bedding*.48+.20*bendRock.y);
             crag=mix(crag,outcrop*smoothstep(.0,.075,bed),mapped*.84);
           #endif
+          // A lip visibly raised out of the survey is snow, even above
+          // weathered bedrock. Leave a broken edge as it thins out.
+          crag*=1.-smoothstep(.013,.083,exposure.z+.017*patchwork);
           float flank=smoothstep(.03,.24,pisteInfo.w);
           normal=normalize(normal+mat3(viewMatrix)*vec3(ribslope,.45*bedding,spur)*flank*.41);
           diffuseColor.rgb*=1.+flank*vec3(.56,.47,.30)*(ribslope+.39*spur);
@@ -416,8 +476,8 @@ export function alpineSnow(noise,shade){
           vec3 broad=mix(texture2D(cliff,ledgeZ).rgb,texture2D(cliff,ledgeX).rgb,turnX);
           stone=mix(stone,broad,.14+.61*smoothstep(50.,750.,depth))*(.63+rock*.55);
           vec2 rx=texture2D(cliffRelief,faceX/24.).xy*2.-1., rz=texture2D(cliffRelief,faceZ/24.).xy*2.-1.;
-          normal=bend(normal,q0,q1,faceX,rx*vec2(1.,-1.)*crag*turnX);
-          normal=bend(normal,q0,q1,faceZ,rz*vec2(1.,-1.)*crag*(1.-turnX));
+          normal=bend(normal,q0,q1,vec2(localPos.z,-localPos.y),rx*vec2(1.,-1.)*crag*turnX);
+          normal=bend(normal,q0,q1,vec2(localPos.x,-localPos.y),rz*vec2(1.,-1.)*crag*(1.-turnX));
           diffuseColor.rgb=mix(diffuseColor.rgb,stone*vec3(.72,.81,.94),crag);
         #endif
       #else

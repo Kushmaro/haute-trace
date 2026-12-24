@@ -136,6 +136,7 @@ export class View {
   configureShadows(){
     const samples=this.noise?.userData.samples;
     if(samples)samples.value=[4,6,9,13][this.graphics.tier];
+    if(this.noise?.userData.parallax)this.noise.userData.parallax.value=this.graphics.tier>=2;
     const {shadow}=this.sun;
     const resolution=Math.min(this.graphics.shadows,this.renderer.capabilities.maxTextureSize);
     const reach=[28,37,48,62][this.graphics.tier];

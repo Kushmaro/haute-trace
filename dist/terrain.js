@@ -201,7 +201,10 @@ function* buildTile(world,shadeAt,left,top,step,edge){
         }
       }
     }
-    const rock=world.water(x,z)?-1:clamp((.91-inv)*3.3+noise*.27,0,1)*powder*1.46;
+    // At full powder depth the wind slab bridges ledges up to about 36°.
+    // The drift mesh and exposed rock must agree on where that layer ends.
+    const fill=T.MathUtils.smoothstep(loose[k],.18,SNOW.depth);
+    const rock=world.water(x,z)?-1:clamp((.91-.104*fill-inv)*3.3+noise*.27,0,1)*powder*1.46;
     piste[4*k+3]=rock;
     if(near&&rock>=0&&rock<.26){
       const depth=i&&j&&i<n-1&&j<rows-1?loose[k]:at20(x,z);
