@@ -184,6 +184,11 @@ function hillside(source,noise){
   material.onBeforeCompile=shader=>{
     source.onBeforeCompile(shader);
     applyMountainAir(shader,noise);
+    if(!tree&&!phone){
+      shader.uniforms.cliff={value:kit.maps.cliff_color};
+      shader.uniforms.relief={value:kit.maps.cliff_normal};
+      shader.fragmentShader='uniform sampler2D cliff,relief;\n'+shader.fragmentShader;
+    }
     shader.vertexShader='varying vec2 ridgeLight;\n'+shader.vertexShader
       .replace('#include <color_vertex>',`
         #include <color_vertex>
@@ -194,15 +199,30 @@ function hillside(source,noise){
         #endif`);
     shader.fragmentShader='varying vec2 ridgeLight;\n'+shader.fragmentShader
       .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+        vec3 point=cameraPosition-vViewPosition*mat3(viewMatrix);
         vec3 upNormal=normal*mat3(viewMatrix);
         ${tree?'':`
           // A tilted snow cap sheds snow where its face becomes a wall.
           float wall=1.-ridgeLight.y;
-          float shed=(1.-smoothstep(.06+.62*wall,.68+.31*wall,upNormal.y))*smoothstep(.29,.77,diffuseColor.b);
+          float bright=smoothstep(.22,.74,diffuseColor.b);
+          float shed=(1.-smoothstep(.06+.62*wall,.68+.31*wall,upNormal.y))*bright;
           diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.105,.108,.122),shed*.97);
           diffuseColor.rgb*=mix(vec3(1.),vec3(.23,.31,.44),wall);`}
+        ${tree||phone?'':`
+          // Run the terrain grain across exposed blocks at the same
+          // scale in world space, blending two planes along the corners.
+          vec2 a=vec2(point.x,-point.y+.18*point.z)/3.3;
+          vec2 b=vec2(point.z,-point.y-.26*point.x)/3.3;
+          float crossSlope=smoothstep(.19,.82,abs(upNormal.x));
+          vec3 mineral=mix(texture2D(cliff,a).rgb,texture2D(cliff,b).rgb,crossSlope);
+          vec2 ac=texture2D(relief,a).xy-.5;
+          vec2 bc=texture2D(relief,b).xy-.5;
+          vec3 split=mix(vec3(ac,0.),vec3(0.,bc.yx),crossSlope);
+          float detail=1.-.94*(bright-shed);
+          vec3 vein=vec3(.52)+min(mineral*2.7,vec3(1.38));
+          diffuseColor.rgb*=mix(vec3(1.),vein,detail);
+          normal=normalize(normal+mat3(viewMatrix)*split*(.13+.96*detail));`}
       `).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
-        vec3 point=cameraPosition-vViewPosition*mat3(viewMatrix);
         float beam=ridgeLight.x*(1.-cloudShadow(point));
         reflectedLight.directDiffuse*=beam;
         reflectedLight.directSpecular*=beam;
