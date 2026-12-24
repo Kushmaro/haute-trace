@@ -4,6 +4,7 @@ import { spindrift } from './weather.js';
 import { makeScenery } from './scenery.js';
 import { alpineSnow, reliefShadows, mountainMaps } from './alpine.js';
 import { snowWear } from './snow-wear.js';
+import { snowRelief } from './snow-relief.js';
 import { createLandscape, phone, snowShade } from './landscape.js';
 import { buildLifts } from './lifts.js';
 import { createVenues, labelSprite } from './venue-view.js';
@@ -421,6 +422,8 @@ export function buildTerrain(world,scene,noise,light){
   const material=alpineSnow(noise,shade);
   const distant=range?matchRange(alpineSnow(noise,shade),range):material;
   const {tiles,stream}=terrainTiles(map,scene,shadeAt,material,distant,range);
+  shade.wear.relief=snowRelief(scene,material,(x,z)=>
+    tiles.get(floor(x/size)+','+floor(z/size)+',true')?.geometry,phone);
   material.addEventListener('dispose',()=>{shade.map.dispose();shade.wear.map.dispose();});
   const parkView=parks(world,scene,noise,shade,shadeAt);
   function update(run,helmet=false){

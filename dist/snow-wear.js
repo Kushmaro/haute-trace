@@ -5,11 +5,13 @@ import * as T from './vendor/three.module.js';
 // crossing lines, including other skiers, without changing simulation grip.
 const span=96, size=256, scale=size/span, capacity=16384;
 export function snowWear(){
-  const data=new Uint8Array(size*size), loads=new Uint32Array(size*size);
-  const map=new T.DataTexture(data,size,size,T.RedFormat);
+  // The final 64 rows carry a short-lived 16 m shadow patch. Sampling
+  // the existing atlas keeps spray off the terrain's texture-unit budget.
+  const patch=64, data=new Uint8Array(size*(size+patch)), loads=new Uint32Array(size*size);
+  const map=new T.DataTexture(data,size,size+patch,T.RedFormat);
   map.magFilter=map.minFilter=T.LinearFilter;
-  const origin=new T.Vector2(), history=new Float64Array(capacity*5);
-  let first=0,last=0,ride,session;
+  const origin=new T.Vector2(), mist=new T.Vector2(), history=new Float64Array(capacity*5);
+  let first=0,last=0,ride,session,shadows=false;
   function draw(i,sign=1,rebuild=false){
     const u=(history[i]-origin.x)*scale-.5, v=(history[i+1]-origin.y)*scale-.5;
     const r=history[i+2], gain=history[i+3];
@@ -28,7 +30,22 @@ export function snowWear(){
     }
   }
   return {
-    map,origin,
+    map,origin,mist,
+    shadow(x,z,radius,opacity){
+      const u=(x-mist.x)*4-.5,v=(z-mist.y)*4-.5,r=radius*4;
+      const left=Math.max(1,Math.ceil(u-r)),right=Math.min(patch-2,u+r);
+      const top=Math.max(1,Math.ceil(v-r)),bottom=Math.min(patch-2,v+r);
+      if(left>right||top>bottom)return;
+      if(!shadows){
+        map.needsUpdate=true;
+        shadows=true;
+      }
+      for(let j=top;j<=bottom;j++)for(let i=left;i<=right;i++){
+        const d=1-((u-i)**2+(v-j)**2)/(r*r);
+        const k=i+(size+j)*size;
+        if(d>0)data[k]+=Math.round((255-data[k])*opacity*d*d);
+      }
+    },
     stamp(x,z,width,pressure,time){
       const i=last++%capacity*5;
       if(last-first>capacity){draw(i,-1);first++;}
@@ -39,6 +56,12 @@ export function snowWear(){
       draw(i);
     },
     update(run){
+      mist.set(Math.round(run.x*4)/4-8,Math.round(run.z*4)/4-8);
+      if(shadows){
+        data.fill(0,size*size);
+        map.needsUpdate=true;
+        shadows=false;
+      }
       const restart=ride!==run||session!==run.snowSession;
       if(restart){
         first=last=0;

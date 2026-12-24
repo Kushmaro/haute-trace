@@ -59,7 +59,7 @@ function reflections(renderer){
 // The tips plane higher at speed, while the rider still cuts through the drift.
 function immersion(bank,speed,boardType){
   const pace=T.MathUtils.smoothstep(speed,1,18);
-  const sink=T.MathUtils.smoothstep(bank,0,.11)*(.23-.205*pace)+bank*(.49-.43*pace);
+  const sink=T.MathUtils.smoothstep(bank,0,.11)*(.23-.18*pace)+bank*(.49-.305*pace);
   return boardType==='powder'?sink*(1-.38*pace):sink;
 }
 
@@ -208,7 +208,7 @@ export class View {
     this.arms=null;
     this.dress(board,look);
     scene.add(this.pivot);
-    this.spray=snowSpray(scene,this.lightOffset,c.forest,phone,this.weather?.sunlit);
+    this.spray=snowSpray(scene,this.lightOffset,c.forest,phone,this.weather?.sunlit,this.mountain?.wear);
     this.trail=c.free?tracks(scene,this.mountain.driftAt,this.mountain.snowTopAt,this.lightOffset,this.mountain.wear):null;
     this.fun=c.free?funProps(c,scene):null;
     this.sky.classList.toggle('forest',!!c.forest);
@@ -589,13 +589,16 @@ export class View {
     const top=park?Math.max(snow(x,z),base+bank):snow(x,z);
     // The map's piste boundary is sharp. The deck takes a fraction of a
     // second to settle in deeper snow and plane back out on the other side.
-    const target=run.powder&&!ride&&!run.rail?immersion(bank,run.speed,run.board&&run.boardType):0;
+    const load=Math.min(1,Math.abs(run.edge||0)+2*Math.abs(run.slip||0)+(run.landing||0));
+    const target=run.powder&&!ride&&!run.rail?immersion(bank,run.speed,run.board&&run.boardType)*(1+.12*load):0;
     if(run.sink===undefined||snap&&!run.rewinding||ride||run.rail)run.sink=target;
     else if(!run.rewinding)run.sink=ease(run.sink,target,8,dt);
+    const cut=this.mountain.wear?.relief.update(run)||0;
+    const depth=Math.max(run.sink,cut);
     let y=base;
     if((run.powder||run.sink>.001)&&!ride&&!run.rail){
       // Bridge the visual drift and the physics surface at both ends of a jump.
-      const deck=top-run.sink;
+      const deck=top-depth;
       y=T.MathUtils.lerp(deck,base,T.MathUtils.smoothstep(air,0,1.15));
     }
     const slope=d=>(h(x+fx*d,z+fz*d)-h(x-fx*d,z-fz*d))/(2*d);
@@ -617,15 +620,18 @@ export class View {
       };
       // Ignore a large step onto a bank, box or rail. These are resolved
       // by the simulation rather than lifting the rider on approach.
-      y=Math.max(top,Math.min(top+.072,Math.max(touch(along),touch(-along))))-run.sink;
+      y=Math.max(top,Math.min(top+.072,Math.max(touch(along),touch(-along))))-depth;
     }
     pivot.visible=!ride;
     pivot.position.set(x,y+air+.87,z);
     orientRider(pivot,run,pitch,roll);
     if(!air){
-      // The base of the skis or board rests on the snow (a centimetre clears the mesh).
-      pivot.position.y=y+.012;
+      // The Blender deck base is 6 mm above the rig origin. Let its low
+      // edge bite under load, keeping the soft contact shadow on top.
+      const bite=run.board&&!park&&!run.rail?.014+.015*load*(1-.72*(run.snow?.firm||0)):0;
+      pivot.position.y=y+.012-bite;
       pivot.translateY(.83);
+      if(this.contact.position)this.contact.position.y=bite;
     }
     this.pose(run,mode);
     if(run.riders.length && !this.traffic)this.traffic=createTraffic(c,this.scene);

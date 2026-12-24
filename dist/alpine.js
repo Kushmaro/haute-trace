@@ -168,6 +168,7 @@ export function alpineSnow(noise,shade){
       shader.uniforms.shelterOrigin={value:shade.origin};
       shader.uniforms.wearMap={value:shade.wear?.map};
       shader.uniforms.wearOrigin={value:shade.wear?.origin};
+      shader.uniforms.mistOrigin={value:shade.wear?.mist};
       shader.uniforms.boots={value:shade.boots};
       shader.uniforms.snowSession=shade.session||{value:0};
     }
@@ -214,7 +215,7 @@ export function alpineSnow(noise,shade){
         ${mountainAir}
         uniform vec2 shelterOrigin;
         uniform sampler2D wearMap;
-        uniform vec2 wearOrigin;
+        uniform vec2 wearOrigin,mistOrigin;
         uniform vec4 boots;
         uniform float snowSession;
         varying vec3 exposure;
@@ -295,7 +296,11 @@ export function alpineSnow(noise,shade){
         // A passing edge scuffs the comb, repeated braking exposes a
         // smooth blue base. The pressure mask moves in whole texels.
         vec2 contactUv=(p-wearOrigin)/96.;
-        float scuffed=texture2D(wearMap,contactUv).r;
+        float scuffed=texture2D(wearMap,contactUv*vec2(1.,.8)).r;
+        // Powder scatters direct sunlight before it reaches the snow.
+        vec2 puff=clamp((p-mistOrigin)/16.,.0078125,.9921875);
+        float mistShade=texture2D(wearMap,puff*vec2(.25,.2)+vec2(0.,.8)).r;
+        diffuseColor.rgb*=1.-mistShade*vec3(.72,.54,.31);
         traffic=scuffed*(1.-smoothstep(27.,35.,depth))*(1.-shaped);
         float scrape=smoothstep(.15,.83,traffic)*trail;
         flutes*=1.-smoothstep(.0,.44,traffic);

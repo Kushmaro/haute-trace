@@ -34,14 +34,19 @@ export function coatedMaterial(source,weather){
       uniform sampler2D snowGrain;
     `+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
       vec2 thread=vec2(cloth.x+.51*cloth.z,cloth.y+.71*cloth.z-.23*cloth.x);
-      float flake=texture2D(snowGrain,thread*.49).r;
-      float clump=texture2D(snowGrain,thread*.092).r;
-      float gather=.57*flake+.43*clump+.105*cloth.w;
-      float hem=1.-smoothstep(.15,.79,cloth.y);
-      float dust=smoothstep(.69,1.12,gather+coating*(.08+.41*hem))*
-        smoothstep(.0,.53,coating)*(.19+.69*hem);
-      dust*=smoothstep(-.8,-.25,cloth.w)*(1.-smoothstep(.83,1.34,cloth.y));
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.69,.81,.97)*(.62+.52*flake),dust);
+      float flake=texture2D(snowGrain,thread*.47).r;
+      float clump=texture2D(snowGrain,thread*.103).r;
+      float crust=texture2D(snowGrain,thread*.036).r;
+      float upward=smoothstep(-.08,.88,cloth.w);
+      float gather=.29*flake+.43*clump+.28*crust+.16*upward;
+      float hem=1.-smoothstep(.18,.73,cloth.y);
+      // The board sheds loose powder from both tips. It builds up
+      // against the binding cups, pants cuffs and upward-facing folds.
+      float toe=(1.-smoothstep(.055,.15,cloth.y))*smoothstep(.36,.74,abs(cloth.z));
+      float dust=smoothstep(.66,1.03,gather+coating*(.068+.295*hem-.17*toe))*
+        smoothstep(.0,.58,coating)*(.21+.55*hem+.18*upward);
+      dust*=smoothstep(-.64,-.10,cloth.w)*(1.-smoothstep(.83,1.34,cloth.y));
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.64,.77,.94)*(.61+.45*flake),dust);
       roughnessFactor=mix(roughnessFactor,.88,dust);
     `).replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>
       metalnessFactor*=1.-dust;`).replace('#include <opaque_fragment>',`
