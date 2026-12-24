@@ -77,12 +77,17 @@ export function glassView(shader,noise){
   const survey=noise.userData.range;
   if(!survey)return;
   Object.assign(shader.uniforms,survey);
-  shader.fragmentShader=elevation+`
+  // Place the reflection after the shared cloud functions. Windows,
+  // cabins and goggles see the same drifting cloud bank as the slope.
+  shader.fragmentShader=shader.fragmentShader.replace('#include <common>',elevation+`
     #define REFLECT_RANGE
+    uniform float whiteout;
     vec3 mountainReflection(vec3 point,vec3 ray,vec3 sun,float evening){
       vec3 horizon=mix(vec3(.58,.8,1.),vec3(1.,.43,.22),evening);
       vec3 blue=mix(vec3(.018,.19,.56),vec3(.113,.084,.31),evening);
       vec3 color=mix(blue,horizon,exp(-max(0.,ray.y)*6.));
+      float cover=smoothstep(.03,.38,cloudField(cloudUV(point,ray)))*smoothstep(.02,.23,ray.y);
+      color=mix(color,mix(vec3(.82,.89,.98),vec3(.86,.47,.36),evening),cover*.87);
       float crest=-1.;
       vec2 ridge=point.xz;
       for(float t=220.;t<14500.;t*=1.53){
@@ -93,11 +98,14 @@ export function glassView(shader,noise){
       vec2 stepSun=sun.xz*78.;
       float slope=(ground(ridge-stepSun)-ground(ridge+stepSun))/156.;
       vec3 shade=mix(vec3(.058,.096,.18),vec3(.06,.046,.138),evening);
-      vec3 snow=mix(shade,horizon,smoothstep(-.17,.5,slope+sun.y*.43));
+      float beam=1.-cloudShadow(vec3(ridge.x,ground(ridge),ridge.y));
+      vec3 snow=mix(shade,horizon,beam*smoothstep(-.17,.5,slope+sun.y*.43));
       color=mix(snow,color,smoothstep(crest-.012,crest+.012,ray.y));
-      return mix(color,shade*2.7,1.-smoothstep(-.27,-.04,ray.y));
+      color=mix(color,shade*2.7,1.-smoothstep(-.27,-.04,ray.y));
+      return mix(color,vec3(.38,.47,.62)+.19*ray.y,whiteout*.81);
     }
-  `+shader.fragmentShader;
+    #include <common>
+  `);
 }
 
 const lighting=`

@@ -199,6 +199,7 @@ function rockMaterial(noise){
 // back into the lower branches and under overhanging ledges.
 function hillside(source,noise){
   const tree=source!==kit.materials.rocks;
+  const needles=source===kit.materials.Needles||source===kit.materials.FarTree;
   const material=source.clone();
   material.userData={shared:true};
   material.customProgramCacheKey=()=>source.uuid+'-slope';
@@ -246,6 +247,16 @@ function hillside(source,noise){
           normal=normalize(normal+mat3(viewMatrix)*split*(.13+.96*detail));`}
       `).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
         float beam=ridgeLight.x*(1.-cloudShadow(point));
+        ${needles?`
+          #if NUM_DIR_LIGHTS > 0
+            // Thin needles transmit a little sun through the crown. The
+            // shadowed light already includes occlusion by nearer boughs.
+            float back=smoothstep(-.15,.85,-dot(normal,directLight.direction));
+            float through=max(0.,-dot(geometryViewDir,directLight.direction));
+            float green=1.-smoothstep(.10,.43,diffuseColor.b);
+            vec3 tint=mix(vec3(.029,.032,.039),diffuseColor.rgb*vec3(.69,1.,.48),green);
+            reflectedLight.directDiffuse+=directLight.color*tint*back*(.086+.31*through*through);
+          #endif`:''}
         reflectedLight.directDiffuse*=beam;
         reflectedLight.directSpecular*=beam;
         float underneath=.5-.5*upNormal.y;
@@ -351,6 +362,14 @@ export function snowShade(light){
   let previous,current=new Map();
   return {
     map,origin,
+    // Sample at texel centres like the terrain shader. The rider stays
+    // well inside this map, which moves in 24 m steps around the board.
+    shelter(x,z){
+      const u=x-origin.x-.5,v=z-origin.y-.5;
+      const i=Math.floor(u),j=Math.floor(v),t=u-i,q=v-j,k=i+j*size;
+      return ((pixels[k]*(1-t)+pixels[k+1]*t)*(1-q)
+        +(pixels[k+size]*(1-t)+pixels[k+size+1]*t)*q)/255;
+    },
     clear(x,z){
       previous=current;current=new Map();
       pixels.fill(0);
@@ -405,6 +424,7 @@ function installObstacles(world,nearby){
 }
 
 export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) {
+  noise.userData.shelter=shade.shelter;
   const stands=woodland(world,scene,noise,shadeAt,kit.maps,phone);
   const sun=noise.userData.sky.skySun.value;
   const material=new T.MeshLambertMaterial({vertexColors:true});

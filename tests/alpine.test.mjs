@@ -1,9 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Vector3, Scene, MeshBasicMaterial } from '../dist/vendor/three.module.js';
-import { reliefShadows, snowNoise } from '../dist/alpine.js';
+import { Vector3, Scene, MeshBasicMaterial, ShaderLib } from '../dist/vendor/three.module.js';
+import { alpineSnow, reliefShadows, snowNoise } from '../dist/alpine.js';
+import { kit } from '../dist/kit.js';
 import { driftHeight, groomingMask, terrainTile, terrainTiles } from '../dist/terrain.js';
 import { SNOW } from '../dist/parks.js';
+
+test('bank transmission shares the sun and snow maps, and highlights use the shadowed light before fog',t=>{
+  const saved={...kit};
+  t.after(()=>Object.assign(kit,saved));
+  const banks={},cuts={},groomed={};
+  Object.assign(kit,{ready:true,maps:{snow_banks:banks,snow_cuts:cuts,snow_groomed_normal:groomed}});
+  for(const [sun,evening] of [[new Vector3(-64,34,-32),false],[new Vector3(22,8.6,-88),true]]){
+    const noise=snowNoise(sun,evening);
+    const material=alpineSnow(noise,{});
+    const shader={...ShaderLib.lambert,uniforms:{}};
+    material.onBeforeCompile(shader);
+    const {uniforms,fragmentShader}=shader;
+    assert.equal(uniforms.banks.value,banks);
+    assert.equal(uniforms.cuts.value,cuts);
+    assert.equal(uniforms.groomed.value,groomed);
+    assert.equal(uniforms.skySun,noise.userData.sky.skySun);
+    assert.equal(uniforms.sundown.value,Number(evening));
+    assert.match(fragmentShader,/readSurface\(banks,[^,]*skySun/);
+    assert.match(fragmentShader,/#include <lights_fragment_begin>.*directLight\.color.*outgoingLight=airLight/s);
+    material.dispose();
+    noise.dispose();
+  }
+});
 
 test('moving across a corner swaps complete terrain rings and keeps the shared snow intact',()=>{
   const scene=new Scene(),material=new MeshBasicMaterial(),range={position:new Vector3()};

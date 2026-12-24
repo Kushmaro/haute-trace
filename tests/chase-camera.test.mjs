@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Group, Matrix4, PerspectiveCamera, Vector3, Vector4 } from '../dist/vendor/three.module.js';
+import { Group, HemisphereLight, Matrix4, PerspectiveCamera, Vector3, Vector4 } from '../dist/vendor/three.module.js';
 import { View, orientRider } from '../dist/view.js';
 import { FreeRide } from '../dist/resort.js';
 import { createRider } from '../dist/rider.js';
@@ -27,19 +27,34 @@ function scene({aspect=1.6,reduced=false,ground=()=>2200}={}){
   return {run,camera,draw,view};
 }
 
+test('a change of chase lens or snow surface discards the old image for one frame',()=>{
+  const {view,run,draw}=scene();
+  const intervals=[];
+  view.pass.render=(...args)=>intervals.push(args.at(-1));
+  run.snowSession=0;
+  draw();draw();draw(2);draw(2);draw(3);draw(3);
+  run.snowSession=1;
+  draw(3);draw(3);
+  assert.deepEqual(intervals,[0,1/60,0,1/60,0,1/60,0,1/60]);
+});
+
 test('fresh snowfall diffuses the light even with motion disabled and restores it when clear',()=>{
   const {view,run,draw}=scene({reduced:true});
   view.sun={intensity:7.3,shadow:{intensity:1}};
-  const sky={intensity:1.12};
-  view.weather={sky,direct:view.sun.intensity,ambient:sky.intensity};
+  run.course.forest=true;
+  const sky=new HemisphereLight(0x8cafff,0xefccd0,1.12),whiteout={value:0};
+  view.noise.userData.sky={whiteout};
+  view.weather={sky,noise:view.noise,direct:view.sun.intensity,ambient:sky.intensity};
   for(let i=0;i<2;i++){
     run.snowSession=2;
     draw();draw();
     assert.ok(view.sun.intensity<5&&sky.intensity>1.3);
     assert.ok(view.sun.shadow.intensity<.5);
+    assert.ok(whiteout.value===1&&sky.groundColor.b>sky.groundColor.r);
     run.snowSession=i;
     draw();
     assert.deepEqual([view.sun.intensity,sky.intensity,view.sun.shadow.intensity],[7.3,1.12,1]);
+    assert.deepEqual([whiteout.value,sky.color.getHex(),sky.groundColor.getHex()],[0,0x8cafff,0xefccd0]);
   }
 });
 
@@ -86,6 +101,17 @@ function drift(grade=0){
   };
   return {run,draw,rider:view.rider,view};
 }
+
+test('snow bounce keeps the slope normal independent of the canopy shade',()=>{
+  const {draw,view}=drift(.48),field=new Vector4();
+  view.weather.slope={value:field};
+  for(const shade of [1,0,.4]){
+    view.noise.userData.shelter=()=>shade;
+    draw(0);
+    assert.ok(new Vector3(field.x,field.y,field.z).distanceTo(new Vector3(0,1,-.48).normalize())<1e-8);
+    assert.equal(field.w,1-.76*shade);
+  }
+});
 
 test('the contact patch stays under the pitched deck in a press and switches off in flight',()=>{
   const {run,draw,rider,view}=drift(.28);

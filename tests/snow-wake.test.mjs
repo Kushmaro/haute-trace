@@ -44,6 +44,27 @@ test('powder veils the snow downsun, vanishes in shade and rewinds without erasi
   assert.deepEqual(data.slice(0,width**2),pressure);
 });
 
+test('billows and tumbling chips share live mountain lighting and reuse the moving wake shadow',()=>{
+  const scene=new Scene(),sunlit={value:1},wear=snowWear(),sun=new Vector3(22,8.6,-88);
+  snowSpray(scene,sun,true,false,sunlit,wear);
+  const [mist,chips]=scene.children.map(mesh=>mesh.material);
+  assert.equal(scene.children.length,2);
+  sunlit.value=.13;
+  for(const material of [mist,chips]){
+    assert.ok(material.lights);
+    const u=material.uniforms;
+    assert.equal(u.sunlit.value,.13);
+    assert.ok(u.sun.value.equals(sun.clone().normalize()));
+    assert.ok(u.directionalShadowMap&&u.directionalShadowMatrix&&u.hemisphereLights);
+  }
+  wear.update({x:-10,z:113,time:1,snowSession:2});
+  assert.equal(mist.uniforms.wakeMap.value,wear.map);
+  assert.equal(mist.uniforms.mistOrigin.value,wear.mist);
+  const arcade=new Scene();
+  snowSpray(arcade,sun,false,true);
+  assert.ok(!arcade.children[0].material.defines.MIST_SHADE);
+});
+
 test('the mobile wake retains glints and a translucent sheet with a smaller particle budget',t=>{
   t.mock.method(Math,'random',()=>.56);
   const ready=kit.ready;

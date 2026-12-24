@@ -326,6 +326,52 @@ function finish(source,noise,glazing){
   return paint;
 }
 
+// A one-pixel GL line alternately disappears and flashes black as it
+// crosses the sky. Draw each span as a ribbon with analytic pixel coverage.
+// The same endpoint buffer still serves every lift in one draw.
+function cableSpans(lines){
+  const geometry=new T.InstancedBufferGeometry().copy(new T.PlaneGeometry(1,1));
+  geometry.setAttribute('startPoint',new T.InterleavedBufferAttribute(lines,3,0));
+  geometry.setAttribute('endPoint',new T.InterleavedBufferAttribute(lines,3,3));
+  geometry.instanceCount=0;
+  const size=new T.Vector2();
+  const material=new T.ShaderMaterial({
+    side:T.DoubleSide,forceSinglePass:true,transparent:true,depthWrite:false,
+    uniforms:{size:{value:size},steel:{value:new T.Color(navy)}},
+    vertexShader:`
+      attribute vec3 startPoint,endPoint;
+      uniform vec2 size;
+      varying vec2 span;
+      void main(){
+        vec3 a=(modelViewMatrix*vec4(startPoint,1.)).xyz;
+        vec3 b=(modelViewMatrix*vec4(endPoint,1.)).xyz;
+        vec3 p=mix(a,b,uv.x);
+        // Project the direction without dividing by the depth of an
+        // endpoint, which may be on or behind the camera plane.
+        vec2 axis=a.xy*b.z-b.xy*a.z;
+        vec2 side=vec2(-axis.y,axis.x)*inversesqrt(max(dot(axis,axis),1.e-10));
+        float pixel=max(.01,-p.z)*2./(size.y*projectionMatrix[1][1]);
+        span=vec2((uv.y*2.-1.)*(.028+pixel),pixel);
+        p.xy+=side*span.x;
+        gl_Position=projectionMatrix*vec4(p,1.);
+      }`,
+    fragmentShader:`
+      uniform vec3 steel;
+      varying vec2 span;
+      void main(){
+        float radius=.028/span.y;
+        float distance=abs(span.x)/span.y;
+        float coverage=clamp(radius+.5-distance,0.,min(1.,2.*radius));
+        gl_FragColor=vec4(steel,coverage);
+        #include <colorspace_fragment>
+      }`
+  });
+  const cables=new T.Mesh(geometry,material);
+  cables.onBeforeRender=renderer=>renderer.getDrawingBufferSize(size);
+  cables.frustumCulled=false;
+  return cables;
+}
+
 export function buildLifts(world, scene, models, capture, noise, shadeAt) {
   const tintSun=new T.Color();
   const paint=kit.ready&&noise&&shadeAt&&finish(kit.materials.LiftPaint,noise,false);
@@ -333,7 +379,6 @@ export function buildLifts(world, scene, models, capture, noise, shadeAt) {
   const pane=paint&&finish(kit.materials.LiftGlass,noise,true);
   if(pane)Object.assign(pane,{transparent:true,opacity:0.57,side:T.DoubleSide,depthWrite:false});
   const material=new T.MeshLambertMaterial({vertexColors:true});
-  const wire=new T.LineBasicMaterial({color:navy});
   const batches=[], dummy=new T.Object3D();
   const capacity=world.lifts.reduce((count,lift)=>count+2*Math.ceil(lift.length/65),0);
   function batch(geometry,count=capacity,paint=material) {
@@ -461,11 +506,9 @@ export function buildLifts(world, scene, models, capture, noise, shadeAt) {
   });
   // Nearby cables share one draw, including in busy villages with many short tows.
   const total=routes.reduce((sum,r)=>sum+r.cable.count,0);
-  const lines=new T.BufferAttribute(new Float32Array(total*3),3).setUsage(T.DynamicDrawUsage);
-  const geometry=new T.BufferGeometry().setAttribute('position',lines);
-  const cables=new T.LineSegments(geometry,wire);
+  const lines=new T.InstancedInterleavedBuffer(new Float32Array(total*3),6).setUsage(T.DynamicDrawUsage);
+  const cables=cableSpans(lines);
   const connected=[];
-  cables.frustumCulled=false;
   scene.add(cables);
 
   // Moving vehicles consume each sample immediately. Other lift.at
@@ -574,7 +617,8 @@ export function buildLifts(world, scene, models, capture, noise, shadeAt) {
       }
     }
     connected.length=active;
-    geometry.setDrawRange(0,vertices);
+    cables.visible=vertices>0;
+    cables.geometry.instanceCount=vertices/2;
     if(changed){
       lines.clearUpdateRanges();
       lines.addUpdateRange(0,vertices*3);

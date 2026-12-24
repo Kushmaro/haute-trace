@@ -74,11 +74,18 @@ function freestylePose(s){
     spin:s.spin,flip:s.flip,rotations:s.rotations};
 }
 
-// A small sky for goggles, helmets and steel edges to reflect.
-function reflections(renderer){
+// Bake the sky and snowy lower hemisphere once for this sun and weather.
+// The panorama fills the reflection horizon even when the real DEM is loaded.
+function reflections(renderer,light=new T.Vector3(-64,34,-32),evening=false,storm=false){
   const room=new T.Scene();
-  room.fog=new T.FogExp2(0xdce9fc);
-  const noise=atmosphere(room,new T.Vector3(-64,34,-32),false);
+  room.fog=new T.FogExp2(evening?0xf9cfbd:0xdce9fc);
+  const noise=atmosphere(room,light,evening,true);
+  if(storm)room.children[0].material.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <colorspace_fragment>',`
+      vec3 overcast=mix(vec3(.39,.50,.68),vec3(.69,.78,.89),smoothstep(-.4,.75,n.y));
+      gl_FragColor.rgb=mix(gl_FragColor.rgb,overcast,.88);
+      #include <colorspace_fragment>`);
+  };
   const maker=new T.PMREMGenerator(renderer), target=maker.fromScene(room,.02,.1,12000);
   maker.dispose();
   noise.dispose();
@@ -218,17 +225,27 @@ export class View {
     this.pass=this.noise=this.weather=this.snowfall=this.spray=this.trail=this.fun=null;
   }
 
-  load(c,board,look=outfit(board)) {
+  environment(evening,storm){
+    if(!kit.ready)return;
+    const key=(evening?'evening':'day')+(storm?'-snow':'');
+    if(this.skyKey!==key){
+      this.shine?.dispose();
+      this.shine=reflections(this.renderer,this.lightOffset,evening,storm);
+      this.skyKey=key;
+    }
+    this.scene.environment=this.shine.texture;
+    this.scene.environmentIntensity=storm?.48:.64;
+  }
+
+  load(c,board,look=outfit(board),storm=false) {
     this.dispose();
     const scene=this.scene=new T.Scene();
-    if(kit.ready){
-      scene.environment=(this.shine ||= reflections(this.renderer)).texture;
-      scene.environmentIntensity=.64;
-    }
     scene.fog=new T.FogExp2(c.forest?0xb7abc3:0x99bce0,c.free?.000090:.0068);
     this.camera.far=c.free?70000:360;
     this.lightOffset=c.forest?new T.Vector3(22,8.6,-88):new T.Vector3(-64,34,-32);
+    this.environment(!!c.forest,storm);
     this.noise=c.free||kit.ready?atmosphere(scene,this.lightOffset,c.forest,!c.free):snowNoise();
+    this.noise.userData.sky.whiteout={value:Number(storm)};
     if(c.free)this.noise.userData.sight={value:new T.Vector4(0,0,0,0)};
     this.snowfall=c.free?snowfall(scene,c.forest,phone):null;
     this.mountain=c.free?buildTerrain(c,scene,this.noise,this.lightOffset):buildMountain(c,scene,this.noise);
@@ -237,8 +254,8 @@ export class View {
     sun.castShadow=true;
     if(c.free)scene.onBeforeRender=(_,scene,camera)=>this.mountain.select(camera,sun);
     this.configureShadows();
-    const skyLight=new T.HemisphereLight(c.forest?0x8cafff:0x9ec8ff,0xdbeaff,c.forest?1.12:1.04);
-    this.weather=c.free?{noise:this.noise,coating:{value:0},sunlit:{value:1},
+    const skyLight=new T.HemisphereLight(c.forest?0x8cafff:0x9ec8ff,c.forest?0xefccd0:0xdbeaff,c.forest?1.12:1.04);
+    this.weather=c.free?{noise:this.noise,coating:{value:0},sunlit:{value:1},slope:{value:new T.Vector4()},
       sky:skyLight,direct:sun.intensity,ambient:skyLight.intensity}:null;
     scene.add(sun,sun.target,skyLight);
     this.pivot=new T.Group();
@@ -259,7 +276,7 @@ export class View {
     report(.03);
     await breath();
     if(this.scene!==before)return false;
-    this.load(c,board,look);
+    this.load(c,board,look,!!c.free&&run.snowSession===2);
     const {scene}=this, step=async part=>{report(part);await breath();return this.scene===scene;};
     if(!await step(.3))return false;
     if(c.free){
@@ -513,11 +530,19 @@ export class View {
       this.sun.intensity=this.weather.direct*(storm?.53:1);
       this.sun.shadow.intensity=storm?.31:1;
       this.weather.sky.intensity=this.weather.ambient*(storm?1.54:1);
+      const evening=!!c.forest;
+      this.environment(evening,storm);
+      this.noise.userData.sky.whiteout.value=Number(storm);
+      this.weather.sky.color.setHex(storm?0xb7d2f3:evening?0x8cafff:0x9ec8ff);
+      this.weather.sky.groundColor.setHex(storm?0xc2d5ee:evening?0xefccd0:0xdbeaff);
     }
     const time=this.reduced?0:run.time;
     this.noise.userData.elapsed.value=time;
     this.snowfall?.(time,this.renderer.domElement.height,storm&&!this.reduced);
-    this.pass.render(this.scene,camera,strength,turn,helmet,storm,init||run.rewinding?0:dt);
+    const cut=init||run.rewinding||mode!==this.lastMode||run.snowSession!==this.lastSnow;
+    this.lastMode=mode;
+    this.lastSnow=run.snowSession;
+    this.pass.render(this.scene,camera,strength,turn,helmet,storm,cut?0:dt);
   }
 
   // Friends in the same room. Each gets its own rider model and a name tag that
@@ -687,6 +712,14 @@ export class View {
     const cloud=cloudShadow(x,height,z,this.reduced?0:run.time,this.lightOffset);
     const light=(1-shade)*(1-cloud)*(run.snowSession===2?.71:1);
     this.weather.sunlit.value=light;
+    if(this.weather.slope){
+      // Sample the broad uphill plane, not individual ruts. A wall or tree
+      // can shade that snow even when the helmet is in full sunlight.
+      const {ground}=c;
+      const slope=this.weather.slope.value;
+      slope.set(ground(x-6,z)-ground(x+6,z),12,ground(x,z-6)-ground(x,z+6),0).normalize();
+      slope.w=1-.76*this.noise.userData.shelter(x,z);
+    }
     this.pass.adaptLight(light,dt,this.camX===null||this.reduced||run.rewinding);
     // In deep powder you ride in the snow, not on it, rising as you pick up speed.
     const h=c.surface, bank=this.mountain.driftAt(x,z);
