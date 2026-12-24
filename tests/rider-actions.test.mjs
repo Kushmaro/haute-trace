@@ -1,10 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Vector3 } from '../dist/vendor/three.module.js';
-import { RiderMotion } from '../dist/freestyle.js';
+import { RiderMotion, moves } from '../dist/freestyle.js';
 import { createRider } from '../dist/rider.js';
+import { deckPoint } from '../dist/body.js';
 
 const forward=o=>new Vector3(0,0,-1).transformDirection(o.matrixWorld);
+
+test('all eight grips approach from above the deck, including switch and full tweaks',()=>{
+  const {rig,pose,equipment:[deck]}=createRider(true);
+  for(const grabDir of Object.keys(moves))for(const tweak of [-1,0,1])
+    for(const boardType of ['all-mountain','freestyle','powder'])for(const switchStance of [0,1]){
+      for(let i=1;i<=16;i++){
+        pose({speed:18,air:3,airTime:.6,grabDir,tweak,boardType,switchStance,grab:i/16});
+        const {sleeve,glove}=rig.limbs.find(l=>l.glove.grip);
+        const toDeck=p=>p.clone().sub(deck.position).applyQuaternion(deck.quaternion.clone().invert());
+        const elbow=toDeck(sleeve.position),hand=toDeck(glove.position);
+        assert.ok(elbow.y>.025&&hand.y>.025,grabDir);
+        if(i===16){
+          assert.ok(elbow.y>hand.y+.10,grabDir);
+          if(grabDir==='up'||grabDir==='down'){
+            const tip=grabDir==='up'?new Vector3(0,.13,-.86):new Vector3(0,.11,.77);
+            deckPoint(deck,tip);
+            assert.ok(hand.distanceTo(tip)<.003,grabDir);
+          }else assert.ok(hand.y<.07&&Math.abs(hand.x)>.13,grabDir);
+          assert.ok(glove.position.distanceTo(sleeve.position)<.36,grabDir);
+        }
+      }
+    }
+});
 
 test('the eyes lead the edge and stay on the exit as a carve releases',()=>{
   const {group,pose,rig,equipment:[deck]}=createRider(true);

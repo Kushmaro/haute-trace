@@ -86,7 +86,7 @@ export class RiderMotion {
 
   clearAir(){
     this.trickDir=this.grabDir='';
-    this.grab=this.spin=this.flip=this.rotationTime=this.grip=0;
+    this.grab=this.spin=this.flip=this.rotationTime=this.grip=this.grabInput=0;
     this.cork=this.pop=this.spot=this.tweak=this.tweakTime=0;
     this.loadAtTakeoff=this.popFoot=this.coil=this.lipLoad=0;
     this.heldSteer=this.trim=this.brace=0;
@@ -292,12 +292,19 @@ export class RiderMotion {
     if(this.grabDir||keys.grab||this.grab){
       const changing=keys.grabDir&&this.grabDir!==keys.grabDir&&this.grab>.14;
       const hold=!changing&&(keys.grab||keys.grabDir||this.grab<.34);
-      this.grip=clamp(this.grip+dt*(hold?7:-9));
-      this.grip=Math.min(this.grip,1-this.spot);
-      if(changing&&!this.grip)this.grabDir=keys.grabDir;
+      // Input and scoring remain immediate. Let a snowboarder finish the
+      // pop before pulling the knees up, then unwind over a longer arc
+      // unless the other hand needs to catch the board straight away.
+      this.grabInput=Math.min(clamp(this.grabInput+dt*(hold?7:-9)),1-this.spot);
+      if(board){
+        const lift=smooth(clamp((this.airTime-.055)/.225));
+        const rate=hold?4.6:changing?-9:-4.3;
+        this.grip=Math.min(clamp(this.grip+dt*rate),lift,1-this.spot,changing?this.grabInput:1);
+      }else this.grip=this.grabInput;
+      if(changing&&!this.grabInput)this.grabDir=keys.grabDir;
       if(hold)this.grab+=dt;
       const tweak=keys.tweak||(keys.flip?0:steer);
-      this.tweak+=(tweak*this.grip-this.tweak)*(1-Math.exp(-dt*13));
+      this.tweak+=(tweak*this.grabInput-this.tweak)*(1-Math.exp(-dt*13));
       if(Math.abs(this.tweak)>.5)this.tweakTime+=dt;
     }
     if(this.air>0)return;

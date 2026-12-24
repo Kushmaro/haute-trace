@@ -162,6 +162,24 @@ test('an airborne 180 rides out switch and a second 180 returns to regular',()=>
   }
 });
 
+test('a fast grab input registers on takeoff but the legs finish extending before the catch',()=>{
+  const run=new FreeRide(flat,true);
+  run.launch(6.7,0);
+  advance(run,5,controls('Grab','Up','Left'));
+  assert.equal(run.grabDir,'up-left');
+  assert.ok(run.grab>0&&run.grip<.01);
+  advance(run,10);
+  assert.ok(run.grip>.32&&run.grip<.65);
+  advance(run,13);
+  assert.equal(run.grip,1);
+  advance(run,12);
+  assert.ok(run.grip>.4&&run.grip<.9);
+  advance(run,14);
+  assert.equal(run.grip,0);
+  advance(run,90);
+  assert.equal(run.score,150);
+});
+
 test('the rider releases one hand before changing grabs and opens up to land',()=>{
   const run=new FreeRide(flat,true);
   run.launch(6.7,0);

@@ -40,16 +40,18 @@ export function cleanLook(look) {
   return out;
 }
 
-// Deck pitch, yaw, edge roll, and the glove contact point in board coordinates.
+// Peak poses. Board and jacket angles are pitch/yaw/bank. The glove target
+// is in deck space, the hips are relative to its centre, and the balancing
+// hand is relative to the free shoulder. Distances are in metres.
 const boardGrabs = {
-  up:           [.84, .37, -.16, 0, .13, -.86],
-  down:         [-.87,-.47, .24, 0, .11, .77],
-  left:         [.08, .53, -.75,-.14,.055,-.075],
-  right:        [.09,-.54,  .69, .14,.055, .07],
-  'up-left':    [.41,-.92,-1.16,-.15,.055,-.46],
-  'up-right':   [.55, .57,  .56, .15,.055,-.46],
-  'down-left':  [-.33,.84, -.83,-.14,.055, .16],
-  'down-right': [-.63,-.69, .63, .15,.055, .53]
+  up: {deck:[.45,.23,.08], grip:[0,.13,-.86], hips:[.10,.615,.12], chest:[-.67,-1,-.10], free:[.61,.14,.08]},
+  down: {deck:[-.43,-.23,.27], grip:[0,.11,.77], hips:[-.01,.637,-.156], chest:[.71,-1.54,-.15], free:[-.56,.21,-.18]},
+  left: {deck:[.22,.22,-.59], grip:[-.14,.055,-.075], hips:[.185,.517,.059], chest:[-.43,-1.04,.675], free:[.46,-.08,-.36]},
+  right: {deck:[.09,-.20,.43], grip:[.14,.055,.07], hips:[-.196,.512,0], chest:[.024,-1.21,-1.02], free:[-.60,-.04,.17]},
+  'up-left': {deck:[-.24,-.84,-1.03], grip:[-.15,.055,-.46], hips:[.50,.206,.264], chest:[-.366,-.765,.117], free:[.06,.173,-.63]},
+  'up-right': {deck:[.32,.32,.45], grip:[.15,.055,-.46], hips:[-.117,.587,.087], chest:[-.70,-1.14,-.46], free:[.56,.06,.26]},
+  'down-left': {deck:[-.17,.39,-.58], grip:[-.14,.055,.16], hips:[.117,.543,-.117], chest:[.65,-1.64,.35], free:[-.47,.25,-.32]},
+  'down-right': {deck:[-.31,-.18,.35], grip:[.15,.055,.53], hips:[-.098,.575,-.064], chest:[.54,-1.62,-.55], free:[-.56,.16,.13]}
 };
 
 // Bake all the fabric panels and hard surfaces on one moving part into one draw.
@@ -298,7 +300,8 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     grind=0, slide=0, press=0, balance=0, switchStance=0,
     goofy=false, reversed=switchStance>=.5, boardType, flex=0, release=0, slip, butter=0, butterSpin=0, popFoot=0,
     landingGrade, catchTurn=0, crashProgress, crashSide=1, slam=0,
-    grabDir, trickDir, bank=0, fallSide=1, gait='', stride=0, cadence=0, sit=0, helmet=false, reduced=false}) {
+    grabDir, trickDir, spin:turns=0, flip:inversions=0, rotations,
+    bank=0, fallSide=1, gait='', stride=0, cadence=0, sit=0, helmet=false, reduced=false}) {
     // Reach before impact, bounce once on the hip, then push up off the snow.
     // Use the simulation clock so the whole fall also plays backwards.
     let brace=0,kick=0;
@@ -336,11 +339,14 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     // Stride eases back to zero after the final push, including the first
     // seconds of glide when the simulation has already cleared the gait.
     const scoot = board ? g : 0, trudge = board && gait==='walk' ? g : 0;
-    const jump = Math.min(1, air*2.7), glide = Math.min(speed/35,1);
+    // A steep landing face can fall away by several decimetres in one
+    // frame. Uncoil from a charged jump on the rider's clock.
+    const takeoff = board&&popFoot&&air&&airTime!==undefined;
+    const jump = Math.min(takeoff?THREE.MathUtils.smoothstep(airTime,0,.175):1, air*2.7);
+    const glide = Math.min(speed/35,1);
     // Let the legs finish extending before folding them back under the
     // jacket. The simulated pop is already half spent as the charge leaves.
-    const takeoff = board&&popFoot&&air&&airTime!==undefined;
-    if(takeoff)charge=Math.max(charge,loadAtTakeoff*(1-THREE.MathUtils.smoothstep(airTime,0,.13)));
+    if(takeoff)charge=Math.max(charge,loadAtTakeoff*(1-THREE.MathUtils.smoothstep(airTime,0,.154)));
     const drive = takeoff ? 1-THREE.MathUtils.smoothstep(airTime,.08,.32) : pop;
     const extend = drive*(1-charge)*(1-spot);
     const fold = jump*(1-drive)*(1-spot);
@@ -358,15 +364,18 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     const open = Math.max(extend,Math.min(1,spot+landing),rebound,grind,.8*skid,butter,brace);
     const reach=weight*(2-weight)*THREE.MathUtils.smoothstep(carve,.24,1)*(1-open)*(1-.42*tuck);
     const tuckIn = tuck*(1-jump)*(1-.56*carve)*(1-Math.max(load,open));
-    const trick = trickDir ? fold*(1-grab) : 0;
+    // Let the shoulders unwind once the last turn is nearly complete,
+    // even on long airs with more than a second still to the landing.
+    const turnLeft=board&&rotations ? rotations-Math.max(Math.abs(turns),Math.abs(inversions)) : 1;
+    const trick = trickDir ? fold*(1-grab)*THREE.MathUtils.smoothstep(turnLeft,0,.44) : 0;
     const spin = trickDir?.includes('left') ? -trick : trickDir?.includes('right') ? trick : 0;
     const flip = trickDir?.includes('up') ? -trick : trickDir?.includes('down') ? trick : 0;
     const key = boardGrabs[grabDir] ? grabDir : 'right';
     const side = key.includes('left') ? -1 : key.includes('right') ? 1 : 0;
     const end = key.includes('up') ? -1 : key.includes('down') ? 1 : 0;
     const mute = end<0 && side!==0;
-    const [tip,twist,roll,hx,hy,hz] = boardGrabs[key];
-    const tweakYaw = tweak*grab*.38;
+    const {deck:[tip,twist,roll],grip:[hx,hy,hz],hips,chest,free}=boardGrabs[key];
+    const tweakYaw = tweak*grab*(board?.30:.38);
     // The pivot turns the whole rig across the rail. Move weight along
     // the deck for presses and counterbalance across the rail for slides.
     const sway = grind*(balance+.045*Math.sin(time*9));
@@ -423,16 +432,16 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
       -Math.PI/2+nose*(.32+.09*tuckIn),ridePose);
     const yaw = mix((board ? shoulders+lead*(.11*toe+.29*heel) : edge*.38-.89*switchStance) - spin*.44
       + .52*wind + .68*slide*mirror + .43*check,
-      board ? -1.26+twist*.42 : side*(mute ? .32 : -.22),grab) + .47*tweakYaw + (twistChest-.18*leadIn)*lead;
+      board ? chest[1] : side*(mute ? .32 : -.22),grab) + .47*tweakYaw + (twistChest-.18*leadIn)*lead;
     const armSway = sway+correction*mirror*Math.cos(butterAngle-mirror*yaw);
     const lean = mix(-(.27+.24*glide)*edge + fallSide*crash*1.52 + .13*skate*w + .05*climb*w
-      + .33*across + .11*heel - .09*toe - .32*stumble - .34*kick*fallSide, -side*(board ? .41 : .26),grab)
+      + .33*across + .11*heel - .09*toe - .32*stumble - .34*kick*fallSide, board ? chest[2] : -side*.26,grab)
       + bankChest - .08*leadIn - hinge;
     const forwardBend=mix(.14+(board?.5:.72)*tuckIn+.16*glide+.33*load+.15*landing+.08*weight-.10*rebound,
       .09+.13*tuckIn+.07*glide+.19*load+.07*landing+.04*weight-.065*rebound,ridePose);
     const pitch = mix(nose*(-forwardBend+.15*extend-.17*fold) + flip*.20 - .16*climb - .12*trudge - .1*skate
       - .20*press + .29*along,
-      board ? .52*end : end<0 ? -.51 : end>0 ? .15 : -.46,grab)+nod*lead;
+      board ? chest[0] : end<0 ? -.51 : end>0 ? .15 : -.46,grab)+nod*lead;
     // Skating, the body rides over the gliding ski while the other pushes out.
     const shift = board ? edge*(.19+.13*glide+.068*weight+.076*reach)-.30*hinge-.04*heel+.16*stumble-.11*fallSide*brace :
       edge*(.26+.19*glide) - .11*skate*w - .04*climb*w;
@@ -443,17 +452,24 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     const hipHeight=board?.938+.076*ridePose*(1-load):.985;
     const setback=board?mix(.04-.13*scoot+.10*load,nose*(.013+.025*tuckIn+.065*load),ridePose):
       .10+.19*tuckIn+.06*brake+.10*load;
-    torso.position.set(mix(shift - fallSide*crash*.51,side*.08,grab)+.36*slope+.12*across+(board?.25*end*tweakYaw:0),
-      mix(hipHeight-crouch*(1-crash)-drop+.12*kick, end ? .74 : .67,grab)+rise-compress,
-      mix(setback,.03+end*.06,grab) - (.23+.17*butter)*press - .12*along - .055*weight*lead*(1-butter) + pivotOffset+fore*lead);
+    // Bring the board to the rider. Split horizontal displacement around
+    // the centre of mass as the knees draw up behind the hips.
+    if(board&&grab){
+      offset.fromArray(hips).applyAxisAngle(up,tweakYaw);
+      target.set(-.69*offset.x,.84-offset.y,-.69*offset.z);
+      offset.add(target);
+    }else offset.set(side*.08,end?.74:.67,.03+end*.06);
+    torso.position.set(mix(shift - fallSide*crash*.51,offset.x,grab)+.36*slope+.12*across,
+      mix(hipHeight-crouch*(1-crash)-drop+.12*kick,offset.y,grab)+rise-compress,
+      mix(setback,offset.z,grab) - (.23+.17*butter)*press - .12*along - .055*weight*lead*(1-butter) + pivotOffset+fore*lead);
     torso.rotation.set(pitch,yaw,lean-.77*slope,'ZXY');
     const look = THREE.MathUtils.clamp(-yaw*(board?.97:.86) - edge*(board?.29*lead:.62) + .06*Math.sin(time*1.7)*motion
       + 1.48*slide*mirror - Math.PI*switchStance + .86*check + (turnHead-.37*leadIn)*lead,-1.34,1.34);
     head.rotation.set(-pitch*.8*Math.cos(yaw+look)-.17*spot+nodHead, look, -lean*.47, 'YXZ');
-    if(board&&(ridePose||spot)){
+    if(board&&(ridePose||spot||grab)){
       // Stabilize the gaze down the line while the jacket inclines beneath it.
-      stance.set(-.075-.18*spot+nodHead,yaw+look,-.21*edge-.44*slope,'YXZ');
-      head.quaternion.premultiply(torso.quaternion).slerp(mount.setFromEuler(stance),Math.max(ridePose,spot))
+      stance.set(-.075-.18*spot-.17*grab+nodHead,yaw+look,-.21*edge-.44*slope,'YXZ');
+      head.quaternion.premultiply(torso.quaternion).slerp(mount.setFromEuler(stance),Math.max(ridePose,spot,.69*grab))
         .premultiply(mount.copy(torso.quaternion).invert());
     }
 
@@ -465,9 +481,9 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
       const pivot=slip===undefined?-.45*brake:0;
       snowboard.rotation.set(mix(.12*fold+pitch-.13*flip,tip,grab),
         mix(pivot+.34*spin*mirror,twist,grab)+tweakYaw,bank,'YXZ');
-      const raise = !end || key==='down-left' ? .32 : side ? .22 : .17;
       const floor=Math.max(0,(.64-.15*butter)*Math.abs(Math.sin(pitch))-air);
-      snowboard.position.set(0,mix(.14*Math.abs(Math.sin(bank))+.13*fold+floor,raise,grab),pivotOffset);
+      snowboard.position.set(0,.14*Math.abs(Math.sin(bank))+.13*fold+floor,pivotOffset);
+      if(grab)snowboard.position.lerp(target,grab);
       // The leading edge bites before the tail. Release the loaded end of
       // an ollie first and damp the tip oscillation faster than the knees.
       const snap=touchdownAge>=0&&touchdownAge<.32 ?
@@ -523,6 +539,10 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     if(board&&!sit){
       stance.set(pitch*.58,-Math.PI/2+.18*(1-2*switchStance),lean*.71-.44*slope,'ZXY');
       pelvis.slerp(mount.setFromEuler(stance),(.60+.14*edging)*(1-crash)*(1-scoot)*(1-grab));
+      if(grab){
+        stance.set(.12*pitch,twist+tweakYaw-Math.PI/2,.36*roll,'YXZ');
+        pelvis.slerp(mount.setFromEuler(stance),.39*grab);
+      }
     }
     // Both feet are constrained by their bindings. If a popped or pushing
     // foot would straighten its leg, let that hip follow the boot down.
@@ -545,9 +565,6 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
       const flex = Math.sqrt(Math.max(.004,.448**2-axis.lengthSq()*.25));
       axis.normalize();
       bend.set(board ? 1 : .15*s+.26*edge,crash*brace,board ? s*.48 : -1).applyQuaternion(gear.quaternion);
-      // When the deck tucks behind the hips, let the knee keep tracking
-      // outwards instead of flipping as the boot's toe crosses the hip line.
-      if(board&&grab)bend.lerp(offset.set(1,.12,s*.48),.72*grab);
       bend.addScaledVector(axis,-bend.dot(axis)).normalize();
       knee.lerpVectors(hip,ankle,.5).addScaledVector(bend,flex);
       span(thigh,knee,hip);
@@ -571,7 +588,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
         hand.set(s*.05,-.116+.16*tuckIn+lift,-.297+swing).applyAxisAngle(up,yaw).add(elbow);
       }
       if ((!board&&(tuckIn||charge)) || trick) {
-        const folded = Math.max(tuckIn,trick,charge);
+        const folded = board?trick:Math.max(tuckIn,trick,charge);
         hand.lerp(offset.set(-s*.105,-.095,-.37).applyAxisAngle(up,yaw).add(shoulder),folded);
         elbow.lerp(offset.set(s*.065,-.29,-.035).applyAxisAngle(up,yaw).add(shoulder),folded);
       }
@@ -587,7 +604,8 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
           // landing. The hands settle as the legs rebound underneath.
           target.y-=extend*(.35-.13*s*(popFoot||-lead))+spot*(.18-.08*s*nose)+.36*rebound;
         }
-        hand.lerp(target,open*(1-.56*skid));
+        const trail=takeoff?THREE.MathUtils.smoothstep(airTime,0,.178):1;
+        hand.lerp(target,open*(1-.56*skid)*trail);
       }
       const wrist=s*lead<0?7:10;
       hand.add(offset.set(action[wrist]*lead,action[wrist+1],action[wrist+2]).applyAxisAngle(up,yaw));
@@ -613,9 +631,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
           else target.set(s*.056, end && !mute ? .11 : .055, mute ? -.54 : end<0 ? -.95 : end>0 ? .85 : .06);
           target.applyQuaternion(picked.quaternion).add(picked.position);
         } else {
-          // Roll the free arm away from the head as the Method and Slob
-          // tilt the deck. Other reaches open along the length of the board.
-          if(board&&mute)target.set(.32*s,.24+.11*s*tweak,-.46*side-.09*tweak);
+          if(board)target.set(free[0],free[1]+.09*s*tweak,free[2]-.10*tweak);
           else target.set(.47*s,.35+.13*s*tweak,.08-.23*tweak);
           target.applyAxisAngle(up,yaw).add(shoulder);
         }
@@ -641,6 +657,10 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
         // A pole behind each shoulder gives a stable elbow plane even when
         // the wrist passes the old elbow target in a heel-to-toe transition.
         bend.set(s*.7,-.38+brace,1).applyAxisAngle(up,yaw);
+        if(board&&glove.grip){
+          const pole=target.set(side||-.8,.67,end||s*.26).applyQuaternion(gear.quaternion);
+          bend.lerp(pole,grab);
+        }
         bend.addScaledVector(axis,-axis.dot(bend)).normalize();
         // Blend into the reach constraint so the elbow doesn't jump to
         // full extension on the first frame of an arm sweep.
