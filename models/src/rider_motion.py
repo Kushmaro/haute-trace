@@ -97,6 +97,31 @@ clips = {
         (16,  -1,-2,  1,-1, 1, -1, 0, -3, 3, 3,   1,-1,-3),
         (20, *neutral[1:]),
     ],
+    # A six-metre rail. Sink below the lead shoulder, let the rear elbow
+    # sweep behind the ribs, then unload as the front foot reaches the end.
+    'rail': [
+        (0,    1, 0,  -1, 0, 0,  1, 0,  21,-31,-2, -25,-36,-5),
+        (3,   -2,-1,  -3,-5, 3, -1, 2,  18,-34,-2, -21,-23, 3),
+        (6,   -6,-3,  -5,-8, 5,  2, 3,  23,-39,-4, -11,-15, 7),
+        (10,  -1,-4,  -1,-4, 3,  2, 4,  26,-30,-7,  -8, -9,12),
+        (14,   1,-4,   3, 3,-1, -2, 1,  18,-19,-9, -15, -3,15),
+        (18,  -4,-3,   0, 9,-3, -4,-3,  18,-13,-6, -12,  4,10),
+        (21,  -3,-3,   1,11,-4, -3,-4,  23,-11,-4,  -8,  8, 8),
+        (24,   2,-2,   4, 9,-2,  1,-2,  14,-13,-2,  -7,  5, 9),
+    ],
+    # A slow balance recovery over the loaded foot. Wrist corrections
+    # trail the knees and chest. The player's steering adds the larger tilt.
+    'balance': [
+        neutral,
+        (5,   -2, 0, -1, 0, 3,  2,-1,   2,-4,-1, -3,  5, 0),
+        (11,  -1, 0,  0, 1, 2,  1, 0,   3,-7, 2,  3, 12,-4),
+        (19,   2, 0,  1, 1,-2, -1, 1,   1, 2, 1,  3, -1, 4),
+        (26,   0, 0,  0, 0,-4, -1, 0,  -3,10,-3,  1, -6,-1),
+        (34,  -3, 0, -1,-1, 1,  1, 0,   3, 4, 2, -4,  2, 4),
+        (41,  -2, 0,  0, 0, 3,  0,-1,   4,-6,-2,  3,  6, 2),
+        (48,   2, 0,  1, 1, 0,  2, 0,   1,-4,-2,  2,  1,-3),
+        (54, *neutral[1:]),
+    ],
     # 30 fps. First boots, then hips, then shoulders settle. Wrists lag until
     # the legs have already started pushing back against the snow.
     'absorb': [

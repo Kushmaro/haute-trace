@@ -5,6 +5,8 @@ import { FreeRide, makeResort } from '../dist/resort.js';
 import { linePoint } from '../dist/park-lines.js';
 import { keyNames, readControls } from '../dist/freestyle.js';
 import { Practice } from '../dist/rewind.js';
+import { createRider } from '../dist/rider.js';
+import { Vector3 } from '../dist/vendor/three.module.js';
 
 const dt=1/90, jibs=[];
 for(const id of ['tignes','les-arcs']){
@@ -27,6 +29,29 @@ function rideUntil(run,done,keys={tuck:true}){
   for(let i=0;i<270&&!done();i++)run.step(dt,keys);
   assert.ok(done(),run.start.name+' did not reach '+done);
 }
+
+test('a tucked entry carries through the rail catch and unwinds on release',()=>{
+  const {pose,group,rig}=createRider(true);
+  for(const railDir of ['','left','right']){
+    const {run}=approach(jibs.find(({f})=>f.kind==='rail'));
+    let prev,phase,slide=0,exit=false;
+    for(let i=0;i<120;i++){
+      for(let j=0;j<3;j++)run.step(1/180,{tuck:true,railDir,steer:0});
+      group.rotation.y=-run.slide*Math.PI/2;
+      pose({...run,turn:run.edge,railTuck:run.rail?.tuck,fromRail:!!run.lastRail,touchdownAge:run.time-run.touchdown});
+      const head=rig.head.getWorldPosition(new Vector3());
+      if(run.rail){
+        assert.ok(run.rail.tuck>.9);
+        assert.ok(phase===undefined||run.railPhase>phase);
+        phase=run.railPhase;
+      }else if(phase!==undefined)exit=true;
+      if(prev&&i>8)assert.ok(head.distanceTo(prev)<.105);
+      assert.ok(Math.abs(run.slide-slide)<.10);
+      prev=head;slide=run.slide;
+    }
+    assert.ok(exit&&phase>.93&&Math.abs(slide)<.01);
+  }
+});
 
 for(const board of [false,true])test(`${board?'Board':'Skis'} · ride on, slide the full length and score on every box and rail`,()=>{
   assert.equal(jibs.length,22);

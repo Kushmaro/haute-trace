@@ -70,7 +70,7 @@ export class RiderMotion {
     this.switchStance=false;
     this.stance=this.impact=this.landing=this.rebound=this.wind=0;
     this.rail=this.chain=this.lastRail=null;
-    this.slide=this.balance=this.press=this.grind=0;
+    this.slide=this.balance=this.press=this.grind=this.railPhase=0;
     this.landingGrade='';
     this.touchdown=undefined;
   }
@@ -113,9 +113,12 @@ export class RiderMotion {
     if(!this.charge)this.wind*=Math.exp(-dt*12);
     if(!this.rail){
       const release=Math.exp(-dt*16);
-      this.grind*=release;this.slide*=release;
+      this.grind*=Math.exp(-dt*10);
+      // Unwind through the hips. Limit the deck's angular speed as the
+      // rail ends, then let the last few degrees ease back into line.
+      this.slide-=Math.sign(this.slide)*Math.min(Math.abs(this.slide)*(1-release),dt*5.8);
       if(!this.pressTime)this.balance*=release;
-      if(!this.butter||this.air)this.press*=release;
+      if(!this.butter||this.air)this.press*=this.lastRail?Math.exp(-dt*10):release;
     }
     const switching=Math.round(Math.abs(this.spin)*2)%2&&this.spot;
     this.stance+=((this.switchStance?1-switching:switching)-this.stance)*(1-Math.exp(-dt*15));
