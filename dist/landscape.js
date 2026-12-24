@@ -425,7 +425,7 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
   }
   const meshes=Object.values(batches).flat(2);
   const neighbourhoods=new Map(), simple=[];
-  const custom=addLandmarks(world,scene);
+  const custom=addLandmarks(world,scene,buildings,shadeAt);
   for(const house of world.houses){
     if(custom.has(house))continue;
     // Narrow annexes and long apartment blocks need their own bays. Keep
