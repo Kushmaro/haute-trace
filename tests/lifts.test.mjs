@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Group } from '../dist/vendor/three.module.js';
+import { Group, Mesh, Raycaster, Vector3 } from '../dist/vendor/three.module.js';
 import { makeScenery } from '../dist/scenery.js';
 import { readFileSync } from 'node:fs';
 import { buildLifts, prepareLifts, liftKind, inTunnel } from '../dist/lifts.js';
@@ -87,6 +87,27 @@ test('chair and gondola vehicles follow the occupied lane through the last tower
     update({x:9000,z:9000,time:100,ride:null});
     assert.ok(scene.children.every(o => !o.visible || o.geometry.drawRange.count===0));
   }
+});
+
+test('both station approaches read the same sign left to right with the standard sign material', t => {
+  globalThis.document={createElement:()=>({getContext:()=>({fillText(){},fillRect(){}})})};
+  t.after(()=>{delete globalThis.document;});
+  const lift={type:'gondola',name:'Test',points:[[0,0],[0,-500]]};
+  const world=prepareLifts({lifts:[lift],ground:()=>2000}),scene=new Group();
+  const update=buildLifts(world,scene,makeScenery());
+  update({x:0,z:0,time:0});
+  const panels=scene.children.filter(o=>o.material?.map?.image?.width===1024);
+  assert.equal(panels.length,1);
+  const [sign]=panels;
+  assert.ok(!sign.isInstancedMesh);
+  const mesh=new Mesh(sign.geometry,sign.material);
+  for(const d of [1,-1]){
+    const ray=new Raycaster(new Vector3(3*d,5.36,8*d),new Vector3(0,0,-d));
+    const [hit]=ray.intersectObject(mesh);
+    assert.ok(Math.abs(hit.point.z-4.33*d)<1e-5);
+    assert.ok(Math.abs(hit.uv.x-.75)<1e-5&&Math.abs(hit.uv.y-.5)<1e-5);
+  }
+  assert.equal(new Raycaster(new Vector3(10,5.36,0),new Vector3(-1,0,0)).intersectObject(mesh).length,0);
 });
 
 test('each lift is modelled as the real one: seats, grip and cabin size', () => {

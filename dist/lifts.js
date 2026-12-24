@@ -281,12 +281,11 @@ function signage(lift) {
   ctx.fillText(name.toUpperCase(),620,99,745);
   const map=new T.CanvasTexture(canvas);
   map.colorSpace=T.SRGBColorSpace;
-  const geo=new T.PlaneGeometry(12,1.5);
-  const mat=new T.MeshBasicMaterial({map});
-  const signs=new T.InstancedMesh(geo,mat,2);
-  signs.setMatrixAt(0,new T.Matrix4().makeTranslation(0,5.36,4.33));
-  signs.setMatrixAt(1,new T.Matrix4().makeRotationY(PI).setPosition(0,5.36,-4.33));
-  return signs;
+  // Only draw the two Z faces. Both panels can use the regular sign
+  // shader without compiling an instanced variant at the first station.
+  const geo=new T.BoxGeometry(12,1.5,8.66).translate(0,5.36,0);
+  geo.setDrawRange(4*6,2*6);
+  return new T.Mesh(geo,new T.MeshBasicMaterial({map}));
 }
 
 // Cabin glazing reflects the surveyed ridge from the lift's actual
