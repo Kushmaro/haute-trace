@@ -53,17 +53,25 @@ test('Auto trims recurring judder but waits for a stable run before returning to
   assert.equal(g.scale,.94);
   frames(45+60*11);
   assert.equal(g.scale,.94);
-  frames(60,2);
+  frames(60*12,1);
+  assert.equal(g.scale,.94);
   frames(60*12);
   assert.equal(g.scale,1);
   frames(45);
   frames(60,12);
   assert.equal(g.scale,.88);
-  frames(45+60*4);
+  frames(45);
+  frames(60*4,1);
+  assert.equal(g.scale,.88);
+  frames(60*4);
   assert.equal(g.scale,.94);
   frames(45);
   frames(180,4);
   assert.equal(g.scale,.88);
+  frames(45+60*15);
+  assert.equal(g.scale,.88);
+  frames(60);
+  assert.equal(g.scale,.94);
 });
 
 test('moving valley light follows the camera only at high detail in clear mountain views',()=>{

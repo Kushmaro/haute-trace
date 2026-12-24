@@ -13,8 +13,9 @@ export class Graphics {
     this.scale=1;
     this.reset();
   }
-  reset(){
+  reset(recovery=4){
     this.warmup=45;
+    this.recovery=recovery;
     this.frames=this.slow=this.good=this.strained=0;
   }
   ratio(width,height,dpr){
@@ -23,23 +24,25 @@ export class Graphics {
   }
   // Hysteresis avoids repeatedly allocating full-size render targets. Drop
   // a step for sustained misses. If smaller groups of frames keep missing,
-  // trim a half step. Demand more headroom for the last step back to full.
+  // trim a half step. At the top two steps a resize can cost several
+  // frames, so only try a larger buffer after a clean stretch.
   sample(dt){
     if(!this.auto||dt<=0||dt>.15)return false;
     if(this.warmup>0){this.warmup--;return false;}
     if(dt>.020)this.slow++;
     if(++this.frames<60)return false;
     const before=this.scale;
-    const nearFull=before>=.88;
-    this.good=this.slow<=(nearFull?1:2)?this.good+1:0;
+    this.good=this.slow<=(before>=.88?0:2)?this.good+1:0;
     this.strained=this.slow>=3?this.strained+1:0;
     if(this.slow>10)this.scale-=.12;
     else if(this.strained>=3)this.scale-=.06;
-    else if(this.good>=(before>=.94?12:4))this.scale+=.06;
+    else if(this.good>=(before>=.94?12:this.recovery))this.scale+=.06;
     this.scale=Math.min(1,Math.max(.56,Math.round(this.scale*100)/100));
     this.frames=this.slow=0;
     if(before===this.scale)return false;
-    this.reset();
+    // If even the lower resolution was too expensive, give the next
+    // step time to settle before retrying it. Recover low settings quickly.
+    this.reset(this.scale<before&&before<1&&this.scale>=.82?16:4);
     return true;
   }
   get shadows(){return [1024,2048,3072,4096][this.tier];}
