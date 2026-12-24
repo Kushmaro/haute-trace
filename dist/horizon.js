@@ -1,3 +1,4 @@
+import { lightMap } from './relief-map.js';
 import * as T from './vendor/three.module.js';
 import { cloudLayer, mountainAir } from './atmosphere.js';
 
@@ -7,14 +8,8 @@ export const join=8000;
 let loading, heights, relief;
 export const hasAlps=()=>!!heights;
 
-async function loadRelief(){
-  if(typeof createImageBitmap==='undefined')return;
-  const response=await fetch('./data/alps-relief.webp');
-  if(response.ok)return createImageBitmap(await response.blob(),{colorSpaceConversion:'none'});
-}
-
 export function loadAlps(){
-  return loading??=Promise.all([fetch('./data/alps.bin'),loadRelief().catch(()=>null)]).then(async ([response,image])=>{
+  return loading??=Promise.all([fetch('./data/alps.bin'),lightMap('alps').catch(()=>null)]).then(async ([response,image])=>{
     if(!response.ok)throw Error(response.statusText);
     const grid=new Uint16Array(await response.arrayBuffer());
     if(grid.length!==width*width)throw Error('Incomplete elevation grid');

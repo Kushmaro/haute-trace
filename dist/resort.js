@@ -1,3 +1,4 @@
+import { lightMap } from './relief-map.js';
 import { RiderMotion } from './freestyle.js';
 import { boards, boardTurn, unwindButter } from './snowboard.js';
 import { snowAt } from './snow-conditions.js';
@@ -52,7 +53,7 @@ export async function loadResort(id) {
     loaded.set(id, Promise.all([read(id+'.json'),read(id+'-elevation.bin','arrayBuffer'),
       read(id+'-buildings.json'),read('lakes.json'),read(id+'-venues.json').catch(()=>[]),read(id+'-lift-details.json').catch(()=>({})),
       read(id+'-woodland.bin','arrayBuffer').catch(()=>null),
-      read(id+'-relief.webp','blob').then(blob=>createImageBitmap(blob,{colorSpaceConversion:'none'})).catch(()=>null)])
+      lightMap(id).catch(()=>null)])
       .then(([data,grid,buildings,lakes,venues,details,cover,hillLight])=>{
         const heights=new Int16Array(grid);
         const treeCover=treeSurvey(cover,heights.length/901-1);
