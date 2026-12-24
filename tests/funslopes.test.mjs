@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { makeResort } from '../dist/resort.js';
-import { FUN_SLOPES, slalomClock } from '../dist/funslopes.js';
+import { Scene, Vector3, Raycaster } from '../dist/vendor/three.module.js';
+import { FUN_SLOPES, funProps, slalomClock } from '../dist/funslopes.js';
 
 // The real Tignes network on a flat mountain: the fun slopes follow their hosts.
 const data=JSON.parse(readFileSync(new URL('../dist/data/tignes.json',import.meta.url),'utf8'));
@@ -87,4 +88,40 @@ test('the parallel slalom times you from the start banner to the line and keeps 
     if(Object.keys(e).length)off.push(e);
   }
   assert.ok(off.some(e=>e.dnf)&&!off.some(e=>e.finish!==undefined));
+});
+
+test('all five padded tunnels meet the real snow on both flanks and leave the riding line open',t=>{
+  const grid=readFileSync(new URL('../dist/data/tignes-elevation.bin',import.meta.url));
+  const map=makeResort('tignes',JSON.parse(readFileSync(new URL('../dist/data/tignes.json',import.meta.url))),
+    new Int16Array(grid.buffer,grid.byteOffset,grid.byteLength/2));
+  // Isolate tunnel meshes without constructing the slalom banner canvas.
+  map.parks=map.parks.filter(p=>p.fun).map(p=>({...p,fun:{theme:p.fun.theme,tunnels:p.fun.tunnels}}));
+  globalThis.document={};
+  t.after(()=>{delete globalThis.document;});
+  const scene=new Scene();
+  funProps(map,scene);
+  scene.updateMatrixWorld();
+  const arches=scene.children[0].children;
+  assert.equal(arches.length,5);
+  const widths=map.parks.flatMap(p=>p.fun.tunnels.map(()=>p.width));
+  arches.forEach((arch,i)=>{
+    const w=widths[i];
+    function distance(x,z,y,side){
+      const o=arch.localToWorld(new Vector3(x,0,z));
+      o.y=map.surface(o.x,o.z)+y;
+      const d=new Vector3(side,side?0:1,0).transformDirection(arch.matrixWorld);
+      return new Raycaster(o,d).intersectObject(arch)[0]?.distance;
+    }
+    for(const z of [-3.6,-1.2,0,1.2,3.6]){
+      assert.ok(distance(0,z,.05,0)>4.4,'open crown');
+      for(const side of [-1,1]){
+        const x=side*(w-.2);
+        assert.ok(distance(x,z,.08,side)<1.5,'skirt reaches the snow');
+        assert.ok(distance(x,z,.05,0)>1.85,'full width clears the rider');
+      }
+    }
+    assert.ok(arch.castShadow&&arch.receiveShadow);
+    assert.ok(arch.geometry.index.count/3<5500);
+    assert.equal(arch.material,arches[0].material);
+  });
 });

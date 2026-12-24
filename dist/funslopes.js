@@ -196,14 +196,84 @@ function hero(name){
   return bake();
 }
 
-// A tunnel: an arch of panels in two colours with a darker rim at each mouth.
-function tunnel(width,colors){
-  const {add,bake}=kit(), r=width/2+.6, length=7;
-  for(let i=0;i<8;i++){
-    add(new T.CylinderGeometry(r,r,length/8,14,1,true,-PI/2,PI),colors[i%2],[0,0,-length/2+length/16+i*length/8],[-PI/2,0,0]);
+// One repeating strip of coated cloth. The welds, puckering and two
+// rows of stitching line up with the inflated panels on both courses.
+function tunnelCloth(){
+  const n=128, pixels=new Uint8Array(n*n*4);
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const edge=min(y,n-1-y), fold=max(0,1-edge/39);
+    let v=233+4*sin(x*PI*.5)*cos(y*PI)+3*sin((x+3*y)*PI/8);
+    v+=fold*fold*(14*sin(x*PI/8+.14*y)+7*sin(x*PI/2-.23*y));
+    if(edge<2)v*=.59;
+    if(edge===4||edge===8)v=(x%5<3)?254:139;
+    const i=4*(x+y*n);
+    pixels[i]=pixels[i+1]=pixels[i+2]=clamp(v,0,255);pixels[i+3]=255;
   }
-  for(const z of [-length/2,length/2])add(new T.TorusGeometry(r,.12,5,14,PI),0x1c2433,[0,0,z]);
-  return bake();
+  const map=new T.DataTexture(pixels,n,n);
+  map.wrapS=map.wrapT=T.RepeatWrapping;
+  map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter;
+  map.generateMipmaps=true;map.anisotropy=4;map.needsUpdate=true;
+  return new T.MeshStandardMaterial({vertexColors:true,map,roughness:.48,envMapIntensity:.8});
+}
+
+// Sweep the inside and outside of each padded rib into one indexed mesh.
+// The fall across the track can exceed four metres by the Bollin chair.
+function tunnel(world,s,width,colors){
+  const r=width+.65, c=cos(s.yaw), d=sin(s.yaw), steps=28;
+  const samples=[-3.9,0,3.9].map(z=>[-r,0,r].map(x=>
+    world.surface(s.x+c*x-d*z,s.z+d*x+c*z)-s.y));
+  const position=[],color=[],uv=[],faces=[];
+  const sleeve=new T.Color(0x243345), stripe=new T.Color(0xf4efe0), snow=new T.Color(0xf1f6fc);
+  const panels=colors.map(hex=>new T.Color(hex));
+  // Rows follow the three stations at each wall and the centre. The
+  // quadratic across them raises the crown smoothly above a banked turn.
+  function sweep(rows,lo=-2,hi=steps+2){
+    const stride=hi-lo+1;
+    for(const [j,[z,offset,tint,shade]] of rows.entries()){
+      const a=samples[1],b=samples[z<0?0:2],u=abs(z)/3.9;
+      const [left,mid,right]=a.map((y,i)=>y+u*(b[i]-y));
+      for(let i=lo;i<=hi;i++){
+        const angle=(clamp(i,0,steps)/steps-.5)*PI,t=sin(angle),foot=max(0,-i,i-steps);
+        const base=mid+.5*t*(right-left+t*(right+left-2*mid));
+        let dr=offset, light=shade;
+        if(tint===snow){
+          const edge=max(abs(z)/3.71,abs(i-steps/2)/7);
+          dr+=.054*sin(1.33*i+z)+.035*cos(4*z-i)-.49*edge**6;
+          light-=.25*edge**4;
+        }
+        const radius=r+dr;
+        const y=foot===2?-.68:foot===1?.26:.57+(radius-.54)*cos(angle);
+        const k=position.length/3, baseTint=foot===2?sleeve:tint;
+        position.push(radius*t,base+y,z);
+        light*=foot===2?.33:foot===1?.66:1;
+        color.push(baseTint.r*light,baseTint.g*light,baseTint.b*light);
+        uv.push(angle*r+foot*.42*Math.sign(angle),tint===snow?.5:(z+3.5)/.875);
+        if(i>lo&&j)faces.push(k-stride-1,k-stride,k-1,k-1,k-stride,k);
+      }
+    }
+  }
+  for(let i=0;i<8;i++){
+    const z=(i-4)*.875, p=panels[i%2];
+    sweep([[z,.08,p,.39],[z+.062,-.052,p,.85],[z+.4375,-.13,p,1],
+      [z+.813,-.052,p,.85],[z+.875,.08,p,.39]]);
+    sweep([[z+.875,.25,p,.61],[z+.4375,.395,p,1],[z,.25,p,.61]]);
+  }
+  // Rounded end guards with a pale visibility stripe around each mouth.
+  for(const side of [-1,1]){
+    const rim=[[3.44,.08,sleeve,.62],[3.49,-.18,sleeve,.89],[3.62,-.235,sleeve,1],
+      [3.77,-.16,sleeve,1],[3.82,.016,sleeve,.85],[3.84,.041,stripe,1],
+      [3.84,.14,stripe,1],[3.82,.162,sleeve,.9],[3.79,.38,sleeve,1],
+      [3.66,.51,sleeve,1],[3.5,.465,sleeve,.86],[3.44,.21,sleeve,.65]];
+    sweep(side>0?rim:rim.reverse().map(([z,...rest])=>[-z,...rest]));
+  }
+  // A soft snow blanket curls into the outer skin around the edges.
+  sweep(Array.from({length:19},(_,i)=>[(9-i)*3.71/9,.63,snow,1]),7,21);
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.Float32BufferAttribute(position,3));
+  geo.setAttribute('color',new T.Float32BufferAttribute(color,3));
+  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  geo.setIndex(faces);geo.computeVertexNormals();
+  return geo;
 }
 
 function bellPost(){
@@ -266,12 +336,15 @@ export function funProps(world,scene){
     group.add(m);
     return m;
   };
-  const bells=[], clocks=[];
+  const bells=[], clocks=[], cloth=tunnelCloth();
   for(const piste of slopes){
     const f=piste.fun, w=piste.width;
     const colors=f.theme==='race'?[0xe8331f,0xf4f4f0]:[0x2bb673,0xff8a1f];
-    const arch=tunnel(w*2,colors);
-    for(const along of f.tunnels||[])place(arch,spot(world,piste,along),0,0);
+    for(const along of f.tunnels||[]){
+      const s=spot(world,piste,along);
+      const arch=place(new T.Mesh(tunnel(world,s,w,colors),cloth),s);
+      arch.receiveShadow=true;
+    }
     const names=Object.keys(animals);
     (f.animals||[]).forEach((along,i)=>{
       const side=i%2?1:-1, s=spot(world,piste,along,side*(w+1.8));
