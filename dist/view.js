@@ -212,6 +212,10 @@ export class View {
     this.gate=null;
     for(const scene of [this.scene,this.tunnel?.scene])release(scene);
     this.scene=this.mountain=this.tunnel=this.traffic=null;
+    // At the menu, child nodes still point to their parent scene and
+    // the snow effects hold terrain samplers. Release both references.
+    this.sun=this.pivot=this.rider=this.arms=this.contact=null;
+    this.pass=this.noise=this.weather=this.snowfall=this.spray=this.trail=this.fun=null;
   }
 
   load(c,board,look=outfit(board)) {
@@ -237,8 +241,6 @@ export class View {
     const skyLight=new T.HemisphereLight(c.forest?0x8cafff:0x9ec8ff,0xdbeaff,c.forest?1.12:1.04);
     scene.add(sun,sun.target,skyLight);
     this.pivot=new T.Group();
-    this.rider=null;   // a new scene gets a new rider
-    this.arms=null;
     this.dress(board,look);
     scene.add(this.pivot);
     this.spray=snowSpray(scene,this.lightOffset,c.forest,phone,this.weather?.sunlit,this.mountain?.wear);

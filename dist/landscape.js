@@ -387,6 +387,23 @@ export function snowShade(light){
   };
 }
 
+// The resort stays cached after the player changes mountains. Keep the
+// collision list independent of the scene and its terrain buffers.
+function installObstacles(world,nearby){
+  // What you would hit at (x,z) flying at height y: its top and kind, or null.
+  // What stops you at a point, if you are lower than its top. obstacle(x,z)
+  // is the same test for anyone on the snow, whatever their height.
+  world.obstacleAt=(x,z,y=-Infinity)=>{
+    if(world.houseAt(x,z))return {top:Infinity,kind:'house'};
+    for(const p of nearby){
+      const top=obstacleTop(p,x,z);
+      if(y<top)return {top,kind:p.kind};
+    }
+    return null;
+  };
+  world.obstacle=(x,z)=>world.obstacleAt(x,z);
+}
+
 export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) {
   const stands=woodland(world,scene,noise,shadeAt,kit.maps,phone);
   const sun=noise.userData.sky.skySun.value;
@@ -515,18 +532,7 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) 
     const dim=shadeAt(p.x,p.z,p.y+.6*tops[p.kind]*p.scale*height);
     return {near,variant:variant%looks.length,c,s,height,up,out,dim};
   }
-  // What you would hit at (x,z) flying at height y: its top and kind, or null.
-  // What stops you at a point, if you are lower than its top. obstacle(x,z)
-  // is the same test for anyone on the snow, whatever their height.
-  world.obstacleAt=(x,z,y=-Infinity)=>{
-    if(world.houseAt(x,z))return {top:Infinity,kind:'house'};
-    for(const p of nearby){
-      const top=obstacleTop(p,x,z);
-      if(y<top)return {top,kind:p.kind};
-    }
-    return null;
-  };
-  world.obstacle=(x,z)=>world.obstacleAt(x,z);
+  installObstacles(world,nearby);
   let lastX=Infinity,lastZ=Infinity,patches=new Map();
   return ({x,z})=>{
     keepBuilding();
