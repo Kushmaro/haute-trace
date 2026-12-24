@@ -74,6 +74,19 @@ test('holding a nose press through a butter pivots on the same foot and exits sw
   assert.equal(r.butterSpin,0);
 });
 
+test('dropping the free end of a butter does not whip it through a quarter turn',()=>{
+  for(const steer of [-1,1]){
+    const r=advance(ride(),.46,{grind:true,railDir:'up',steer});
+    assert.ok(Math.abs(r.butterSpin)>.17);
+    for(let i=0;i<30;i++){
+      const before=r.butterSpin;
+      r.step(1/60,{});
+      assert.ok(Math.abs(r.butterSpin-before)<=.017);
+    }
+    assert.ok(Math.abs(r.butterSpin)<.001);
+  }
+});
+
 test('a short counter-tap centres a nose or tail press without turning or changing feet',()=>{
   for(const railDir of ['up','down'])for(const goofy of [false,true]){
     const r=ride(.2),hold={grind:true,railDir};

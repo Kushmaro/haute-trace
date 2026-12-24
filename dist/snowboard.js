@@ -9,6 +9,12 @@ export const boards={
 const {abs,sign,min,max,exp,cos,sin}=Math;
 const ease=(a,b,h)=>a+(b-a)*(1-exp(-h));
 
+// Keep the free shovel within one turn per second on release, including
+// a pop just short of 90 degrees. Ease the final few degrees into line.
+export function unwindButter(turn,dt){
+  return turn-sign(turn)*min(dt,abs(turn)*(1-exp(-dt*16)));
+}
+
 // Tap to correct the lean. Hold past the tap window to pivot instead.
 // The loaded foot stays put through a 180, so the drift stays continuous.
 function balancePress(r,steer,counter,dt){
@@ -63,7 +69,7 @@ export function boardTurn(r,keys,dt,cross){
       r.press=-r.press;
       r.signal('trick',(end>0?'Nose':'Tail')+' butter 180',r.switchStance?'Switch':'Riding out');
     }
-  }else r.butterSpin=ease(r.butterSpin,0,dt*16);
+  }else r.butterSpin=unwindButter(r.butterSpin,dt);
 
   const toe=steer*foot>0, switchWeight=r.switchStance&&r.boardType!=='freestyle'?.89:1;
   const rate=steer*r.edge<=0?9:toe?5.9:5.1;

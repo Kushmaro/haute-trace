@@ -1,5 +1,5 @@
 import { RiderMotion } from './freestyle.js';
-import { boards, boardTurn } from './snowboard.js';
+import { boards, boardTurn, unwindButter } from './snowboard.js';
 import { snowAt } from './snow-conditions.js';
 import { railAt, lockRail, rideRail } from './grind.js';
 import { clamp } from './course.js';
@@ -437,7 +437,7 @@ export class FreeRide extends RiderMotion {
       this.edge*=exp(-dt*3);
       this.inclination*=exp(-dt*3);
       this.flex*=exp(-dt*9);this.release*=exp(-dt*9);
-      this.butter*=exp(-dt*12);this.butterSpin*=exp(-dt*16);
+      this.butter*=exp(-dt*12);this.butterSpin=unwindButter(this.butterSpin,dt);
     }
     else{
       const snow=this.snow=snowAt(this);
