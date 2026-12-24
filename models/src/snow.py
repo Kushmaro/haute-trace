@@ -11,7 +11,7 @@ uv = (np.arange(N, dtype='f')+.5)/N
 u, v = uv[None, :], uv[:, None]
 
 
-def noise(nx, ny):
+def noise(nx, ny, source=rng):
     """Wrap both axes, including the derivatives at the edges."""
     def axis(n):
         pos = uv*n
@@ -20,7 +20,7 @@ def noise(nx, ny):
         return i, (i+1) % n, f*f*(3-2*f)
     a, b, x = axis(nx)
     c, d, y = axis(ny)
-    grid = rng.uniform(-1, 1, (ny, nx))
+    grid = source.uniform(-1, 1, (ny, nx))
     rows = grid[:, a]*(1-x) + grid[:, b]*x
     return rows[c]*(1-y[:, None]) + rows[d]*y[:, None]
 
@@ -43,10 +43,19 @@ pits = np.maximum(0, noise(196, 206))**2
 chips = np.maximum(0, noise(72, 81)+.32*noise(160, 144)-.16)**1.6
 wear = sst(-.65, .63, noise(8, 4)+.43*noise(34, 24)+.19*noise(94, 72))
 phase = u*50+.038*noise(12, 3)+.014*noise(100, 50)
-fin = (.5+.5*np.cos(2*np.pi*phase))**.61
-flute = (fin-.5)*(1-.68*wear)
-h = .012*flute+.003*chips-.0013*pits+.004*noise(31, 8)+.002*noise(64, 50)
-snow('groomed', 3, h, 1+.17*flute-.074*pits+.061*chips+.036*noise(34, 17))
+# A worn tooth leaves a broad, shallow trench. Snowballs dragged by the
+# apron partially fill it, breaking the perfect rows in the normal map.
+detail = np.random.default_rng(413)
+tooth = noise(50, 2, detail)
+crush = sst(.34, .72, tooth+.21*noise(26, 13, detail))
+pellets = sst(.18, .83, noise(148, 106, detail)+.39*noise(316, 305, detail))
+cluster = sst(-.04, .52, noise(14, 8, detail)+.25*noise(50, 18, detail))
+fin = (.5+.5*np.cos(2*np.pi*(phase+.074*tooth)))**.68
+flute = (fin-.5)*(1-.78*wear)*(1-.76*crush)*(1-.39*cluster)
+crumbs = pellets*(.31+.69*cluster)
+h = .010*flute+.003*chips-.0013*pits+.004*noise(31, 8)+.002*noise(64, 50)
+h += .0031*crumbs-.0021*crush+.0016*noise(146, 22, detail)
+snow('groomed', 3, h, 1+.121*flute-.074*pits+.061*chips+.085*crumbs-.035*crush+.033*noise(34, 17))
 
 # Wind slab over six metres. Round backs, a steeper lee edge, then small,
 # broken sastrugi. The two frequencies are skewed relative to one another.
@@ -55,8 +64,12 @@ lip = (.5+.5*np.sin(2*np.pi*flow))**2*sst(-.55, .4, noise(5, 6))
 drift = noise(3, 5)+.32*noise(6, 12)+.085*noise(13, 30)
 crust = sst(-.4,.15,noise(7, 17)+.36*noise(29, 68))
 flakes = noise(117, 204)+.54*noise(283, 290)
-h = .115*drift+.034*lip+.012*crust+.005*noise(41, 104)+.0025*flakes
-snow('powder', 6, h, 1+.062*drift+.076*lip+.054*(crust-.5)+.046*flakes)
+# Fluted tails behind crust fragments, along the prevailing wind. The
+# secondary ridges gather on the lee side of the main drift.
+curl = 5*u+20*v+.84*noise(4, 8, detail)+.22*noise(9, 18, detail)
+scales = sst(.38, .92, .5+.5*np.sin(2*np.pi*curl))*sst(.03, .67, noise(8, 21, detail))
+h = .122*drift+.051*lip+.016*crust+.005*noise(41, 104)+.0025*flakes+.014*scales
+snow('powder', 6, h, 1+.078*drift+.102*lip+.061*(crust-.5)+.043*flakes+.052*scales)
 
 # Recessed, pressure-dependent ski and snowboard cuts, with a bank of
 # thrown snow on the outside edge of each arc. Only rasterize a narrow
