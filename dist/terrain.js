@@ -220,6 +220,26 @@ function* buildTile(world,shadeAt,left,top,step,edge){
       faces[f++]=k+1;faces[f++]=k+n;faces[f++]=k+n+1;
     }
   }
+  // Traffic packs the 18 m approach to the gates and the unloading lane.
+  // Fade back into the drifts beyond the apron. Only the extra wind slab
+  // changes here, never the base elevation used for riding.
+  if(near)for(const lift of world.lifts||[])for(let end=0;end<2;end++){
+    const [x,z]=lift.points.at(end?-1:0),u=x-left,v=z-top;
+    if(u<-36||v<-36||u>size+36||v>size+36)continue;
+    const {yaw}=lift.at(end),c=cos(yaw),s=sin(yaw);
+    for(let j=Math.max(0,Math.ceil((v-36)/step));j<n&&j*step<=v+36;j++){
+      for(let i=Math.max(0,Math.ceil((u-36)/step));i<n&&i*step<=u+36;i++){
+        const k=j*n+i,dx=i*step-u,dz=j*step-v;
+        const along=(dx*s-dz*c)*(end?1:-1),side=dx*c+dz*s-2.8;
+        const d=hypot(side,along-clamp(along,0,18));
+        if(d>=14)continue;
+        const packed=1-T.MathUtils.smoothstep(d,7,14);
+        banks[k]*=1-packed;
+        const a=4*k+2;
+        if(piste[a]>=0)piste[a]=Math.max(piste[a],packed);
+      }
+    }
+  }
   // Slope determines where snow collects, before the banks alter its normal.
   if(near)for(let j=1;j<rows-1;j++)for(let i=1;i<n-1;i++){
     const k=j*n+i;

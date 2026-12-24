@@ -63,6 +63,28 @@ test('powder banks meet across tiles and stay off packed snow, water and cliffs'
   assert.ok(Math.min(...bank) > 0 && Math.max(...bank) - Math.min(...bank) > .2);
 });
 
+test('lift queues and exits flatten the drifts on both sides of a tile boundary',()=>{
+  const world={ground:()=>2000,snow:()=>SNOW.depth,water:()=>false,area:()=>null,nearest:()=>null};
+  const tile=x=>terrainTile(world,()=>0,x,0,4).attributes;
+  const bare=tile(0);
+  world.lifts=[{points:[[0,200],[0,80]],at:t=>({x:0,z:t?80:200,yaw:0})}];
+  const left=tile(-400),right=tile(0);
+  assert.deepEqual(right.position.array,bare.position.array);
+  for(let j=0;j<=100;j++){
+    const k=j*101;
+    assert.equal(right.drift.getX(k),left.drift.getX(k+100));
+    assert.equal(right.piste.getZ(k),left.piste.getZ(k+100));
+  }
+  for(const z of [64,80,200,216,220]){
+    const row=z/4*101;
+    assert.equal(right.drift.getX(row+1),0);
+    assert.ok(right.piste.getZ(row+1)>.9);
+    assert.equal(right.drift.getX(row+6),bare.drift.getX(row+6));
+    assert.ok(right.drift.getX(row+3)>0&&right.drift.getX(row+3)<bare.drift.getX(row+3));
+  }
+  assert.equal(right.drift.getX(35*101+1),bare.drift.getX(35*101+1));
+});
+
 test('drift heights follow both terrain triangles through a non-planar cell', () => {
   const field = [.1, .2, .4, .1];
   assert.ok(Math.abs(driftHeight(field, .25, .25) - .2) < 1e-6);
