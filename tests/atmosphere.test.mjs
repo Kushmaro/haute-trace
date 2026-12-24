@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as T from '../dist/vendor/three.module.js';
 import { atmosphere, alpineSnow } from '../dist/alpine.js';
 import { cloudShadow } from '../dist/atmosphere.js';
 import { facadeGeometry, villageMaterial } from '../dist/facade.js';
 import { createLandscape, snowShade } from '../dist/landscape.js';
 import { makeScenery } from '../dist/scenery.js';
-import { release } from '../dist/kit.js';
+import { kit, readGLB, release } from '../dist/kit.js';
 
 for(const [name,light,evening] of [
   ['day',new T.Vector3(-64,34,-32),false],
@@ -97,6 +98,63 @@ test('mapped stone footings follow the snowline along a sloping facade',()=>{
   assert.ok([...rows.values()].some(row=>
     row.find(([x])=>x===-9)?.[1]>row.find(([x])=>x===9)?.[1]+.1));
   geometry.dispose();
+});
+
+test('stone contact interpolates to the surveyed snowline on both village meshes',()=>{
+  const house={x:0,z:0,height:13,rings:[[[-9,-6],[9,-6],[9,6],[-9,6]]]};
+  const world={id:'tignes',ground:(x,z)=>1800+.15*x+.07*z};
+  for(const far of [false,true]){
+    const geometry=facadeGeometry(world,[house],far,()=>.6);
+    const {position,uv,ridge}=geometry.attributes;
+    let underground=false,exposed=false;
+    for(let i=0;i<position.count;i++){
+      const tile=Math.floor(uv.getX(i)*4)+4*Math.floor((1-uv.getY(i))*4);
+      if(tile!==2)continue;
+      const height=position.getY(i)-world.ground(position.getX(i),position.getZ(i));
+      const clearance=(ridge.getY(i)*255-128)*.25;
+      assert.ok(Math.abs(clearance-height)<.126);
+      assert.equal(ridge.getX(i),.6);
+      if(clearance<0)underground=true;
+      if(clearance>1.3)exposed=true;
+    }
+    assert.ok(underground&&exposed);
+    geometry.dispose();
+  }
+});
+
+test('far crags shed snow on steep walls and shield direct sunlight on back slopes',t=>{
+  const saved={...kit},meshes={},materials={};
+  t.after(()=>Object.assign(kit,saved));
+  for(const name of ['rocks','trees','buildings']){
+    const file=readFileSync(new URL('../dist/models/'+name+'.glb',import.meta.url));
+    Object.assign(meshes,readGLB(file.buffer.slice(file.byteOffset,file.byteOffset+file.length)).meshes);
+  }
+  for(const mesh of Object.values(meshes))for(const m of mesh.materials)materials[m]??=new T.MeshLambertMaterial();
+  Object.assign(kit,{meshes,materials,ready:true});
+  const scene=new T.Scene(),light=new T.Vector3(-64,34,0),shade=snowShade(light);
+  scene.fog=new T.FogExp2(0x99bce0,.00009);
+  const noise=atmosphere(scene,light,false);
+  const world={houses:[],ground:(x,z)=>2800+Math.abs(x)*(z>0?.95:.48),
+    cleared:(x,z)=>Math.abs(z)<60||Math.abs(z)>360||Math.abs(x)<800||Math.abs(x)>1100};
+  createLandscape(world,scene,makeScenery(),shade,()=>0,noise)({x:0,z:0});
+  let sheltered=false,lit=false,mellow=false;
+  for(const mesh of scene.children.filter(m=>m.isInstancedMesh&&m.count)){
+    const shader={...T.ShaderLib.lambert,uniforms:{}};
+    mesh.material.onBeforeCompile(shader);
+    assert.match(shader.fragmentShader,/reflectedLight.directDiffuse\*=.84\*sunlight/);
+    for(let i=0;i<mesh.count;i++){
+      const x=mesh.instanceMatrix.array[i*16+12],z=mesh.instanceMatrix.array[i*16+14];
+      const sun=mesh.instanceColor.getX(i),bare=mesh.instanceColor.getY(i);
+      if(z<0){assert.ok(bare<.1);mellow=true;continue;}
+      assert.equal(bare,1);
+      if(x<0){assert.ok(sun<.2);sheltered=true;}
+      else {assert.equal(sun,1);lit=true;}
+    }
+  }
+  assert.ok(sheltered&&lit&&mellow);
+  release(scene);
+  noise.dispose();
+  shade.map.dispose();
 });
 
 test('outcrop shadows beyond the camera map are cast downhill from the sun, with a solid contact core',()=>{

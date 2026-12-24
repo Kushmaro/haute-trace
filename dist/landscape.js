@@ -11,7 +11,7 @@ const tile=144, horizon=phone?2200:3000, local=740;
 
 // A sparse set of tall trees, exposed ridges and villages remains visible in
 // the valley. The denser understory is only generated close to the rider.
-function populate(world,i,j,distant) {
+function populate(world,i,j,distant,sun) {
   const seed=Math.imul(i,73856093)^Math.imul(j,19349663);
   const random=randomSeed(seed+(distant?1757:0));
   const points=[];
@@ -34,8 +34,16 @@ function populate(world,i,j,distant) {
     const variation=random();
     const range=distant ? 1200+variation*(horizon-1200) : 248+variation**2*(local-248);
     function add(kind,x,y,z,scale,rotation,reach) {
-      points.push({kind,x,y,z,scale,angle:rotation,range:reach**2,
-        close:(79+variation*39)**2, middle:(244+variation*121)**2});
+      const point={kind,x,y,z,scale,angle:rotation,range:reach**2,
+        close:(79+variation*39)**2, middle:(244+variation*121)**2};
+      if(kind==='crag'){
+        // A shelf on a steep face sheds much of its cap. Even the flat
+        // tops of broken blocks receive little sun on a north-facing wall.
+        const facing=(sun.y-(sun.x*dx+sun.z*dz)/12)/Math.sqrt(1+slope*slope);
+        point.sun=.12+.88*T.MathUtils.smoothstep(facing,-.1,.29);
+        point.bare=T.MathUtils.smoothstep(slope,.46,.91);
+      }
+      points.push(point);
     }
     function clear(w,d) {
       const u=Math.cos(angle),v=Math.sin(angle);
@@ -113,35 +121,39 @@ function rockMaterial(){
   material.onBeforeCompile=shader=>{
     shader.uniforms.cliff={value:kit.maps.cliff_color};
     shader.uniforms.relief={value:kit.maps.cliff_normal};
-    const seam='varying vec3 ledge; varying float cover;\n';
+    const seam='varying vec3 ledge; varying float cover, sunlight;\n';
     shader.vertexShader=seam+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
       ledge=(instanceMatrix*vec4(position,1.)).xyz;
       cover=color.r;
+      sunlight=1.;
       #ifdef USE_INSTANCING_COLOR
-        vColor.xyz=instanceColor.xyz;
-      #else
-        vColor.xyz=vec3(1.);
-      #endif`);
+        sunlight=instanceColor.r;
+        cover*=1.-.43*instanceColor.g;
+      #endif
+      vColor.xyz=vec3(1.);`);
     shader.fragmentShader=seam+'uniform sampler2D cliff,relief;\n'+shader.fragmentShader
       .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
         vec2 face=vec2(ledge.x*.76+ledge.z*.65,-ledge.y+.21*ledge.x-.14*ledge.z)/14.;
         vec3 stone=texture2D(cliff,face).rgb;
         vec2 split=texture2D(relief,face).xy-.5;
         float cap=smoothstep(.42,.75,cover+split.y*.64+.59*(stone.r-.12));
-        diffuseColor.rgb*=mix(stone*vec3(.69,.78,.9),vec3(.7,.82,.96),cap);
+        cap*=smoothstep(.22,.77,(normal*mat3(viewMatrix)).y);
+        diffuseColor.rgb*=mix(stone*vec3(.54,.62,.74),vec3(.7,.82,.96),cap);
         normal=normalize(normal+mat3(viewMatrix)*vec3(split.x*.76,split.y,split.x*.65)*(1.-.84*cap));
+      `).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+        reflectedLight.directDiffuse*=.84*sunlight;
+        reflectedLight.indirectDiffuse*=mix(vec3(.76,.89,1.13),vec3(1.),sunlight);
       `);
   };
   return material;
 }
 
 // Every kind has one or more looks, each with a near, middle and far model.
-function makeLooks(models,material) {
+function makeLooks(models,material,rock) {
   const looks={};
   for(const [kind,levels] of Object.entries(landscapeModels(models)))
     looks[kind]=[levels.map(geometry=>({geometry,material}))];
   if(!kit.ready) return looks;
-  const rock=rockMaterial();
   const levels=(name,far)=>[model(name),model(name+'_lod1'),far||model(name+'_lod2')];
   const chalet=looks.chalet[0][2], block=looks.residence[0][2];
   return {
@@ -249,7 +261,9 @@ export function snowShade(light){
 }
 
 export function createLandscape(world,scene,models,shade,shadeAt,noise) {
+  const sun=noise.userData.sky.skySun.value;
   const material=new T.MeshLambertMaterial({vertexColors:true});
+  const rock=kit.ready?rockMaterial():null;
   const buildings=kit.ready?villageMaterial(kit.materials.Buildings,world.forest,noise):null;
   // The untextured silhouettes share the village lighting and instance data.
   const silhouettes=villageMaterial(material,world.forest,noise);
@@ -261,7 +275,7 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
   // Sculpted trees switch to cards sooner, so the cards need room for more.
   if(kit.ready){budgets.pine[2]+=1700;budgets.fir[2]+=2000;}
   const shrink=kit.ready?{pine:.3,fir:.3}:{};
-  for(const [kind,looks] of Object.entries(makeLooks(models,material))) {
+  for(const [kind,looks] of Object.entries(makeLooks(models,material,rock))) {
     const house=kind==='chalet'||kind==='residence';
     batches[kind]=looks.map(levels=>levels.map(({geometry,material},lod)=>{
       const surface=material===kit.materials.Buildings?buildings:house?silhouettes:material;
@@ -398,8 +412,8 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
         const distance=(x-(i+.5)*tile)**2+(z-(j+.5)*tile)**2;
         if(distance>(horizon+103)**2) continue;
         const key=i+512*j;
-        const patch=patches.get(key)||{outer:populate(world,i,j,true)};
-        if(distance<(local+103)**2) patch.inner ||= populate(world,i,j,false);
+        const patch=patches.get(key)||{outer:populate(world,i,j,true,sun)};
+        if(distance<(local+103)**2) patch.inner ||= populate(world,i,j,false,sun);
         else if(distance>(local+tile)**2) patch.inner=null;
         visible.set(key,patch);
         order.push({distance,patch});
@@ -421,8 +435,11 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
         const height=stretch(p);
         const lean=cliff?.22*Math.cos(p.z):0;
         matrix.set(c,0,s,p.x, lean*c,p.scale*height,-lean*s,p.y-.08, -s,0,c,p.z, 0,0,0,1);
-        const dim=shadeAt(p.x,p.z,p.y+.6*tops[p.kind]*p.scale);
-        mesh.setColorAt(mesh.count,tint.setRGB(1-.69*dim,1-.49*dim,1-.19*dim));
+        const dim=shadeAt(p.x,p.z,p.y+.6*tops[p.kind]*p.scale*height);
+        // Only the distant rock shader decodes sunlight and snow loss.
+        if(mesh.material===rock)tint.setRGB((1-dim)*(p.sun??1),p.bare??0,0);
+        else tint.setRGB(1-.69*dim,1-.49*dim,1-.19*dim);
+        mesh.setColorAt(mesh.count,tint);
         mesh.setMatrixAt(mesh.count++,matrix);
         if(d<254**2)shade.stamp(p);
         if(d<p.close) nearby.push(p);

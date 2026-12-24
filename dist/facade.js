@@ -23,13 +23,14 @@ export function villageMaterial(source,evening,noise){
     Object.assign(shader.uniforms,noise.userData.sky,{grain:{value:noise},elapsed:noise.userData.elapsed});
     shader.uniforms.roomLight={value:evening?1.18:.21};
     shader.vertexShader=`
-      varying float shadow;
+      varying float shadow, clearance;
       #ifndef USE_INSTANCING
-        attribute float ridge;
+        attribute vec2 ridge;
       #endif
     `+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
       #ifdef USE_INSTANCING
         shadow=0.;
+        clearance=position.y*instanceMatrix[1].y;
         #ifdef USE_INSTANCING_COLOR
           // Red and green hold the amount of shade at the base and roof.
           shadow=mix(instanceColor.r,instanceColor.g,smoothstep(.0,13.,position.y));
@@ -38,14 +39,20 @@ export function villageMaterial(source,evening,noise){
           vColor.rgb*=mix(vec3(.45,.55,.68),vec3(1.),smoothstep(-.4,2.,position.y));
         #endif
       #else
-        shadow=ridge;
+        shadow=ridge.x;
+        clearance=(ridge.y*255.-128.)*.25;
       #endif`);
     shader.fragmentShader=`
-      varying float shadow;
+      varying float shadow, clearance;
       uniform float roomLight,elapsed;
       uniform sampler2D grain;
       ${cloudLayer}
     `+shader.fragmentShader
+      .replace('#include <color_fragment>',`#include <color_fragment>
+        // The narrow contact band follows the snowline even when a wall
+        // is drawn as a single panel with both bottom corners underground.
+        float contact=1.-smoothstep(-.16,1.28,clearance);
+        diffuseColor.rgb*=1.-vec3(.46,.38,.26)*contact;`)
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
         vec2 cell=vec2(vMapUv.x,1.-vMapUv.y)*4.;
         float panel=floor(cell.x)+4.*floor(cell.y);
@@ -78,7 +85,7 @@ function builder(shadeAt,ground){
   // A sunlit roof can emerge while the stone base is still in shade.
   function vertex(x,y,z){
     position.push(x,y,z);
-    if(shadeAt)ridge.push(round(shadeAt(x,z,y)*255));
+    if(shadeAt)ridge.push(round(shadeAt(x,z,y)*255),255);
   }
   let n=0;
   const cell=(tile,u,v)=>uv.push((tile%4)/4+.0012+.2476*u,1-(floor(tile/4)/4+.0012+.2476*v));
@@ -95,6 +102,8 @@ function builder(shadeAt,ground){
       if(tile===STONE){
         const i=position.length-3;
         const height=position[i+1]-ground(position[i],position[i+2]);
+        // Signed quarter metres in the second byte of the ridge attribute.
+        if(shadeAt)ridge[ridge.length-1]=max(0,min(255,128+round(height*4)));
         k*=.48+.52*T.MathUtils.smoothstep(height,-.6,2.1);
       }
       color.push(tint[0]*k,tint[1]*k,tint[2]*k);
@@ -132,7 +141,7 @@ function builder(shadeAt,ground){
     geometry.setAttribute('normal',pack(normal,Int8Array,3,127));
     geometry.setAttribute('uv',pack(uv,Uint16Array,2,65535));
     geometry.setAttribute('color',pack(color,Uint8Array,3,255));
-    if(shadeAt)geometry.setAttribute('ridge',new T.Uint8BufferAttribute(ridge,1,true));
+    if(shadeAt)geometry.setAttribute('ridge',new T.Uint8BufferAttribute(ridge,2,true));
     geometry.setIndex(index);
     return geometry;
   }
