@@ -420,7 +420,7 @@ export function buildTerrain(world,scene,noise,light){
   shade.session={value:0};
   const {capture,draw}=instanceSelection();
   const land=createLandscape(world,scene,models,shade,shadeAt,noise,capture);
-  const lifts=buildLifts(world,scene,models,capture), posts=markers(world,scene), venues=createVenues(world,scene);
+  const lifts=buildLifts(world,scene,models,capture,noise,shadeAt), posts=markers(world,scene), venues=createVenues(world,scene);
   spindrift(world,scene,noise,light);
   const range=hasAlps()?addRange(world,scene,light,noise,phone):null;
   const map=range?survey(world):world;

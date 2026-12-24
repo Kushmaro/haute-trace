@@ -113,6 +113,19 @@ def gondola(det=1):
     k.loft(rows,[c for y,r,c in profile[1:]],[i for i in range(len(profile)-1) if -3.18<=profile[i][0]<-2.13])
     if det:
         snowpad(k,(0,-1.88,0),.96,.80,.15)
+        # Insulated ceiling, handrails and two facing upholstered benches.
+        k.box((0,-2.066,0),(.95,.029,.76),PAD)
+        k.box((0,-3.856,0),(.86,.06,.82),DARK)
+        for s in (-1,1):
+            k.box((0,-3.49,s*.53),(.91,.065,.258),RUBBER)
+            k.box((0,-3.32,s*.825),(.88,.371,.038),NAVY,rotx(.08*s))
+            for x in (-.6,0,.6):
+                k.box((x,-3.393,s*.56),(.292,.045,.22),PAD)
+                k.box((x,-3.124,s*.77),(.287,.17,.029),PAD,rotx(.08*s))
+                k.box((x,-3.00,s*.728),(.276,.009,.012),ALLOY)
+            k.tube([(-.84,-2.125,s*.56),(-.84,-2.25,s*.56),(.84,-2.25,s*.56),(.84,-2.125,s*.56)],.017,STEEL,6)
+            k.box((s*1.04,-3.504,0),(.026,.32,.49),NAVY)
+            k.box((s*1.018,-3.184,0),(.037,.013,.49),ALLOY)
         # Door frames and seals follow the curvature of the glass.
         for s in (-1,1):
             for z in (-.56,0,.56):

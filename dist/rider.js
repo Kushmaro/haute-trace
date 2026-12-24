@@ -302,7 +302,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
     goofy=false, reversed=switchStance>=.5, boardType, flex=0, release=0, slip, butter=0, butterSpin=0, popFoot=0,
     landingGrade, catchTurn=0, crashProgress, crashSide=1, slam=0,
     grabDir, trickDir, spin:turns=0, flip:inversions=0, rotations,
-    bank=0, fallSide=1, gait='', stride=0, cadence=0, sit=0, helmet=false, reduced=false}) {
+    bank=0, fallSide=1, gait='', stride=0, cadence=0, sit=0, footwell=0, helmet=false, reduced=false}) {
     // Reach before impact, bounce once on the hip, then push up off the snow.
     // Use the simulation clock so the whole fall also plays backwards.
     let brace=0,kick=0;
@@ -567,8 +567,13 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
       torso.position.set(0,.13,.02);
       torso.rotation.set(.06,0,0);
       head.rotation.set(-.05+.03*Math.sin(time*.9),.25*Math.sin(time*.37),0,'YXZ');
-      if (board) { snowboard.position.set(0,-.52,-.49); snowboard.rotation.set(0,Math.PI/2,.12,'YXZ'); }
-      else for (const {side:s,gear} of limbs) { gear.position.set(s*.13,-.52,-.50); gear.rotation.set(.13,s*.02,0,'YXZ'); }
+      // Rest the bases on the cabin floor. Long skis fit diagonally.
+      const feet=footwell?-Math.min(.52,footwell+.005):-.52;
+      if (board) { snowboard.position.set(0,feet,-.49); snowboard.rotation.set(0,Math.PI/2,footwell?0:.12,'YXZ'); }
+      else for (const {side:s,gear} of limbs) {
+        gear.position.set(s*.13,feet,footwell?-.435:-.50);
+        gear.rotation.set(footwell?0:.13,footwell?.29:s*.02,0,'YXZ');
+      }
     }
     // Turn the shoulders against the pelvis. The bindings keep the hip line
     // across the board during winding, sideslips and the start of a carve.
@@ -720,6 +725,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
           .73+.46*glide+.38*jump+swing*2.9).setLength(1.24);
         offset.applyAxisAngle(up,slide*Math.PI/2-Math.PI*switchStance);
         offset.y = Math.max(.02-hand.y,offset.y);
+        if(footwell)offset.set(s*.71,-.64,-.76);
         span(pole,offset.add(hand),hand);
       }
     }

@@ -175,6 +175,35 @@ test('a sculpted chair matches its seat count and carries your own rider up', t 
   }
 });
 
+test('a glazed cabin samples the light on its lane and keeps the rider and equipment inside', () => {
+  const lift={type:'gondola',name:'Test',points:[[20,0],[20,-600]]};
+  const world=prepareLifts({lifts:[lift],ground:(x,z)=>2000-.3*z}),scene=new Scene();
+  const shade=(x,z,y)=>x===20&&z===-300&&y>2090?.75:0;
+  const draw=buildLifts(world,scene,{},null,{},shade);
+  const cabin=scene.children.find(o=>o.geometry===kit.meshes.gondola.geometry);
+  assert.ok(cabin.material.some(m=>m.transparent&&m.opacity>0&&m.opacity<1));
+  for(const board of [false,true]){
+    const p=lift.at(.5),run={...p,time:7,board,ride:{lift,t:.5}};
+    draw(run);
+    assert.equal(cabin.instanceColor.getX(0),.25);
+    scene.updateMatrixWorld(true);
+    const occupants=[];
+    scene.traverseVisible(o=>{if(o.isSkinnedMesh)occupants.push(o);});
+    assert.equal(occupants.length,1);
+    const mesh=occupants[0],v=new Vector3();
+    mesh.skeleton.update();
+    let bottom=Infinity;
+    for(let i=0;i<mesh.geometry.attributes.position.count;i++){
+      mesh.getVertexPosition(i,v).applyMatrix4(mesh.matrixWorld);
+      assert.ok(Math.abs(v.x-p.x)<1.07&&Math.abs(v.z-p.z)<.93);
+      bottom=Math.min(bottom,v.y-p.y-2.9);
+    }
+    assert.ok(bottom>=-3.796&&bottom< -3.786);
+    draw(run,true);
+    scene.traverseVisible(o=>assert.ok(!o.isSkinnedMesh));
+  }
+});
+
 test('seated riders sit still at the height of the seat', () => {
   for (const board of [false,true]) {
     const {geometry} = seatedRider(board,0xff0000,2), {position} = geometry.attributes;
