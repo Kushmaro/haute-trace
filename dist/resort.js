@@ -24,6 +24,23 @@ export function areaAt(id,x,z){
 }
 export const areaStart=(world,id)=>id==='val-disere'?world.lifts.find(l=>l.name===resorts[id].first):world.start;
 const loaded=new Map();
+
+// Fractional tree cover in 20 m cells. Centre texels between the elevation
+// samples so grove placement agrees with the distant canopy in the shader.
+export function treeSurvey(buffer,width){
+  if(!buffer||buffer.byteLength*4!==width*900)return;
+  const bits=new Uint8Array(buffer),pixels=new Uint8Array(width*900);
+  for(let i=0;i<pixels.length;i++)pixels[i]=85*((bits[i>>2]>>((i&3)*2))&3);
+  function treeCover(x,z){
+    const u=clamp(x/20+449.5,0,width-1), v=clamp(z/20+449.5,0,899);
+    const i=Math.min(width-2,Math.floor(u)),j=Math.min(898,Math.floor(v)),a=u-i,b=v-j,k=i+j*width;
+    return ((pixels[k]*(1-a)+pixels[k+1]*a)*(1-b)
+      +(pixels[k+width]*(1-a)+pixels[k+width+1]*a)*b)/255;
+  }
+  treeCover.pixels=pixels;
+  return treeCover;
+}
+
 export async function loadResort(id) {
   id=resorts[id]?.network||id;
   if(!loaded.has(id)) {
@@ -33,8 +50,13 @@ export async function loadResort(id) {
       return response[type]();
     };
     loaded.set(id, Promise.all([read(id+'.json'),read(id+'-elevation.bin','arrayBuffer'),
-      read(id+'-buildings.json'),read('lakes.json'),read(id+'-venues.json').catch(()=>[]),read(id+'-lift-details.json').catch(()=>({}))])
-      .then(([data,grid,buildings,lakes,venues,details])=>makeResort(id,{...data,lifts:withDetails(data.lifts,details),buildings,lakes:lakes[id],venues},new Int16Array(grid)))
+      read(id+'-buildings.json'),read('lakes.json'),read(id+'-venues.json').catch(()=>[]),read(id+'-lift-details.json').catch(()=>({})),
+      read(id+'-woodland.bin','arrayBuffer').catch(()=>null)])
+      .then(([data,grid,buildings,lakes,venues,details,cover])=>{
+        const heights=new Int16Array(grid);
+        const treeCover=treeSurvey(cover,heights.length/901-1);
+        return makeResort(id,{...data,lifts:withDetails(data.lifts,details),buildings,lakes:lakes[id],venues,treeCover},heights);
+      })
       .catch(error=>{loaded.delete(id);throw error;}));
   }
   return loaded.get(id);

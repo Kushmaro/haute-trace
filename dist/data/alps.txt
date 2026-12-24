@@ -7,3 +7,12 @@ Neither the licensor nor any entity responsible for Copernicus or delivery
 of the data accepts liability for its use. Unsuitable for navigation.
 
 https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM
+
+Woodland coverage
+
+© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium
+Zanaga et al. (2022), ESA WorldCover 10 m 2021 v200. https://doi.org/10.5281/zenodo.7254221
+https://creativecommons.org/licenses/by/4.0/
+
+The game projects the tree class onto each resort, averages it over 20 m
+cells and quantizes it to four coverage levels. Tree positions are simulated.
