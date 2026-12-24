@@ -9,7 +9,7 @@ export function jumpMesh(world,line,f,shadeAt){
   const width=f.ramp||f.kind==='roller'?line.width:2.5;
   const cols=8*width+1,rows=4*(f.end-f.start)+1,n=cols*rows;
   const positions=new Float32Array(3*n),tints=new Float32Array(3*n),marks=new Float32Array(4*n);
-  const sun=new Float32Array(n),faces=new Uint16Array((cols-1)*(rows-1)*6);
+  const sun=new Float32Array(n),grooming=new Float32Array(n),faces=new Uint16Array((cols-1)*(rows-1)*6);
   const edge=f.kind==='double'?6:1.65+.35*f.h;
   for(let j=0,k=0,b=0;j<rows;j++){
     const s=f.start+j/4,d=s-f.s;
@@ -20,6 +20,7 @@ export function jumpMesh(world,line,f,shadeAt){
       const fresh=T.MathUtils.smoothstep(h,0,.24),y=base+h+.006-.022*(1-fresh);
       positions.set([x,y,z],3*k);
       sun[k]=1-shadeAt(x,z,y);
+      grooming[k]=fresh*T.MathUtils.smoothstep(Math.min(width-side,s-f.start,f.end-s),0,1.25);
       marks.set([u,s,1+fresh,0],4*k);
       let dye=0;
       if(f.ramp){
@@ -46,7 +47,7 @@ export function jumpMesh(world,line,f,shadeAt){
   geo.setAttribute('piste',new T.BufferAttribute(marks,4));
   geo.setAttribute('sunlight',new T.BufferAttribute(sun,1));
   geo.setAttribute('drift',new T.BufferAttribute(new Float32Array(n),1));
-  geo.setAttribute('grooming',new T.BufferAttribute(new Float32Array(n).fill(1),1));
+  geo.setAttribute('grooming',new T.BufferAttribute(grooming,1));
   geo.setIndex(new T.BufferAttribute(faces,1));
   geo.computeVertexNormals();
   return geo;

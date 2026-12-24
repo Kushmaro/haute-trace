@@ -5,7 +5,8 @@ import { partyView } from './venues.js';
 const sights={
   tignes:[
     ['Saint-Jacques · Tignes 1800',2049.2,-4055.6,2104.3,-4066.1,11],
-    ['La Transfiguration · Le Lac',734,-1017,720,-1040,8]
+    ['La Transfiguration · Le Lac',734,-1017,720,-1040,8],
+    ['Saint-Bernard · Val d’Isère',6356.7,1359.1,6329.2,1373.4,12.4]
   ],
   'les-arcs':[
     ['Tour de l’Horloge · Arc 1950',1393.35,-821.78,1334.8,-811.5,13],

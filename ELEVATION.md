@@ -24,6 +24,18 @@ row = (z + 9000) / 20
 
 Run `python3 tools/elevation.py` from the repository root to regenerate the two files. The script uses the Python standard library and [IGN's raster WMS](https://data.geopf.fr/wms-r?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities). It requests layer `ELEVATION.ELEVATIONGRIDCOVERAGE.HIGHRES` in `IGNF:WGS84G` with the normal style and 32-bit BIL output. Half-cell padding places pixel centers on the game grid. The script checks the size and elevation range before writing each file.
 
+## Lighting on snow and rock
+
+The two `{resort}-relief.webp` files store lighting data in linear channels. Red measures visible skylight, green measures direct sunlight after ridge shadowing and blue estimates exposed rock from slope and curvature. The calculation uses an independent 5 m sample of IGN RGE ALTI® from 24 December 2026. Each 10 m texel averages four samples. The shader blends in this detail beyond the rider's immediate surroundings. It leaves board contact and navigation on the existing terrain.
+
+Run `uv run --with numpy --with scipy --with pillow python tools/relief.py` from the repository root to regenerate both maps. Keep the sun bearings in that script aligned with `dist/view.js`. The two strips per resort share a boundary between pixels. Each pixel is centred half a step from the boundary.
+
+## Woodlands
+
+The tree cover layer is derived from [ESA WorldCover 10 m 2021 v200](https://doi.org/10.5281/zenodo.7254221) by Zanaga et al. (2022), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [credits](dist/data/alps.txt) are included in the game. The map describes the fraction of trees across an area. Individual trees and their snow cover are simulated, and the game keeps runs clear.
+
+Download the [N45E006 Map tile](https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N45E006_Map.tif) and run `uv run --with numpy --with tifffile --with imagecodecs python tools/woodland.py ESA_WorldCover_10m_2021_v200_N45E006_Map.tif`. The conversion samples the tree class on a 5 m grid and averages it over each 20 m cell between elevation samples. The files `{resort}-woodland.bin` pack four cells per byte from west to east, starting with the low two bits. Rows run from north to south.
+
 ## The Alpine horizon
 
 Free Ride surrounds the local surveys with a single [Copernicus GLO-30](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) elevation grid for the French–Italian Alps. Both worlds use the same physical summits, projected from their respective map centres. The playing surface and the physics still use the local IGN data.
@@ -39,4 +51,6 @@ Free Ride surrounds the local surveys with a single [Copernicus GLO-30](https://
 
 The [renderer](dist/horizon.js) joins the outer mesh to the local tiles at 8 km from the centre tile along each axis. The mesh spacing progresses from 100 to 200 to 400 m. It ends at 48 km on desktop or 40 km on touch devices. Haze softens the boundary where the grid ends sooner. Relief at this distance is approximate. Snow, cliff exposure and shadows are simulated. The illustrated panorama remains available for Arcade and as a fallback if the distant terrain fails to load.
 
-From the repository root, run `uv run --with numpy --with tifffile --with imagecodecs python tools/alps.py` to rebuild from the two [Copernicus GeoTIFFs on AWS](https://registry.opendata.aws/copernicus-dem/). The conversion combines a local mean with a smaller contribution from the highest sampled point to preserve narrow ridgelines.
+The [renderer](dist/horizon.js) also reads `dist/data/alps-relief.webp`, a 2,048 × 2,048 light field with a 32 m spacing centred on the same point. Its channels store simulated reflected light from the sky, daytime sun and evening sun. This keeps small cliff faces and shaded gullies visible beyond the 8 km seam. It fades into the coarser elevation shading near the edge of the light field. The mesh remains usable if this image is unavailable.
+
+From the repository root, run `uv run --with numpy --with scipy --with pillow --with tifffile --with imagecodecs python tools/alps.py` to rebuild both files from the two [Copernicus GeoTIFFs on AWS](https://registry.opendata.aws/copernicus-dem/). The elevation conversion combines a local mean with a smaller contribution from the highest sampled point to preserve narrow ridgelines.

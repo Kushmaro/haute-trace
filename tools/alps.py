@@ -6,6 +6,10 @@ from urllib.request import urlopen
 
 import numpy as np
 import tifffile
+from PIL import Image
+from scipy.ndimage import gaussian_filter, map_coordinates
+
+from relief import cosine_sky, sunlight
 
 
 def cell(east):
@@ -41,6 +45,31 @@ def grid(west, east):
     return heights.round().astype("<u2")
 
 
+def alpenglow(west, east):
+    """Linear diffuse reflectance times visibility for sky and both suns."""
+    spacing = 32
+    axis = (np.arange(2048) - 1023.5) * spacing
+    lon = 6.91 + axis / (111320 * np.cos(np.radians(45.51)))
+    lat = 45.51 - axis / 111320
+    pixels = np.meshgrid((46 - lat) * 3600, (lon - 6) * 3600, indexing="ij")
+    height = map_coordinates(np.hstack((west, east)), pixels, order=1)
+    if height.min() < 0:
+        raise ValueError("Missing GLO-30 data in the relief map")
+    settled = gaussian_filter(height, .44)
+    dz, dx = np.gradient(settled, spacing)
+    up = 1 / np.sqrt(1 + dx * dx + dz * dz)
+    lip = (settled - gaussian_filter(settled, 3)) / (3 * spacing)
+    stone = np.clip((.91 - up + .26 * lip) / .205, 0, 1)
+    snow = 1 - .89 * stone * stone * (3 - 2 * stone)
+    sky = cosine_sky(settled, spacing, dx, dz, up)
+    day = sunlight(settled, spacing, (-64, 34, -32), dx, dz, up)
+    evening = sunlight(settled, spacing, (22, 8.6, -88), dx, dz, up)
+    values = np.stack((sky * snow, day * snow, evening * snow), axis=-1)
+    return Image.fromarray(np.rint(values.clip(0, 1) * 255).astype("uint8"))
+
+
 if __name__ == "__main__":
     data = Path(__file__).resolve().parents[1] / "dist" / "data"
-    grid(cell(6), cell(7)).tofile(data / "alps.bin")
+    tiles = cell(6), cell(7)
+    grid(*tiles).tofile(data / "alps.bin")
+    alpenglow(*tiles).save(data / "alps-relief.webp", quality=94, method=6)

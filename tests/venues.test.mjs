@@ -4,7 +4,28 @@ import { readFileSync } from 'node:fs';
 import { makeResort } from '../dist/resort.js';
 import { partyLevel, partyView, wallDistance, REACH } from '../dist/venues.js';
 import { danceCrew } from '../dist/apres.js';
+import { createVenues } from '../dist/venue-view.js';
 import { Group, Matrix4, Vector3 } from '../dist/vendor/three.module.js';
+
+test('the first terrace stays ready off-screen without duplicating signs or retaining the whole village',t=>{
+  const ctx=new Proxy({measureText:()=>({width:100})},{get:(o,k)=>o[k]||(()=>{})});
+  globalThis.document={createElement:()=>({getContext:()=>ctx})};
+  t.after(()=>{delete globalThis.document;});
+  const venues=[0,80].map(x=>({kind:'food',name:'Café',x,z:0,terrace:{x,z:0,y:0,yaw:0,width:9}}));
+  const scene=new Group(), update=createVenues({venues,ground:()=>0},scene);
+  function count(x,n,visible){
+    update({x,z:0});
+    assert.equal(scene.children.length,n);
+    assert.equal(scene.children[0].visible,visible);
+  }
+  count(1200,1,false);
+  const first=scene.children[0];
+  count(-90,2,true);
+  assert.ok(first.children.find(o=>o.isSprite).visible);
+  count(1300,1,false);
+  count(-90,2,true);
+  assert.equal(scene.children[0],first);
+});
 
 const load = id => {
   const read = suffix => readFileSync(new URL('../dist/data/'+id+suffix,import.meta.url));

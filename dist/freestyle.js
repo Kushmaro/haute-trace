@@ -70,7 +70,7 @@ export class RiderMotion {
     this.switchStance=false;
     this.stance=this.impact=this.landing=this.rebound=this.wind=0;
     this.rail=this.chain=this.lastRail=null;
-    this.slide=this.balance=this.press=this.grind=0;
+    this.slide=this.balance=this.press=this.grind=this.railPhase=0;
     this.landingGrade='';
     this.touchdown=undefined;
   }
@@ -86,7 +86,8 @@ export class RiderMotion {
 
   clearAir(){
     this.trickDir=this.grabDir='';
-    this.grab=this.spin=this.flip=this.rotationTime=this.grip=0;
+    this.grab=this.spin=this.flip=this.grip=this.grabInput=0;
+    this.rotationTime=this.poseTime=this.landingTime=0;
     this.cork=this.pop=this.spot=this.tweak=this.tweakTime=0;
     this.loadAtTakeoff=this.popFoot=this.coil=this.lipLoad=0;
     this.heldSteer=this.trim=this.brace=0;
@@ -113,9 +114,12 @@ export class RiderMotion {
     if(!this.charge)this.wind*=Math.exp(-dt*12);
     if(!this.rail){
       const release=Math.exp(-dt*16);
-      this.grind*=release;this.slide*=release;
+      this.grind*=Math.exp(-dt*10);
+      // Unwind through the hips. Limit the deck's angular speed as the
+      // rail ends, then let the last few degrees ease back into line.
+      this.slide-=Math.sign(this.slide)*Math.min(Math.abs(this.slide)*(1-release),dt*5.8);
       if(!this.pressTime)this.balance*=release;
-      if(!this.butter||this.air)this.press*=release;
+      if(!this.butter||this.air)this.press*=this.lastRail?Math.exp(-dt*10):release;
     }
     const switching=Math.round(Math.abs(this.spin)*2)%2&&this.spot;
     this.stance+=((this.switchStance?1-switching:switching)-this.stance)*(1-Math.exp(-dt*15));
@@ -267,7 +271,16 @@ export class RiderMotion {
         this.rotations+=extra;
         end+=extra*period;
       }
-      const progress=rotation(this.rotationTime,end),turn=progress*this.rotations;
+      // On a big kicker the rider can stretch a single rotation out over
+      // the flight. Reserve the last quarter second to open and spot.
+      // Keep the input clock for holds, corrections and judging short jumps.
+      const duration=this.landingTime&&!toRail&&this.air>0?this.landingTime-this.airTime:remaining;
+      const room=Math.max(0,duration-.26);
+      const step=board&&!this.halfTurn&&keys.trickDir!==dir ?
+        Math.max(dt*.31,(end-this.poseTime)*dt/(dt+room)) : dt*rate;
+      this.poseTime=Math.min(this.rotationTime,this.poseTime+step);
+      if(!room)this.poseTime=this.rotationTime;
+      const progress=rotation(this.poseTime,end),turn=progress*this.rotations;
       this.spin=side*turn;
       // Spot the nearest ride-out. Steering into a miss can bring the feet
       // back by up to 23° across the final third of a second.
@@ -279,7 +292,7 @@ export class RiderMotion {
         this.spin+=this.trim;
       }
       this.flip=dir==='up'?-turn:dir.startsWith('down')?turn:0;
-      this.cork=dir.startsWith('up-')?side*1.24*smooth(clamp(this.rotationTime/.41))*smooth(clamp((end-this.rotationTime)/.18)):0;
+      this.cork=dir.startsWith('up-')?side*1.24*smooth(clamp(this.poseTime/.41))*smooth(clamp((end-this.poseTime)/.18)):0;
     }else if(keys.flip || this.flip){
       // A direct flip input carries the turn at takeoff into the flip.
       this.rotationTime+=dt;
@@ -292,12 +305,19 @@ export class RiderMotion {
     if(this.grabDir||keys.grab||this.grab){
       const changing=keys.grabDir&&this.grabDir!==keys.grabDir&&this.grab>.14;
       const hold=!changing&&(keys.grab||keys.grabDir||this.grab<.34);
-      this.grip=clamp(this.grip+dt*(hold?7:-9));
-      this.grip=Math.min(this.grip,1-this.spot);
-      if(changing&&!this.grip)this.grabDir=keys.grabDir;
+      // Input and scoring remain immediate. Let a snowboarder finish the
+      // pop before pulling the knees up, then unwind over a longer arc
+      // unless the other hand needs to catch the board straight away.
+      this.grabInput=Math.min(clamp(this.grabInput+dt*(hold?7:-9)),1-this.spot);
+      if(board){
+        const lift=smooth(clamp((this.airTime-.055)/.225));
+        const rate=hold?4.6:changing?-9:-4.3;
+        this.grip=Math.min(clamp(this.grip+dt*rate),lift,1-this.spot,changing?this.grabInput:1);
+      }else this.grip=this.grabInput;
+      if(changing&&!this.grabInput)this.grabDir=keys.grabDir;
       if(hold)this.grab+=dt;
       const tweak=keys.tweak||(keys.flip?0:steer);
-      this.tweak+=(tweak*this.grip-this.tweak)*(1-Math.exp(-dt*13));
+      this.tweak+=(tweak*this.grabInput-this.tweak)*(1-Math.exp(-dt*13));
       if(Math.abs(this.tweak)>.5)this.tweakTime+=dt;
     }
     if(this.air>0)return;

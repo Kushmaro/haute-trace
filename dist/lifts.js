@@ -1,3 +1,5 @@
+import { applyMountainAir } from './atmosphere.js';
+import { glassView } from './horizon.js';
 import * as T from './vendor/three.module.js';
 import { createRider, outfit, seatedRider } from './rider.js';
 import { kit, model as sculpted } from './kit.js';
@@ -50,7 +52,7 @@ export function prepareLifts(world) {
     lift.length = length;
     lift.underground=lift.type==='funicular' && lift.name==='Funiculaire Perce-Neige';
     lift.tunnelStart=lift.underground?0:portal/length;
-    function point(s) {
+    function point(s,p={}) {
       let lo = 0, hi = route.length-1;
       while (hi-lo > 1) {
         const mid = (lo+hi)>>1;
@@ -59,7 +61,9 @@ export function prepareLifts(world) {
       }
       const a = route[lo], b = route[hi];
       const f = (s-a.s)/(b.s-a.s || 1);
-      return {x:a.x+(b.x-a.x)*f, z:a.z+(b.z-a.z)*f};
+      p.x=a.x+(b.x-a.x)*f;
+      p.z=a.z+(b.z-a.z)*f;
+      return p;
     }
     const height = s => {
       const p = point(s);
@@ -82,13 +86,15 @@ export function prepareLifts(world) {
         else { supports[i]+=extra; supports[i+1]+=extra; }
       }
     }
-    lift.at = (t,reverse=false) => {
+    const behind={},ahead={};
+    lift.at = (t,reverse=false,p={}) => {
       if(reverse)t=1-t;
       t = min(1,max(0,t));
-      const s=t*length, p=point(s);
+      const s=t*length;
+      point(s,p);
       let i=0;
       while (t>stops[i+1]) i++;
-      const a=point(max(0,s-4)), b=point(min(length,s+4));
+      const a=point(max(0,s-4),behind), b=point(min(length,s+4),ahead);
       p.yaw = Math.atan2(b.x-a.x, a.z-b.z);
       if(reverse){
         p.x+=lane*cos(p.yaw);
@@ -154,7 +160,8 @@ function terminal(box) {
 // half again as wide as a quad.
 const pitch = () => kit.ready ? .6 : .84;
 const seatWidth = seats => seats*pitch()+.19;
-const seatOffsets = seats => Array.from({length:seats},(_,i)=>(i-(seats-1)/2)*pitch());
+const seatOffset = (seats,i) => (i-(seats-1)/2)*pitch();
+const seatOffsets = seats => Array.from({length:seats},(_,i)=>seatOffset(seats,i));
 const riderSeat = seats => seats%2?0:-pitch()/2;
 
 // Keep the eye on the occupied seat as the cable bends. The ride's altitude
@@ -274,15 +281,57 @@ function signage(lift) {
   ctx.fillText(name.toUpperCase(),620,99,745);
   const map=new T.CanvasTexture(canvas);
   map.colorSpace=T.SRGBColorSpace;
-  const geo=new T.PlaneGeometry(12,1.5);
-  const mat=new T.MeshBasicMaterial({map});
-  const signs=new T.InstancedMesh(geo,mat,2);
-  signs.setMatrixAt(0,new T.Matrix4().makeTranslation(0,5.36,4.33));
-  signs.setMatrixAt(1,new T.Matrix4().makeRotationY(PI).setPosition(0,5.36,-4.33));
-  return signs;
+  // Only draw the two Z faces. Both panels can use the regular sign
+  // shader without compiling an instanced variant at the first station.
+  const geo=new T.BoxGeometry(12,1.5,8.66).translate(0,5.36,0);
+  geo.setDrawRange(4*6,2*6);
+  return new T.Mesh(geo,new T.MeshBasicMaterial({map}));
 }
 
-export function buildLifts(world, scene, models) {
+// Cabin glazing reflects the surveyed ridge from the lift's actual
+// elevation. Keep the sky reflection separate from sunlight on the paint.
+function finish(source,noise,glazing){
+  const paint=source.clone();
+  paint.userData={shared:true};
+  paint.onBeforeCompile=shader=>{
+    applyMountainAir(shader,noise);
+    if(glazing)glassView(shader,noise);
+    shader.vertexShader='varying float ridgeLight;\n'+shader.vertexShader
+      .replace('#include <color_vertex>',`#include <color_vertex>
+        #ifdef USE_INSTANCING_COLOR
+          ridgeLight=instanceColor.r;
+          vColor.rgb=color.rgb;
+        #else
+          ridgeLight=1.;
+        #endif`);
+    shader.fragmentShader='varying float ridgeLight;\n'+shader.fragmentShader
+      .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+        vec3 point=cameraPosition-vViewPosition*mat3(viewMatrix);
+        float sunlight=ridgeLight*(1.-cloudShadow(point));
+        reflectedLight.directDiffuse*=sunlight;
+        reflectedLight.directSpecular*=sunlight;
+        #ifdef REFLECT_RANGE
+          vec3 eye=normalize(vViewPosition);
+          vec3 ray=reflect(-eye,normal)*mat3(viewMatrix);
+          float angle=1.-clamp(dot(eye,normal),0.,1.);
+          float bloom=.36+.55*pow(angle,4.);
+          vec3 ridge=mountainReflection(point,ray,skySun,sundown);
+          reflectedLight.directDiffuse*=.21;
+          reflectedLight.indirectDiffuse*=.32;
+          reflectedLight.indirectSpecular*=.23;
+          reflectedLight.indirectSpecular+=ridge*vec3(.69,.88,1.)*bloom;
+        #endif`);
+  };
+  paint.customProgramCacheKey=()=>glazing?'lift-glass':'lift-paint';
+  return paint;
+}
+
+export function buildLifts(world, scene, models, capture, noise, shadeAt) {
+  const tintSun=new T.Color();
+  const paint=kit.ready&&noise&&shadeAt&&finish(kit.materials.LiftPaint,noise,false);
+  const glassPaint=paint&&finish(kit.materials.LiftGlass,noise,true);
+  const pane=paint&&finish(kit.materials.LiftGlass,noise,true);
+  if(pane)Object.assign(pane,{transparent:true,opacity:0.57,side:T.DoubleSide,depthWrite:false});
   const material=new T.MeshLambertMaterial({vertexColors:true});
   const wire=new T.LineBasicMaterial({color:navy});
   const batches=[], dummy=new T.Object3D();
@@ -301,12 +350,26 @@ export function buildLifts(world, scene, models) {
     dummy.rotation.set(pitch,-p.yaw+(reverse?PI:0),0,'YXZ');
     dummy.scale.set(w,h,d);
     dummy.updateMatrix();
+    if(mesh.userData.enamel){
+      const {x,z}=dummy.position;
+      mesh.setColorAt(mesh.count,tintSun.setScalar(1-shadeAt(x,z,p.y+1)));
+    }
     mesh.setMatrixAt(mesh.count++,dummy.matrix);
   }
   // Sculpted lifts come with a lighter model for the distance.
   function pair(name,fallback,count=capacity) {
     if(!kit.ready) return [batch(fallback(),count)];
-    return ['','_lod1'].map(l=>{const {geometry,material:paint}=sculpted(name+l);return batch(geometry,count,paint);});
+    return ['','_lod1'].map(l=>{
+      const {geometry,material}=sculpted(name+l);
+      if(!paint)return batch(geometry,count,material);
+      const glazing=name==='gondola'&&!l?pane:glassPaint;
+      const coat=m=>m===kit.materials.LiftGlass?glazing:paint;
+      const m=batch(geometry,count,Array.isArray(material)?material.map(coat):coat(material));
+      // Prepare the coloured shader even when no cabins start in view.
+      m.instanceColor=new T.InstancedBufferAttribute(new Float32Array(3*count),3).setUsage(T.DynamicDrawUsage);
+      m.userData.enamel=true;
+      return m;
+    });
   }
   const towers=pair('pylon',()=>models.pylon), stations=pair('station',()=>model(terminal),world.lifts.length*2);
   const gondolas=pair('gondola',()=>models.gondola);
@@ -332,10 +395,11 @@ export function buildLifts(world, scene, models) {
       return batch(geometry,capacity*2,paint);
     }):[batch(passenger(i%3===2,jacket),capacity*2)]);
   const seated=(lift,seats,i,p,side,reverse,detail)=>{
-    seatOffsets(seats).forEach((offset,k)=>{
+    for(let k=0;k<seats;k++){
+      const offset=seatOffset(seats,k);
       const h=(Math.imul(lift.points.length*977+i*131+k*29+(reverse?7:0),2654435761)>>>0)%100;
       if(h<(reverse?18:62))place(detail(crowd[h%crowd.length],p),p,side+(reverse?-offset:offset),kit.ready?-.22:0,reverse);
-    });
+    }
   };
   const train=batch(model(box=>{
     box(orange,0,-.3,0,2.95,2.25,8);
@@ -400,16 +464,20 @@ export function buildLifts(world, scene, models) {
   const lines=new T.BufferAttribute(new Float32Array(total*3),3).setUsage(T.DynamicDrawUsage);
   const geometry=new T.BufferGeometry().setAttribute('position',lines);
   const cables=new T.LineSegments(geometry,wire);
+  const connected=[];
   cables.frustumCulled=false;
   scene.add(cables);
 
+  // Moving vehicles consume each sample immediately. Other lift.at
+  // callers still own persistent, independent route positions.
+  const up={},down={};
   return (run,helmet=false,driftAt)=>{
     const {x,z,time,ride}=run, sport=run.board?1:0, dressed=outfit(run.board,run.look), look=sport+':'+Object.values(dressed).join();
     const near=(p,r)=>(p.x-x)**2+(p.z-z)**2<r*r;
     const detail=(levels,p)=>levels[near(p,75)?0:levels.length-1];
     for(const mesh of batches) mesh.count=0;
     for(const rider of standing.values()) rider.group.visible=false;
-    function guest(){
+    function guest(behindGlass=false){
       if(!standing.has(look)){
         const rider=createRider(run.board,dressed.jacket,dressed);
         rider.group.traverse(m=>{ if(m.isMesh) m.castShadow=true; });
@@ -418,6 +486,7 @@ export function buildLifts(world, scene, models) {
       }
       const rider=standing.get(look);
       rider.group.visible=true;
+      rider.lod(behindGlass?20:0);
       rider.show(!helmet,true);
       return rider;
     }
@@ -428,7 +497,7 @@ export function buildLifts(world, scene, models) {
       group.rotation.set(0,-p.yaw,0,'YXZ');
       pose({time,sit:1,goofy:run.goofy,boardType:run.boardType});
     }
-    let vertices=0;
+    let vertices=0,active=0,changed=false;
     for(const {lift,cable,bounds,ends,poles,vehicle,scale,count,sky,rail,carpet,set,kind,tram,hang} of routes){
       const on=ride?.lift===lift, reverse=on&&ride.reverse;
       const visible=on || (x>bounds.min.x-1600 && x<bounds.max.x+1600 &&
@@ -449,21 +518,33 @@ export function buildLifts(world, scene, models) {
         }
       }
       if(!visible || lift.underground) continue;
-      lines.array.set(cable.array,vertices*3);
+      // Cables are static. Only the suffix after a route enters or leaves
+      // the visible set needs rewriting, even when counts happen to match.
+      if(connected[active]!==cable)changed=true;
+      connected[active++]=cable;
+      if(changed)lines.array.set(cable.array,vertices*3);
       vertices+=cable.count;
       for(const p of poles) if(near(p,1600)) place(detail(towers,p),p,lane/2,0,false,lane/6,p.h,1);
       const phase=on?ride.t:time*(sky?5.8:3.2)/lift.length;
       // Trams shuttle: one cabin up while the other comes down, then back.
       const shuttle=u=>{u%=2;return u<1?u:2-u;};
-      const cabin=kind.cabin||1;
+      const cabin=kind.cabin||1,height=1+(cabin-1)*.45;
       for(let i=0;i<count && !carpet;i++) {
         const t=on && !i ? ride.t : tram ? shuttle(phase) : (phase+i/count)%1;
         if(t>=lift.tunnelStart) continue;
-        const p=lift.at(t,reverse);
+        const p=lift.at(t,reverse,up);
         if(near(p,900) || (on && !i)){
           if(helmet && on && !i && (rail||vehicle===gondolas)) place(interior,p);
           else if(rail) place(train,p,0,0,false,1,1,1,grade(lift,t));
-          else place(detail(vehicle,p),p,0,hang,false,cabin,1+(cabin-1)*.45,cabin);
+          else place(detail(vehicle,p),p,0,hang,false,cabin,height,cabin);
+          if(pane&&vehicle===gondolas&&on&&!i&&!helmet){
+            // Bench and footwell heights match models/src/lifts.py. A tram
+            // scales the cabin but keeps the passenger at human size.
+            const {group,pose}=guest(true), back=.49*cabin;
+            group.position.set(p.x-back*sin(p.yaw),p.y+hang-3.34*height,p.z+back*cos(p.yaw));
+            group.rotation.set(0,-p.yaw,0,'YXZ');
+            pose({time,sit:1,footwell:.456*height,goofy:run.goofy,boardType:run.boardType});
+          }
           if(set){
             if(kind.bubble) place(set.closed,p,0);
             if(on && !i){
@@ -475,9 +556,9 @@ export function buildLifts(world, scene, models) {
           }
         }
         if(!rail){
-          const q=lift.at(reverse?t:1-t), side=reverse?0:lane;
+          const q=lift.at(reverse?t:1-t,false,down), side=reverse?0:lane;
           if(near(q,900)){
-            place(detail(vehicle,q),q,side,hang,!reverse,cabin,1+(cabin-1)*.45,cabin);
+            place(detail(vehicle,q),q,side,hang,!reverse,cabin,height,cabin);
             if(set && kind.bubble) place(set.open,q,side,0,!reverse);
           }
           if(set && near(q,420)) seated(lift,kind.seats,i,q,side,!reverse,detail);
@@ -492,11 +573,26 @@ export function buildLifts(world, scene, models) {
         rider.pose({time,helmet,goofy:run.goofy,boardType:run.boardType});
       }
     }
+    connected.length=active;
     geometry.setDrawRange(0,vertices);
-    lines.needsUpdate=true;
+    if(changed){
+      lines.clearUpdateRanges();
+      lines.addUpdateRange(0,vertices*3);
+      lines.needsUpdate=true;
+    }
     for(const mesh of batches){
       mesh.visible=mesh.count>0;
-      if(mesh.visible) mesh.instanceMatrix.needsUpdate=true;
+      capture?.(mesh);
+      if(mesh.visible){
+        mesh.instanceMatrix.clearUpdateRanges();
+        mesh.instanceMatrix.addUpdateRange(0,mesh.count*16);
+        mesh.instanceMatrix.needsUpdate=true;
+        if(mesh.instanceColor){
+          mesh.instanceColor.clearUpdateRanges();
+          mesh.instanceColor.addUpdateRange(0,mesh.count*3);
+          mesh.instanceColor.needsUpdate=true;
+        }
+      }
     }
   };
 }

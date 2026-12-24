@@ -1,17 +1,20 @@
+import { lightMap } from './relief-map.js';
 import * as T from './vendor/three.module.js';
+import { cloudLayer, mountainAir } from './atmosphere.js';
 
 // A shared Copernicus GLO-30 grid centred at 6.91 E, 45.51 N. See ELEVATION.md.
 const width=1025, lat=45.51, scale=111320, east=scale*Math.cos(lat*Math.PI/180);
 export const join=8000;
-let loading, heights;
+let loading, heights, relief;
 export const hasAlps=()=>!!heights;
 
 export function loadAlps(){
-  return loading??=fetch('./data/alps.bin').then(async response=>{
+  return loading??=Promise.all([fetch('./data/alps.bin'),lightMap('alps').catch(()=>null)]).then(async ([response,image])=>{
     if(!response.ok)throw Error(response.statusText);
     const grid=new Uint16Array(await response.arrayBuffer());
     if(grid.length!==width*width)throw Error('Incomplete elevation grid');
     heights=grid;
+    relief=image;
   }).catch(error=>{
     console.warn('Distant elevations unavailable. Using the panorama.',error);
     loading=null;
@@ -68,48 +71,91 @@ const elevation=`
   }
 `;
 
+// Trace a reflected view out of a window against the same elevations as
+// the horizon. Only resolved panes need this, never the whole building.
+export function glassView(shader,noise){
+  const survey=noise.userData.range;
+  if(!survey)return;
+  Object.assign(shader.uniforms,survey);
+  shader.fragmentShader=elevation+`
+    #define REFLECT_RANGE
+    vec3 mountainReflection(vec3 point,vec3 ray,vec3 sun,float evening){
+      vec3 horizon=mix(vec3(.58,.8,1.),vec3(1.,.43,.22),evening);
+      vec3 blue=mix(vec3(.018,.19,.56),vec3(.113,.084,.31),evening);
+      vec3 color=mix(blue,horizon,exp(-max(0.,ray.y)*6.));
+      float crest=-1.;
+      vec2 ridge=point.xz;
+      for(float t=220.;t<14500.;t*=1.53){
+        vec2 p=point.xz+ray.xz*t;
+        float rise=(ground(p)-point.y)/t;
+        if(rise>crest){crest=rise;ridge=p;}
+      }
+      vec2 stepSun=sun.xz*78.;
+      float slope=(ground(ridge-stepSun)-ground(ridge+stepSun))/156.;
+      vec3 shade=mix(vec3(.058,.096,.18),vec3(.06,.046,.138),evening);
+      vec3 snow=mix(shade,horizon,smoothstep(-.17,.5,slope+sun.y*.43));
+      color=mix(snow,color,smoothstep(crest-.012,crest+.012,ray.y));
+      return mix(color,shade*2.7,1.-smoothstep(-.27,-.04,ray.y));
+    }
+  `+shader.fragmentShader;
+}
+
 const lighting=`
-  uniform vec3 sun,haze;
-  uniform float dusk,density;
+  uniform vec3 haze;
+  uniform float density;
+  #ifdef ALPENGLOW
+  uniform sampler2D crests;
+  #endif
   float n(vec2 p){return texture2D(grain,p/256.).r-.5;}
   vec3 distantLight(vec3 pos){
     vec2 p=pos.xz;
-    float range=length(pos-cameraPosition);
+    vec3 sun=skySun;
+    float dusk=sundown;
+    float edge=max(abs(offset(p).x),abs(offset(p).y));
+    vec3 warm=mix(vec3(1.,.79,.53),vec3(1.,.48,.21),dusk);
+    vec3 sky=mix(vec3(.215,.312,.51),vec3(.19,.24,.46),dusk);
+    float beam=1.-cloudShadow(pos);
+    // Wind-driven bands of snow and exposed, fractured rock bedding.
+    vec2 fault=vec2(n(p*.0047),n(p*.0082+35.));
+    float rib=n(p*.024+fault),fissure=n(p*.086+.62*rib);
+    float strata=n(p*.013+.45*fault+pos.y*.003)+.58*rib+.26*fissure;
     vec2 d=vec2(65.,0.);
-    float h=ground(p);
     vec2 slope=vec2(ground(p-d.xy)-ground(p+d.xy),ground(p-d.yx)-ground(p+d.yx));
     vec3 normal=normalize(vec3(slope.x,130.,slope.y));
-    // Shadow across a cirque, including ridges beyond either local map.
-    float shadow=0.;
-    for(float t=290.;t<6200.;t*=2.6){
-      float rise=ground(p+sun.xz*t)-h-sun.y*t;
-      shadow=max(shadow,smoothstep(-42.,120.,rise));
-    }
-    // Wind-driven bands of snow and exposed, fractured rock bedding.
-    vec2 fold=vec2(.73*p.x+.58*p.y,.18*p.x-.15*p.y-pos.y);
-    float strata=n(fold*.022)+.58*n(fold*.09)+.26*n(fold*.26);
-    // Broken ridge crests and deeply scored couloirs. Mix the
-    // horizontal footprint with the outcrop to avoid vertical streaks.
-    float rib=n(p*.024+strata);
-    float fissure=n(p*.086+.62*rib);
-    float rock=smoothstep(.065,.30,1.-normal.y+.18*strata+.23*rib+.14*fissure);
-    normal=normalize(normal+vec3(rib,.6*strata,fissure)*(.14+.24*rock));
-    float forest=1.-smoothstep(1530.,2230.,h+220.*strata);
-    vec3 base=mix(vec3(.79,.87,.96),vec3(.115,.133,.16),.95*rock);
+    float rock=smoothstep(.075,.25,1.-normal.y+.145*strata+.18*rib+.102*fissure);
+    // Deep couloirs have a lit and sheltered side, even in the smoother
+    // 100 m survey. Keep their colour integrated with the near rocks.
+    vec3 fold=vec3(rib+.64*fault.x,.6*strata,fissure+.52*fault.y);
+    normal=normalize(normal+fold*(.17+.38*rock));
+    float forest=1.-smoothstep(1530.,2230.,pos.y+220.*strata);
+    vec3 base=mix(vec3(.79,.87,.96),vec3(.083,.103,.139),.95*rock);
     base=mix(base,vec3(.106,.145,.162),.83*forest);
-    vec3 warm=mix(vec3(1.,.79,.53),vec3(1.,.48,.21),dusk);
-    float light=max(0.,dot(normal,sun))*(1.-shadow*.94);
-    vec3 sky=mix(vec3(.25,.33,.51),vec3(.19,.24,.46),dusk);
-    vec3 color=base*(sky+warm*mix(1.48,2.32,dusk)*light)*(1.+.38*strata);
-    // A cool inversion below the summits, then a long, clear sightline.
-    // Match the near-field haze at the join and thin it over the peaks.
-    float valley=(1.-smoothstep(1650.,2700.,h+235.*n(p*.003)))*.23;
-    float depth=min(range,7200.)+.18*max(0.,range-7200.);
-    float mist=1.-exp(-density*density*depth*depth);
-    float edge=max(abs(offset(p).x),abs(offset(p).y));
-    mist=mix(mist,1.,smoothstep(46500.,51100.,edge));
-    vec3 air=mix(haze,mix(vec3(.57,.74,.92),vec3(.86,.47,.44),dusk),smoothstep(8500.,38000.,range)*.58);
-    return mix(color,air,mix(mist,1.,valley));
+    vec3 energy=vec3(0.);
+    float detail=0.;
+    #ifdef ALPENGLOW
+      // Sky, daylight and evening irradiance reflected from each 32 m
+      // patch of snow or stone. Break up the mask at fractured ridgelines.
+      vec2 ridge=offset(p)+fault*27.+vec2(rib,fissure)*16.;
+      vec3 field=texture2D(crests,.5+ridge/65536.).rgb;
+      detail=1.-smoothstep(27800.,32100.,edge);
+      float sunlit=mix(field.g,field.b,dusk);
+      float textureLight=clamp(1.+.65*dot(fold,sun),.48,1.52);
+      energy=sky*(.22+.78*field.r)+warm*mix(1.46,2.44,dusk)*sunlit*beam*textureLight;
+      base=mix(base,sqrt(base*vec3(.78,.87,.96)),detail*(1.-field.r)*.6);
+    #endif
+    if(detail<1.){
+      // Outside the detailed field or while using the survey on its own.
+      float shadow=0.,h=ground(p);
+      for(float t=290.;t<6200.;t*=2.6){
+        float rise=ground(p+sun.xz*t)-h-sun.y*t;
+        shadow=max(shadow,smoothstep(-42.,120.,rise));
+      }
+      float light=max(0.,dot(normal,sun))*(1.-shadow*.94)*beam;
+      energy=mix(sky+warm*mix(1.48,2.32,dusk)*light,energy,detail);
+    }
+    vec3 color=base*energy*(1.+.38*strata);
+    vec3 lit=airLight(color,pos,haze,density);
+    return mix(lit,haze,smoothstep(46500.,51100.,edge));
   }
 `;
 
@@ -124,8 +170,8 @@ export function addRange(world,scene,light,grain,phone){
   const material=new T.ShaderMaterial({
     uniforms:{
       dem:{value:dem},grain:{value:grain},ref:{value:projection(world.id)},
-      sun:{value:light.clone().normalize()},haze:{value:scene.fog.color},
-      dusk:{value:Number(!!world.forest)},density:{value:scene.fog.density}
+      skySun:{value:light.clone().normalize()},sundown:{value:Number(!!world.forest)},elapsed:grain?.userData.elapsed,
+      haze:{value:scene.fog.color},density:{value:scene.fog.density}
     },
     vertexShader:elevation+`
       varying vec3 pos;
@@ -141,6 +187,9 @@ export function addRange(world,scene,light,grain,phone){
     fragmentShader:elevation+`
       varying vec3 pos;
       uniform sampler2D grain;
+      uniform float elapsed;
+      ${cloudLayer}
+      ${mountainAir}
       ${lighting}
       void main(){
         gl_FragColor=vec4(distantLight(pos),1.);
@@ -148,7 +197,16 @@ export function addRange(world,scene,light,grain,phone){
       }
     `
   });
+  if(relief){
+    const crests=new T.Texture(relief);
+    crests.flipY=false;
+    crests.needsUpdate=true;
+    material.defines.ALPENGLOW=1;
+    material.uniforms.crests={value:crests};
+    material.addEventListener('dispose',()=>crests.dispose());
+  }
   material.addEventListener('dispose',()=>dem.dispose());
+  if(grain)grain.userData.range={dem:material.uniforms.dem,ref:material.uniforms.ref};
   const group=new T.Group();
   let inner=join,step=100;
   for(const outer of phone?[8800,16800,40000]:[12000,24000,48000]){
@@ -167,6 +225,7 @@ export function addRange(world,scene,light,grain,phone){
 // Crossfade to the same normals, cast shadows and aerial perspective as
 // the outer rings while the local mesh blends into the Copernicus data.
 export function matchRange(near,group){
+  near.defines={...near.defines,...group.children[0].material.defines};
   const configure=near.onBeforeCompile;
   near.onBeforeCompile=shader=>{
     configure(shader);
@@ -180,11 +239,11 @@ export function matchRange(near,group){
       #include <project_vertex>`);
     shader.fragmentShader=shader.fragmentShader
       .replace('void main() {',shared+lighting+'void main() {')
-      .replace('#include <premultiplied_alpha_fragment>',`
+      .replace('#include <opaque_fragment>',`
         vec2 delta=abs(snowPos.xz-tileCentre.xz);
         float blend=smoothstep(${join-1100}.,${join}.,max(delta.x,delta.y));
-        if(blend>0.)gl_FragColor.rgb=mix(gl_FragColor.rgb,distantLight(snowPos),blend);
-        #include <premultiplied_alpha_fragment>`);
+        if(blend>0.)outgoingLight=mix(outgoingLight,distantLight(snowPos),blend);
+        #include <opaque_fragment>`);
   };
   return near;
 }

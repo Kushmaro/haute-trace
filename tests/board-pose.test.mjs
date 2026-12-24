@@ -285,6 +285,24 @@ test('butters load one end on snow and nollies and ollies lead with opposite end
   }
 });
 
+test('a nose or tailslide sets the loaded end on the rail even in switch',()=>{
+  const {group,pose}=createRider(true);
+  const mesh=group.getObjectByProperty('isSkinnedMesh',true);
+  const {skinIndex}=mesh.geometry.attributes;
+  const indices=[];
+  for(let i=0;i<skinIndex.count;i++)if(joints[skinIndex.getX(i)]==='gearL')indices.push(i);
+  for(const boardType of ['all-mountain','freestyle','powder'])for(const switchStance of [0,1])
+    for(const press of [1,-1])for(const slide of [1,-1]){
+      group.rotation.y=Math.PI*(switchStance-slide*.5);
+      pose({boardType,speed:12,switchStance,press,slide,grind:1});
+      group.updateMatrixWorld(true);
+      const base=indices.map(i=>vertex(mesh,i));
+      const overRail=base.filter(p=>Math.abs(p.x)<.069);
+      assert.ok(Math.min(...base.map(p=>p.y))>-.005);
+      assert.ok(Math.min(...overRail.map(p=>p.y))<.012);
+    }
+});
+
 test('a balance correction stays lateral to travel as the board pivots under the rider',()=>{
   const {group,pose,rig}=createRider(true);
   for(const goofy of [false,true])for(const reversed of [false,true])for(const butterSpin of [-.25,0,.25])for(const end of [-1,1]){

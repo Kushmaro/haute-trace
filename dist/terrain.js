@@ -2,7 +2,10 @@ import * as T from './vendor/three.module.js';
 import { addRange, hasAlps, join, matchRange, survey } from './horizon.js';
 import { spindrift } from './weather.js';
 import { makeScenery } from './scenery.js';
-import { alpineSnow, reliefShadows } from './alpine.js';
+import { alpineSnow, reliefShadows, mountainMaps } from './alpine.js';
+import { snowWear } from './snow-wear.js';
+import { snowRelief } from './snow-relief.js';
+import { instanceSelection } from './instance-selection.js';
 import { createLandscape, phone, snowShade } from './landscape.js';
 import { buildLifts } from './lifts.js';
 import { createVenues, labelSprite } from './venue-view.js';
@@ -13,6 +16,7 @@ import { SNOW } from './parks.js';
 import { signView } from './sign-view.js';
 import { driftScale } from './snow-conditions.js';
 import { parkSigns } from './park-signs.js';
+import { parkCulling } from './funslopes.js';
 import { freestyleLines } from './park-view.js';
 import { tileSize as size } from './terrain-features.js';
 
@@ -118,6 +122,16 @@ function shapeTerrain(geo,world,left,top,n,forms){
 // Near tiles subdivide the same 20 m height cells as distant tiles.
 // Both resolutions meet at every edge without skirts or vertical seams.
 export function terrainTile(world,shadeAt,left,top,step,edge=-1){
+  const task=buildTile(world,shadeAt,left,top,step,edge);
+  let result;
+  do result=task.next();while(!result.done);
+  return result.value;
+}
+
+// Yield between batches of rows so a fast lift can prepare the next valley
+// without blocking a complete frame. Teleports use the same generator to
+// completion, never exposing a partly tessellated slope.
+function* buildTile(world,shadeAt,left,top,step,edge){
   const horizon=edge>=0;
   const depth0=(rings+.5)*size,half=depth0/20;
   const n=horizon?2*half+1:size/step+1, rows=horizon?65:n;
@@ -133,6 +147,7 @@ export function terrainTile(world,shadeAt,left,top,step,edge=-1){
   // edges, which follow the same 20 m samples so neighbouring tiles always meet.
   const loose=new Float32Array(n*rows), banks=new Float32Array(n*rows), at20=(x,z)=>world.snow?.(x,z)||0;
   if(!horizon||world.snow)for(let j=0,k=0;j<(horizon?1:rows);j++)for(let i=0;i<n;i++,k++){
+    if(!i&&near&&j%10===9)yield;
     if(horizon){
       const depth=depth0,side=(i-half)*20;
       loose[k]=at20(left+[side,depth,-side,-depth][edge],top+[depth,-side,-depth,side][edge]);
@@ -145,6 +160,7 @@ export function terrainTile(world,shadeAt,left,top,step,edge=-1){
     loose[k]=t?at20(p[0],p[1])*(1-t)+at20(p[2],p[3])*t:at20(p[0],p[1]);
   }
   for(let j=0,k=0,f=0;j<rows;j++)for(let i=0;i<n;i++,k++){
+    if(!i&&(near||horizon)&&j%4===3)yield;
     let x=left+i*step,z=top+j*step;
     if(horizon){
       // The four outer strips share the 20 m seam, then widen towards the horizon.
@@ -187,7 +203,10 @@ export function terrainTile(world,shadeAt,left,top,step,edge=-1){
         }
       }
     }
-    const rock=world.water(x,z)?-1:clamp((.91-inv)*3.3+noise*.27,0,1)*powder*1.46;
+    // At full powder depth the wind slab bridges ledges up to about 36°.
+    // The drift mesh and exposed rock must agree on where that layer ends.
+    const fill=T.MathUtils.smoothstep(loose[k],.18,SNOW.depth);
+    const rock=world.water(x,z)?-1:clamp((.91-.104*fill-inv)*3.3+noise*.27,0,1)*powder*1.46;
     piste[4*k+3]=rock;
     if(near&&rock>=0&&rock<.26){
       const depth=i&&j&&i<n-1&&j<rows-1?loose[k]:at20(x,z);
@@ -199,6 +218,26 @@ export function terrainTile(world,shadeAt,left,top,step,edge=-1){
     if(i<n-1 && j<rows-1){
       faces[f++]=k;faces[f++]=k+n;faces[f++]=k+1;
       faces[f++]=k+1;faces[f++]=k+n;faces[f++]=k+n+1;
+    }
+  }
+  // Traffic packs the 18 m approach to the gates and the unloading lane.
+  // Fade back into the drifts beyond the apron. Only the extra wind slab
+  // changes here, never the base elevation used for riding.
+  if(near)for(const lift of world.lifts||[])for(let end=0;end<2;end++){
+    const [x,z]=lift.points.at(end?-1:0),u=x-left,v=z-top;
+    if(u<-36||v<-36||u>size+36||v>size+36)continue;
+    const {yaw}=lift.at(end),c=cos(yaw),s=sin(yaw);
+    for(let j=Math.max(0,Math.ceil((v-36)/step));j<n&&j*step<=v+36;j++){
+      for(let i=Math.max(0,Math.ceil((u-36)/step));i<n&&i*step<=u+36;i++){
+        const k=j*n+i,dx=i*step-u,dz=j*step-v;
+        const along=(dx*s-dz*c)*(end?1:-1),side=dx*c+dz*s-2.8;
+        const d=hypot(side,along-clamp(along,0,18));
+        if(d>=14)continue;
+        const packed=1-T.MathUtils.smoothstep(d,7,14);
+        banks[k]*=1-packed;
+        const a=4*k+2;
+        if(piste[a]>=0)piste[a]=Math.max(piste[a],packed);
+      }
     }
   }
   // Slope determines where snow collects, before the banks alter its normal.
@@ -288,7 +327,7 @@ function markers(world,scene){
 function parks(world,scene,noise,shade,shadeAt){
   const surface=alpineSnow(noise,shade);
   surface.polygonOffset=true;surface.polygonOffsetFactor=-1;surface.polygonOffsetUnits=-2;
-  parkSigns(world,scene);
+  const details=[...parkSigns(world,scene).children];
   const update=freestyleLines(world,scene,surface,shadeAt,noise.userData.elapsed);
   for(const piste of world.parks||[]){
     const entry=world.sparkEntrance?.piste===piste?world.sparkEntrance:null;
@@ -324,51 +363,101 @@ function parks(world,scene,noise,shade,shadeAt){
     const mesh=new T.Mesh(geo,surface);
     mesh.receiveShadow=true;
     scene.add(mesh);
+    details.push(mesh);
   }
-  return update;
+  const cull=parkCulling(details);
+  return run=>{cull(run);update(run);};
 }
 
-export function buildTerrain(world,scene,noise,light){
-  const shade=snowShade(light), shadeAt=reliefShadows(world,light), models=makeScenery();
-  shade.boots=new T.Vector4();
-  shade.session={value:0};
-  const land=createLandscape(world,scene,models,shade,shadeAt);
-  const lifts=buildLifts(world,scene,models), posts=markers(world,scene), venues=createVenues(world,scene);
-  spindrift(world,scene,noise,light);
-  const range=hasAlps()?addRange(world,scene,light,noise,phone):null;
-  const map=range?survey(world):world;
-  const tiles=new Map(), material=alpineSnow(noise,shade);
-  const distant=range?matchRange(alpineSnow(noise,shade),range):material;
-  material.addEventListener('dispose',()=>shade.map.dispose());
-  const parkView=parks(world,scene,noise,shade,shadeAt);
-  let ix,iz;
-  function refresh(){
-    const keep=new Set();
-    if(range)range.position.set((ix+.5)*size,0,(iz+.5)*size);
+export function terrainTiles(map,scene,shadeAt,material,distant,range){
+  let ix,iz,wx,wz,pending;
+  const tiles=new Map(),staged=new Map();
+  function plan(list,cx,cz){
     for(let edge=0;edge<4;edge++){
-      const key='sky'+ix+','+iz+','+edge;
-      const geo=terrainTile(map,shadeAt,(ix+.5)*size,(iz+.5)*size,20,edge);
-      const tile=new T.Mesh(geo,distant);
-      scene.add(tile);tiles.set(key,tile);keep.add(key);
+      list.set('sky'+cx+','+cz+','+edge,[(cx+.5)*size,(cz+.5)*size,20,edge]);
     }
     for(let j=-rings;j<=rings;j++)for(let i=-rings;i<=rings;i++){
-      const a=ix+i,b=iz+j, near=Math.max(Math.abs(i),Math.abs(j))<=1;
-      const key=a+','+b+','+near;
-      keep.add(key);
+      const a=cx+i,b=cz+j, near=Math.max(Math.abs(i),Math.abs(j))<=1;
+      list.set(a+','+b+','+near,[a*size,b*size,near?nearStep:20,-1]);
+    }
+  }
+  function* prepare(list){
+    for(const [key,args] of list)if(!tiles.has(key)&&!staged.has(key)){
+      const geometry=yield* buildTile(map,shadeAt,...args);
+      geometry.computeBoundingSphere();
+      staged.set(key,geometry);
+      yield;
+    }
+  }
+  function refresh(){
+    const keep=new Map();
+    plan(keep,ix,iz);
+    if(range)range.position.set((ix+.5)*size,0,(iz+.5)*size);
+    for(const [key,args] of keep){
       if(tiles.has(key))continue;
-      const tile=new T.Mesh(terrainTile(map,shadeAt,a*size,b*size,near?nearStep:20),material);
-      tile.receiveShadow=near;
+      const geo=staged.get(key)||terrainTile(map,shadeAt,...args);
+      staged.delete(key);
+      const tile=new T.Mesh(geo,args[3]>=0?distant:material);
+      tile.receiveShadow=args[2]===nearStep;
       scene.add(tile);
       tiles.set(key,tile);
     }
     for(const [key,tile] of tiles)if(!keep.has(key)){
       tile.geometry.dispose();scene.remove(tile);tiles.delete(key);
     }
+    wx=wz=undefined;
   }
+  // Keep the resident ring while carving back and forth across a grid line.
+  // Within 120 m of a boundary prebuild only its neighbours (three at a
+  // corner). Staged geometry has never been uploaded or added to the scene.
+  const offset=(u,k)=>u-(k+.5)*size;
+  const centre=(u,k)=>Math.abs(offset(u,k))<size/2+40?k:floor(u/size);
+  const side=(u,k)=>Math.abs(offset(u,k))>size/2-120?Math.sign(offset(u,k)):0;
+  function stream(x,z){
+    const a=centre(x,ix),b=centre(z,iz);
+    if(a!==ix||b!==iz){ix=a;iz=b;refresh();}
+    const dx=side(x,ix),dz=side(z,iz);
+    if(dx!==wx||dz!==wz){
+      wx=dx;wz=dz;
+      const list=new Map();
+      if(dx)plan(list,ix+dx,iz);
+      if(dz)plan(list,ix,iz+dz);
+      if(dx&&dz)plan(list,ix+dx,iz+dz);
+      for(const key of staged.keys())if(!list.has(key))staged.delete(key);
+      pending=list.size?prepare(list):null;
+    }
+    if(!pending)return;
+    const until=performance.now()+2;
+    do{
+      if(pending.next().done){pending=null;break;}
+    }while(performance.now()<until);
+  }
+  return {tiles,stream};
+}
+
+export function buildTerrain(world,scene,noise,light){
+  const shade=snowShade(light), shadeAt=reliefShadows(world,light,noise), models=makeScenery();
+  mountainMaps(world,noise);
+  shade.boots=new T.Vector4();
+  shade.wear=snowWear();
+  shade.session={value:0};
+  const {capture,draw}=instanceSelection();
+  const land=createLandscape(world,scene,models,shade,shadeAt,noise,capture);
+  const lifts=buildLifts(world,scene,models,capture,noise,shadeAt), posts=markers(world,scene), venues=createVenues(world,scene);
+  spindrift(world,scene,noise,light);
+  const range=hasAlps()?addRange(world,scene,light,noise,phone):null;
+  const map=range?survey(world):world;
+  const material=alpineSnow(noise,shade);
+  const distant=range?matchRange(alpineSnow(noise,shade),range):material;
+  const {tiles,stream}=terrainTiles(map,scene,shadeAt,material,distant,range);
+  shade.wear.relief=snowRelief(scene,material,(x,z)=>
+    tiles.get(floor(x/size)+','+floor(z/size)+',true')?.geometry,phone);
+  material.addEventListener('dispose',()=>{shade.map.dispose();shade.wear.map.dispose();});
+  const parkView=parks(world,scene,noise,shade,shadeAt);
   function update(run,helmet=false){
     shade.session.value=run.snowSession||0;
-    const a=floor(run.x/size),b=floor(run.z/size);
-    if(a!==ix||b!==iz){ix=a;iz=b;refresh();}
+    shade.wear.update(run);
+    stream(run.x,run.z);
     if(run.powder&&!run.air&&!run.ride)shade.boots.set(run.x,run.z,sin(run.yaw),-cos(run.yaw));
     else shade.boots.set(0,0,0,0);
     land(run);posts(run);lifts(run,helmet,update.driftAt);venues(run);parkView(run);
@@ -384,6 +473,9 @@ export function buildTerrain(world,scene,noise,light){
     if(!top)return bank;
     return bank+(world.relief(x,z)?world.surface(x,z):triangleHeight(position.array,u,v,n,3,1));
   }
+  update.select=draw;
+  update.wear=shade.wear;
+  update.shadeAt=shadeAt;
   update.driftAt=(x,z)=>sample(x,z,false);
   update.snowTopAt=(x,z)=>sample(x,z,true);
   return update;

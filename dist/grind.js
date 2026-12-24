@@ -33,6 +33,8 @@ function style(run,dir){
 export function lockRail(run,hit,keys){
   const {line,s,offset}=hit;
   run.rail=hit;
+  hit.tuck=run.tuck;
+  run.railPhase=(s-hit.f.s+3)/6;
   hit.dir=keys.railDir||(Math.abs(run.slide)===1?(run.slide<0?'left':'right'):keys.trickDir||'');
   hit.style=style(run,hit.dir);
   run.clearAir();
@@ -53,9 +55,9 @@ export function rideRail(run,keys,dt){
   const dir=keys.railDir||keys.trickDir;
   if(dir&&dir!==r.dir){r.style=style(run,dir);r.dir=dir;}
   const {name,side,end}=r.style;
-  const blend=1-Math.exp(-dt*18);
+  const blend=1-Math.exp(-dt*11);
   run.grind+=(1-run.grind)*blend;
-  run.slide+=Math.max(-dt*9,Math.min(dt*9,(side-run.slide)*blend));
+  run.slide+=Math.max(-dt*5.8,Math.min(dt*5.8,(side-run.slide)*blend));
   run.press+=(end-run.press)*blend;
   // An off-centre catch and a press both pull towards the edge. A short
   // counter-steer recovers balance, while holding it too long tips you off.
@@ -66,6 +68,8 @@ export function rideRail(run,keys,dt){
   run.speed=Math.max(1,run.speed-dt*(9.81*f.pitch/grade+(f.kind==='rail'?.48:.93)));
   const ds=Math.min(f.s+3-r.s,run.speed*dt/grade);
   r.s+=ds;
+  // Keep the last phase through the release, including a pop midway.
+  run.railPhase=(r.s-f.s+3)/6;
   r.distance+=ds*grade;
   r.points+=ds*grade*(20+10*Math.abs(side)+8*Math.abs(end));
   Object.assign(run,linePoint(line,r.s));

@@ -1,9 +1,46 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Vector3 } from '../dist/vendor/three.module.js';
-import { reliefShadows } from '../dist/alpine.js';
-import { driftHeight, groomingMask, terrainTile } from '../dist/terrain.js';
+import { Vector3, Scene, MeshBasicMaterial } from '../dist/vendor/three.module.js';
+import { reliefShadows, snowNoise } from '../dist/alpine.js';
+import { driftHeight, groomingMask, terrainTile, terrainTiles } from '../dist/terrain.js';
 import { SNOW } from '../dist/parks.js';
+
+test('moving across a corner swaps complete terrain rings and keeps the shared snow intact',()=>{
+  const scene=new Scene(),material=new MeshBasicMaterial(),range={position:new Vector3()};
+  const map={ground:(x,z)=>2000+.15*x-.02*z,water:()=>false,nearest:()=>null,area:()=>null};
+  const {tiles,stream}=terrainTiles(map,scene,()=>0,material,material,range);
+  stream(200,200);
+  const count=scene.children.length,shared=tiles.get('1,1,true');
+  let removed=0;
+  tiles.get('-1,-1,true').geometry.addEventListener('dispose',()=>removed++);
+  for(let i=0;i<300;i++)stream(395+i%10,399);
+  assert.equal(removed,0);
+  assert.equal(scene.children.length,count);
+  stream(448,448);
+  assert.equal(removed,1);
+  assert.equal(tiles.get('1,1,true'),shared);
+  assert.equal(tiles.size,count);
+  assert.equal(scene.children.length,count);
+  assert.deepEqual(range.position.toArray(),[600,0,600]);
+  const next=tiles.get('2,2,true').geometry;
+  assert.ok(next.boundingSphere,'neighbour was prepared before crossing');
+  assert.deepEqual(next.attributes.position.array,terrainTile(map,()=>0,800,800,4).attributes.position.array);
+  stream(-3020,1830);
+  assert.equal(scene.children.length,count);
+  assert.ok(tiles.has('-8,4,true'));
+  assert.equal(tiles.has('1,1,true'),false);
+});
+
+test('a steep powder field holds snow above its rock while a vertical face sheds it',()=>{
+  const field=slope=>terrainTile({ground:x=>2800+slope*x,snow:()=>SNOW.depth,
+    water:()=>false,nearest:()=>null,area:()=>null},()=>0,0,0,4);
+  const bank=field(Math.tan(36*Math.PI/180)),cliff=field(3);
+  const depths=bank.attributes.drift.array;
+  assert.ok(depths.every(depth=>depth>.08));
+  assert.ok(cliff.attributes.drift.array.every(depth=>depth===0));
+  bank.dispose();
+  cliff.dispose();
+});
 
 test('powder banks meet across tiles and stay off packed snow, water and cliffs', () => {
   const world = {
@@ -24,6 +61,28 @@ test('powder banks meet across tiles and stay off packed snow, water and cliffs'
   }
   const bank = east.slice(25, 50);
   assert.ok(Math.min(...bank) > 0 && Math.max(...bank) - Math.min(...bank) > .2);
+});
+
+test('lift queues and exits flatten the drifts on both sides of a tile boundary',()=>{
+  const world={ground:()=>2000,snow:()=>SNOW.depth,water:()=>false,area:()=>null,nearest:()=>null};
+  const tile=x=>terrainTile(world,()=>0,x,0,4).attributes;
+  const bare=tile(0);
+  world.lifts=[{points:[[0,200],[0,80]],at:t=>({x:0,z:t?80:200,yaw:0})}];
+  const left=tile(-400),right=tile(0);
+  assert.deepEqual(right.position.array,bare.position.array);
+  for(let j=0;j<=100;j++){
+    const k=j*101;
+    assert.equal(right.drift.getX(k),left.drift.getX(k+100));
+    assert.equal(right.piste.getZ(k),left.piste.getZ(k+100));
+  }
+  for(const z of [64,80,200,216,220]){
+    const row=z/4*101;
+    assert.equal(right.drift.getX(row+1),0);
+    assert.ok(right.piste.getZ(row+1)>.9);
+    assert.equal(right.drift.getX(row+6),bare.drift.getX(row+6));
+    assert.ok(right.drift.getX(row+3)>0&&right.drift.getX(row+3)<bare.drift.getX(row+3));
+  }
+  assert.equal(right.drift.getX(35*101+1),bare.drift.getX(35*101+1));
 });
 
 test('drift heights follow both terrain triangles through a non-planar cell', () => {
@@ -50,9 +109,21 @@ for (const [resort, sun, x, z] of [
   test(`${resort} · a ridge shades the ground away from the sun`, () => {
     const ridge=resort==='Tignes'?12000:0;
     const world = { columns:resort==='Tignes'?1201:901, ground: (x, z) => x === ridge && z === 0 ? 200 : 0 };
-    const shade = reliefShadows(world, sun);
+    const noise=snowNoise(sun);
+    const shade = reliefShadows(world, sun, noise);
     assert.equal(shade(ridge+x, z, 0), 1);
     assert.equal(shade(ridge-x, -z, 0), 0);
     assert.equal(shade(ridge+x, z, 210), 0);
+    const floor=noise.userData.lightFloor;
+    const at=(x,z)=>floor.image.data[(450+z/20)*world.columns+450+x/20]*16;
+    assert.equal(at(ridge-x,-z),0);
+    const height=at(ridge+x,z);
+    assert.ok(height>0&&height<200);
+    assert.equal(shade(ridge+x,z,height-26),1);
+    assert.equal(shade(ridge+x,z,height+8),0);
+    let disposed=0;
+    floor.addEventListener('dispose',()=>disposed++);
+    noise.dispose();
+    assert.equal(disposed,1);
   });
 }

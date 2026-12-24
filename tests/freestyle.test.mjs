@@ -143,6 +143,25 @@ test('a tap spins once, a hold extends only as far as the flight allows',()=>{
   }
 });
 
+test('a single trick on a long air keeps turning through the apex and opens before contact',()=>{
+  for(const hz of [60,90,144])for(const dir of ['up','down','right','up-left','down-right']){
+    const run=new FreeRide(flat,true);
+    run.launch(8.6,0);
+    let last=0,apex;
+    for(let i=0;i<2*hz&&run.air;i++){
+      run.step(1/hz,i===0?{trickDir:dir}:{});
+      if(!run.air)break;
+      const progress=Math.max(Math.abs(run.spin),Math.abs(run.flip));
+      assert.ok(progress>=last&&progress-last<1.38/hz,dir);
+      if(run.vy<=0)apex??=progress;
+      if(run.spot>.4)assert.ok(progress>.99&&Math.abs(run.cork)<.02);
+      last=progress;
+    }
+    assert.ok(apex>.48&&apex<.72,dir+' at apex '+apex);
+    assert.ok(!run.falls&&run.score>0);
+  }
+});
+
 test('an airborne 180 rides out switch and a second 180 returns to regular',()=>{
   for(const board of [false,true]){
     const run=new FreeRide(flat,board);
@@ -160,6 +179,24 @@ test('an airborne 180 rides out switch and a second 180 returns to regular',()=>
     advance(run,28,controls('Left'));
     assert.ok(!run.falls&&!run.switchStance);
   }
+});
+
+test('a fast grab input registers on takeoff but the legs finish extending before the catch',()=>{
+  const run=new FreeRide(flat,true);
+  run.launch(6.7,0);
+  advance(run,5,controls('Grab','Up','Left'));
+  assert.equal(run.grabDir,'up-left');
+  assert.ok(run.grab>0&&run.grip<.01);
+  advance(run,10);
+  assert.ok(run.grip>.32&&run.grip<.65);
+  advance(run,13);
+  assert.equal(run.grip,1);
+  advance(run,12);
+  assert.ok(run.grip>.4&&run.grip<.9);
+  advance(run,14);
+  assert.equal(run.grip,0);
+  advance(run,90);
+  assert.equal(run.score,150);
 });
 
 test('the rider releases one hand before changing grabs and opens up to land',()=>{

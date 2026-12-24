@@ -147,7 +147,7 @@ function mapCredits(id){
     <a href="https://openskimap.org/" target="_blank" rel="noopener">OpenSkiMap.org</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL),
     <a href="https://skimap.org/" target="_blank" rel="noopener">Skimap.org</a>, <a href="https://whosonfirst.org/" target="_blank" rel="noopener">Who’s On First</a>, © <a href="https://mapterhorn.com/" target="_blank" rel="noopener">Mapterhorn</a> ·
     Terrain © <a href="https://www.data.gouv.fr/datasets/rge-alti-r" target="_blank" rel="noopener">IGN RGE ALTI®</a> ·
-    <a href="./data/alps.txt" target="_blank" rel="noopener">Copernicus terrain credits</a> ·
+    <a href="./data/alps.txt" target="_blank" rel="noopener">Copernicus terrain and ESA WorldCover credits</a> ·
     Buildings and lakes © <a href="https://www.data.gouv.fr/datasets/bd-topo-r" target="_blank" rel="noopener">IGN BD TOPO®</a> ·
     Download <a href="./data/tignes.json" download>Tignes – Val d’Isère</a> / <a href="./data/les-arcs.json" download>Les Arcs</a> data.
     For gameplay only. Routes, signs and elevation are approximate. SIM numbers are game markers only.</div>`;

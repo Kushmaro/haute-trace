@@ -6,7 +6,7 @@ export const snowGrain=new Uint8Array(256*256);
 for(let i=0;i<snowGrain.length;i++)snowGrain[i]=random()*256;
 
 // WebGL linear filtering measures from the centre of each texel.
-function grain(x,z){
+export function grain(x,z){
   const i=Math.floor(x-.5),j=Math.floor(z-.5);
   const a=x-.5-i,b=z-.5-j,l=i&255,r=(i+1)&255,t=(j&255)*256,u=((j+1)&255)*256;
   return ((snowGrain[t+l]*(1-a)+snowGrain[t+r]*a)*(1-b)

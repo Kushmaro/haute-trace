@@ -5,6 +5,8 @@ import { Mesh, Raycaster, Vector3 } from '../dist/vendor/three.module.js';
 import { makeResort, FreeRide } from '../dist/resort.js';
 import { terrainTile } from '../dist/terrain.js';
 import { tileSize } from '../dist/terrain-features.js';
+import { createRider } from '../dist/rider.js';
+import { View } from '../dist/view.js';
 
 // First right-hand side hit on Double M and Aiguille Rouge. Start 18 m uphill.
 for(const [id,x,z,yaw] of [
@@ -19,6 +21,24 @@ for(const [id,x,z,yaw] of [
   },new Int16Array(grid.buffer,grid.byteOffset,grid.byteLength/2));
   const dx=Math.sin(yaw),dz=-Math.cos(yaw);
   const point=s=>[x+dx*s,z+dz*s];
+
+  if(id==='tignes')test('Double M · holding Jump over a short roller keeps the hands loaded until release',()=>{
+    const run=new FreeRide(world,true),rider=createRider(true),view={rider};
+    run.place(x,z,yaw);
+    run.speed=6.5;
+    let previous,hops=0;
+    for(let i=0;i<210;i++){
+      for(let j=0;j<2;j++)run.step(1/120,{jump:(run.x-x)*dx+(run.z-z)*dz>20});
+      View.prototype.pose.call(view,run,0);
+      const hands=rider.rig.limbs.map(l=>l.glove.position.clone());
+      if(run.hop){
+        hops++;
+        hands.forEach((v,k)=>assert.ok(v.distanceTo(previous[k])<.1,'wrist snap on frame '+i));
+      }
+      previous=hands;
+    }
+    assert.ok(hops>0);
+  });
 
   test(id+' · the side hit throws a fast board and lets a slow rider roll over',()=>{
     const crest=point(18), line=world.nearest(...crest);

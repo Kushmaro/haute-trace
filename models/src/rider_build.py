@@ -5,8 +5,6 @@ from rider_parts import *
 kind=sys.argv[-1]; bd=kind=='board'; lib.fresh(1,(64,64)); sc=bpy.context.scene; R=2048; T0=time.time()
 BONES=['torso','head','armL','armR','foreL','foreR','handL','handR','thighL','thighR','shinL','shinR','gearL','gearR','poleL','poleR']
 I={b:i for i,b in enumerate(BONES)}
-if bd:  # board gear is modelled at the origin, where the game's board rests
-    pass
 hi={};lo={};W={}
 def one(n,b): 
     def f(v): w=np.zeros((len(v),16)); w[:,I[b]]=1; return w
@@ -17,49 +15,126 @@ def wj(v):
     for s in S:
         x=q[:,0]*sg[s]; du=unit(elb[s]-sho[s])
         # only cloth nearer the arm than the trunk follows the arm, so the hem stays with the hips
-        arm=np.minimum(cone(v,sho[s],elb[s],.080,.063),cone(v,elb[s],wrist[s],.063,.044)); trunk=loft(q,[(-.12,.203,.176,.024),(-.02,.194,.160,.014),(.09,.168,.132,0),(.33,.205,.146,0),(.42,.185,.132,0),(.55,.09,.09,0)])
-        a=sst(-.045,.095,(v-sho[s])@du)*sst(.045,-.025,arm-trunk)*(x>0)
-        f=sst(-.045,.045,(v-elb[s])@unit(du+fore[s]))
+        arm=np.minimum(cone(v,sho[s],elb[s],.081,.070),cone(v,elb[s],wrist[s],.070,.049))
+        trunk=loft(q,[(-.15,.209,.176,.024),(-.02,.202,.164,.012),(.09,.18,.143,0),(.33,.197,.15,0),(.42,.188,.132,0),(.55,.09,.09,0)])
+        a=sst(-.054,.102,(v-sho[s])@du)*sst(.043,-.030,arm-trunk)*(x>0)
+        f=sst(-.066,.066,(v-elb[s])@unit(du+fore[s]))
         w[:,0]-=a; w[:,I['arm'+s]]=a*(1-f); w[:,I['fore'+s]]=a*f
-    hem=.45*sst(.0,-.12,q[:,1])
-    for s in S: k=hem*sst(-.09,.09,q[:,0]*sg[s])*(w[:,0]>.95); w[:,I['thigh'+s]]+=k; w[:,0]-=k
+    # Ease the split hem around both thighs. Match the pants across the
+    # hips and let the seat move a little more independently at the rear.
+    belt=w[:,0]>.95
+    for s in S:
+        d=(v-hip[s])@unit(knee[s]-hip[s])
+        hem=.12*sst(.065,-.08,q[:,1])+.77*sst(-.07,.10,d)*sst(.036,-.10,q[:,1])
+        k=hem*sst(-.070,.070,q[:,0]*sg[s])*belt
+        w[:,I['thigh'+s]]+=k; w[:,0]-=k
     return np.clip(w,0,1)
 def wp(v):
     w=np.zeros((len(v),16)); q=xf(v,T)
-    side=sst(-.035,.035,q[:,0])
+    span=.042-.030*sst(-.06,-.20,q[:,1])
+    side=sst(-span,span,q[:,0])
     for s,m in(('L',1-side),('R',side)):
         dt=unit(knee[s]-hip[s]); ds=unit(ank[s]-knee[s])
         # The pant cuffs are built in ski rest space. Board mounts are in
         # deck space, so blending to them would pull the cuffs off the boots.
-        a=sst(-.07,.10,(v-hip[s])@dt); b=sst(-.055,.055,(v-knee[s])@unit(dt+ds)); g=sst(.30,.44,(v-knee[s])@ds)*(.0 if bd else .6)
+        # Leave slight tension all the way to the waistband. Helmet view
+        # extracts the complete sealed garment from these thigh weights.
+        a=.032+.968*sst(-.07,.10,(v-hip[s])@dt)*sst(.036,-.10,q[:,1])
+        b=sst(-.074,.074,(v-knee[s])@unit(dt+ds))
+        g=sst(.30,.44,(v-knee[s])@ds)*(.0 if bd else .6)
         w[:,0]+=m*(1-a); w[:,I['thigh'+s]]+=m*a*(1-b); w[:,I['shin'+s]]+=m*a*b*(1-g); w[:,I['gear'+s]]+=m*a*b*g
     return w
+# Local cloth coordinates follow each thigh even in the skier's bent rest
+# stance. The geometry and the texels share the same bellows pocket outline.
+def cargo(p,k):
+    down=unit(knee[k]-hip[k])
+    out=sg[k]*unit(np.array([1.,0.,0.])-down*down[0])
+    d=p-hip[k]
+    u,v=d@down,d@np.cross(out,down)*sg[k]
+    dx=np.abs(u-.234+.10*v)-.071
+    dy=np.abs(v+.004)-.051
+    edge=np.hypot(np.maximum(dx,0),np.maximum(dy,0))+np.minimum(np.maximum(dx,dy),0)-.014
+    return out,u,v,edge,d@out>.043
+
+def cutHem(v):
+    # The softshell and the lumbar belt share one cut. Short in front
+    # to clear bent knees and longer over the seat. The easing curve is
+    # monotone, so the placket never folds back through the zip.
+    q=xf(v,T)
+    u=np.clip((.104-q[:,1])/.253,0,1)
+    lower=u*u*(2-u)
+    front=sst(.14,-.095,q[:,2])
+    v+=T[:3,1]*((.017+.103*front)*lower)[:,None]
+    v[:,2]-=(.038+.014*sst(-.094,-.14,q[:,1]))*lower*sst(.040,.180,q[:,2])
+    v[:,0]*=1+(.05*front-.035)*lower
+    return v
+
+def shoulderPanels(o):
+    # Cut the retroreflective insert into the shell itself. Both edges share
+    # positions and skin weights, so it cannot float or flicker as arms rotate.
+    bm=bmesh.new(); bm.from_mesh(o.data)
+    for k in S:
+        axis=unit(elb[k]-sho[k])
+        # Limit the cutting planes to the upper sleeve, leaving the other
+        # arm, front placket and lumbar panels untouched.
+        def cut(at,normal):
+            geom=[f for f in bm.faces if f.calc_center_median().x*sg[k]>.182 and f.calc_center_median().z>1.14]
+            edges={e for f in geom for e in f.edges}
+            bmesh.ops.bisect_plane(bm,geom=geom+[e for e in bm.edges if e in edges],
+                plane_co=G2B(at),plane_no=G2B(normal),dist=.00001)
+        for distance in (.063,.155): cut(sho[k]+axis*distance,axis)
+        cut((sg[k]*.229,0,0),(1,0,0))
+    bmesh.ops.remove_doubles(bm,verts=bm.verts[:],dist=.0002)
+    bmesh.ops.triangulate(bm,faces=[f for f in bm.faces if len(f.verts)>3])
+    bm.to_mesh(o.data); bm.free(); o.data.update()
+
 def reg(n,ob,target,wf):
     hi[n]=ob; l=dup(ob,n+'_lo'); decimate(l,target) if target else None; lo[n]=l; W[n]=wf
-for n,t,wf in(('jacket',5800,wj),('pants',4400,wp)):
+for n,t,wf in(('jacket',6600,wj),('pants',5600,wp)):
     z=np.load(out('blend','hi_'+n+'.npz')); ob=mesh(n,z['v'],z['f'])
     v=coords(ob); q=xf(v,T); y,zq=q[:,1],q[:,2]
+    # Narrow the bib above the hip sockets. The simulated leg capsules
+    # would otherwise poke up through the belt on a high knee lift.
+    if n=='pants':
+        waist=sst(-.092,.028,y)
+        v[:,0]*=1-.23*waist
+        v-=T[:3,2]*(zq*.10*waist)[:,None]
     # Reinforce compression folds across the bent elbows and backs of knees.
     folds=np.zeros(len(v))
     for k in S:
         e,axis=(elb[k],fore[k]) if n=='jacket' else (knee[k],unit(ank[k]-knee[k]))
         d=v-e; u=d@axis; w=np.exp(-np.sum(d*d,1)/.034)
-        folds+=w*(.006*np.sin(104*u+27*d[:,0]+21*d[:,2])+.0035*np.sin(157*u-38*d[:,0]))
-        if n=='pants':
-            # Flatten the rounded end of the simulation into a gaiter over the boot.
-            cuff=sst(.31,.44,u)*(v[:,0]*sg[k]>0)
+        folds+=w*(.0045*np.sin(90*u+21*d[:,0]+16*d[:,2])+.0028*np.sin(146*u-36*d[:,0]))
+        if n=='jacket':
+            # A broad bias fold from the armpit and softer gathers just
+            # above the cinched gauntlet. Fade before the taped insert.
+            along=(v-sho[k])@unit(elb[k]-sho[k])
+            sleeve=sst(.174,.236,v[:,0]*sg[k])
+            bias=2.3*vnoise(v*14,7)
+            folds+=.0041*sleeve*sst(.154,.203,along)*sst(.335,.286,along)*np.sin(104*along+35*zq+bias)
+            folds+=.0044*sleeve*sst(.035,.107,u)*sst(.222,.171,u)*np.sin(115*u-23*d[:,0]-bias)
+        else:
+            outwards,a,z,edge,outer=cargo(v,k)
+            flap=.008*sst(.047,.031,np.abs(a-.154+.14*z))
+            v+=outwards*((.012+flap)*sst(.008,-.009,edge)*outer)[:,None]
+            # Scuff guards flare out over the laces. The hem hangs a little
+            # lower at the heel and gathers into soft diagonal folds above it.
+            cuff=sst(.29,.44,u)*(v[:,0]*sg[k]>0)
             center=ank[k]+(v[:,1:2]-.175)*axis/axis[1]
-            v[:,[0,2]]+=(v-center)[:,[0,2]]*.07*cuff[:,None]
-            v[:,1]+=cuff*.66*(.185-v[:,1])
+            v[:,[0,2]]+=(v-center)[:,[0,2]]*.070*cuff[:,None]
+            v[:,1]-=.18*cuff*(v[:,2]-center[:,2])
+            folds+=.0055*np.sin(96*u-28*d[:,2])*sst(.12,.25,u)*(1-sst(.32,.44,u))*(v[:,0]*sg[k]>0)
     if n=='jacket':
-        # Drop tail over the seat, short front hem clear of the thighs.
-        v+=T[:3,1]*(.108*sst(.04,-.11,y)*sst(.07,-.12,zq))[:,None]
-        folds+=.007*np.sin(123*y+28*zq)*sst(.20,.05,y)*sst(-.12,-.045,y)
+        cutHem(v)
+        folds+=.0045*np.sin(90*y+22*zq)*sst(.12,.02,y)*sst(-.137,-.076,y)
     setcoords(ob,v+normals(ob)*folds[:,None]); reg(n,ob,t,wf)
+    if n=='jacket': shoulderPanels(lo[n])
 bone=lambda n:'head' if n in('helmet','face','frame','lens','gstrap','buff') else 'torso' if n in('pack','straps','webbing','hood') else 'hand'+n[-1] if n.startswith('glove') else 'gearL' if n.startswith('sbind') else 'gear'+n[-1]     # both snowboard bindings stay on the deck when the back boot steps out
 for n,d in P.items():
     if n.startswith(('sboot','sbind'))!=bd and n.startswith(('boot','bind','sboot','sbind')): continue
-    reg(n,sdfmesh(n,d['f'],*d['b'],d['vox'],1),d['low'],one(n,bone(n)))
+    ob=sdfmesh(n,d['f'],*d['b'],d['vox'],1)
+    if n=='straps': setcoords(ob,cutHem(coords(ob)))
+    reg(n,ob,d['low'],one(n,bone(n)))
 if bd: v,f=deck(1); reg('deck',mesh('deck',v,f,smooth=False),0,one('deck','gearL'))
 else:
     for s in S:
@@ -113,29 +188,39 @@ for i,n in enumerate(names):
     m=ids==i; p=posn[m].astype(np.float64); N=len(p); h=np.zeros(N); me=np.zeros(N); own=np.zeros((N,3)); f=vnoise(p*30,i)*.5+vnoise(p*90,i+9)*.3
     b=n.rstrip('LR'); s=n[-1] if n[-1] in 'LR' else 'L'; q=xf(p,T); x=np.abs(q[:,0]); c=np.tile(cream,(N,1)).astype(float); r=np.full(N,.8)
     if n=='jacket':
-        c[:]=.88; r[:]=.68
+        # The shell uses the player's selected colour. Its welded sleeve
+        # inserts live on the untinted material, like the rescue kit.
         y,zq=q[:,1],q[:,2]
+        c[:]=.985; r[:]=.63
+        yoke=y-.379+.27*np.maximum(0,x-.114)-.083*zq
+        c[yoke>.0]=.52
+        c[(yoke>0)&(yoke<.016)]=.15
+        c,h=seam(c,h,yoke)
         arm=np.zeros(N,bool)
         for k in S:
-            u=(p-sho[k])@unit(elb[k]-sho[k]); g=(p-elb[k])@fore[k]
-            sel=(q[:,0]*sg[k]>.185)&(u>.025)
+            u=(p-sho[k])@unit(elb[k]-sho[k])
+            g=(p-elb[k])@fore[k]
+            sel=(q[:,0]*sg[k]>.199)&(u>.025)
             arm|=sel
-            # Shaped elbow patch, pass-pocket zip and articulated cuffs.
-            elbow=np.maximum(np.abs(u-.27)-.089,.007-zq)
-            c[sel&(elbow<0)]=.30
+            elbow=np.maximum(np.abs(u-.288)-.084,.007-zq)
+            c[sel&(elbow<0)]=.29
             c,h=seam(c,h,np.where(sel,elbow,9))
-            c,h=seam(c,h,np.where(sel,u-.086,9))
-            c,h=seam(c,h,np.where(sel,g-.168,9))
-            c[sel&(g>.168)]=.22
-            pocket=sel&(x>.25)&(np.abs(u-.15)<.058)
-            c,h=seam(c,h,np.where(pocket,zq-.037,9))
-            c[pocket&(np.abs(zq-.037)<.005)]=.03
-            c[pocket&(np.abs(zq-.037)<.009)&(u<.112)]=.15
-        yoke=.368-.40*np.maximum(0,x-.115)+.038*sst(-.08,.12,zq)
-        c[y>yoke]=.095; c,h=seam(c,h,y-yoke)
-        c[(y>yoke-.011)&(y<yoke-.005)]=.48
+            c[sel&(g>.154)]=.22
+            c,h=seam(c,h,np.where(sel,g-.154,9))
+            strip=sel&(x>.229)&(u>.063)&(u<.155)
+            c[strip]=cream; r[strip]=.44
+            c[strip&(u>.129)]=orange
+            c[strip&(u>.125)&(u<.130)]=navy
+            c,h=seam(c,h,np.where(sel&(x>.226),u-.063,9),dark=.32)
+            c,h=seam(c,h,np.where(sel&(x>.226),u-.155,9),dark=.32)
+            # Waterproof pass pocket over the outside of the left triceps.
+            if k=='L':
+                pocket=sel&(x>.315)&(np.abs(u-.209)<.061)
+                c,h=seam(c,h,np.where(pocket,zq-.037,9))
+                c[pocket&(np.abs(zq-.037)<.006)]=.03
+                c[pocket&(np.abs(zq-.037)<.010)&(u<.173)]=.14
         fr=(zq<0)&~arm
-        c[fr&(x<.011)]=.025; h[fr&(x<.011)]+=.0012
+        c[fr&(x<.011)]=.023; h[fr&(x<.011)]+=.0012
         c,h=seam(c,h,np.where(fr,x-.012,9))
         # Waterproof pockets leave the lower panel clear of the harness.
         pocket=fr&(np.abs(y-.225)<.078)
@@ -143,45 +228,68 @@ for i,n in enumerate(names):
         c,h=seam(c,h,np.where(pocket,np.abs(edge)-.010,9))
         c[pocket&(np.abs(edge)<.005)]=.035
         c[pocket&(np.abs(edge)<.009)&(y>.279)]=.12
-        c,h=seam(c,h,np.where(~arm&~fr,y+.083,9))
-        c[~arm&~fr&(y<-.083)]=.16
-        r[c[:,0]<.1]=.78
+        # Taped side seams follow the angled panel into the shoulder.
+        sidewall=np.abs(zq+.15*y)
+        d=sidewall-.044-.08*y
+        side=(x>.123)&~arm
+        c[side&(d<0)]*=.61
+        c,h=seam(c,h,np.where(side,d,9))
+        lower=y+.108-.099*sst(.14,-.095,zq)
+        c,h=seam(c,h,np.where(~arm,lower,9))
+        c[~arm&(lower<0)]=.14
+        r[c[:,0]<.10]=.78
     elif n=='hood':
         y,zq=q[:,1],q[:,2]
-        edge=y-.571+.139*sst(-.07,.197,zq)-.005*np.sin(52*x+22*zq)
-        c[:]=.65; c[edge<-.022]=.21
-        c[np.hypot(x,(zq-.018)*.86)<.093+.059*sst(-.10,.10,zq)]=.04
+        edge=y-hoodLid(q)
+        c[:]=1.; c[edge<-.022]=.55
+        c[(edge<-.02)&(edge>-.028)]=.22
+        c[np.hypot(x,(zq-.025)*.90)<.115+.043*sst(-.11,.13,zq)]=.095
         c,h=seam(c,h,edge+.022)
         c,h=seam(c,h,x-.066)
-        r[:]=.69
+        r[:]=.66
     elif n=='pants':
         c[:]=navy; fixed=np.zeros(N,bool)
         for k in S:
             sel=(q[:,0]*sg[k]>0)
             a=(p-knee[k])@unit(ank[k]-knee[k]); z=p[:,2]-knee[k][2]; sx=(p[:,0]-knee[k][0])*sg[k]
             # Pre-shaped knee and high-wear scuff guard at each boot.
-            e=np.maximum(np.abs(a+.007)-.105+.32*np.abs(sx),z-.043)
-            patch=sel&(e<0); c[patch]=C(0x1b2535); r[patch]=.88
+            e=np.maximum(np.abs(a+.007)-.118+.32*np.abs(sx),z-.043)
+            patch=sel&(e<0); c[patch]=navy*.61; r[patch]=.88
             c,h=seam(c,h,np.where(sel,e,9))
             c,h=seam(c,h,np.where(sel,a-.155-.25*sx,9))
-            side=sel&(sx>.033); zipm=side&(np.abs(z-.063)<.004)&(a<-.033)&(a>-.198)
-            c[zipm]=orange; h[zipm]+=.001
-            c,h=seam(c,h,np.where(side,z-.075,9))
+            _,u,v,rim,side=cargo(p,k)
+            flap=u-.192+.14*v
+            stitched=side&(rim<0)
+            c[stitched]=navy*.78
+            c[stitched&(flap<0)]=C(0x31445b)
+            c,h=seam(c,h,np.where(side,rim,9))
+            c,h=seam(c,h,np.where(stitched,flap,9),.005)
+            zipline=side&(np.abs(v+.062)<.006)&(u>.166)&(u<.290)
+            c[zipline]=orange; h[zipline]+=.001
+            tab=side&(np.abs(v+.023)<.022)&(flap<-.004)&(flap>-.023)
+            c[tab]=C(0x637687)
+            c[tab&(v<-.037)]=cream
             edge=a-.329+.18*sx; cu=sel&(edge>0)
             c[cu]=C(0x263040); c[cu&(edge>.107)]=black
             c[cu&(sx>.054)&(edge<.028)]=C(0x566373)
             c,h=seam(c,h,np.where(sel,edge,9))
             c,h=seam(c,h,np.where(sel,edge-.107,9))
-            fixed|=patch|zipm|cu
+            fixed|=zipline|tab|cu|(stitched&(flap<0))
         own[:,0]=np.where(fixed,0,c[:,2]/navy[2])
     elif b=='helmet':
-        q=xf(p,H); X=np.abs(q[:,0]); r[:]=.32
-        # Narrow centre inlay and a darker rubber perimeter under the shell.
-        edge=X-.012-.018*sst(-.08,.14,q[:,2])
-        c[edge<0]=navy; c[(edge>0)&(edge<.004)]=orange
-        pad=(q[:,1]<-.056); c[pad]=char*.7; r[pad]=.8
-        ins=shell(q)<-.008; c[ins]=black; r[ins]=.9
-        h-=.0012*line(edge,.0014); own[:,1]=(c==cream).all(1)
+        q=xf(p,H); X=np.abs(q[:,0]); Y,Z=q[:,1],q[:,2]; r[:]=.46
+        # Satin shell with dark EPS under the vents, soft pads below the
+        # ears, a rubber brim and a small recessed rear exhaust.
+        edge=Y+.034-.27*(Z-.1)
+        pad=(Y<-.032)&(Z<.064); c[pad]=char*.7; r[pad]=.83
+        rim=(edge<-.001)&(Z>.072)
+        c[rim]=C(0x263044); c[rim&(edge<-.02)]=char*.5
+        c[(Y<.074)&(Z<-.090)]=navy
+        ins=shell(q)<-.005; c[ins]=black; r[ins]=.9
+        vent=(X>.077)&(Y>.046)&(Y<.084)&(Z<.065)&(Z>-.024)
+        c[vent&(Z-.7*Y>-.023)&(Z-.7*Y<-.010)]=orange
+        c[vent&(Z-.7*Y<-.027)&(Z-.7*Y>-.046)]=navy
+        h-=.0010*line(edge,.0014); own[:,1]=(c==cream).all(1)
     elif b=='face': c[:]=C(0xc98f70); r[:]=.6
     elif b=='frame': c[:]=C(0x14171c); r[:]=.45; 
     elif b=='lens':
@@ -191,63 +299,124 @@ for i,n in enumerate(names):
         c=mixc(np.tile(C(0xffad27),(N,1)),C(0xb3221a),sst(.003,.051,hzn))
         c=mixc(c,C(0x762447),sst(.052,.105,np.abs(X)))
         c=mixc(c,C(0xff6832),sst(.001,-.020,hzn))
-        c=mixc(c,C(0xffd17c),.34*line(hzn,.006))
-        r[:]=.075; me[:]=.5
+        # A low alpine skyline in the amber coating, under the live sky
+        # reflection. It thins towards both edges of the wraparound lens.
+        rangeLine=hzn+.010*vnoise(q*35,12)+.003*vnoise(q*102,2)
+        c=mixc(c,C(0x6a2842),.72*sst(-.014,-.001,rangeLine)*sst(.006,-.003,rangeLine))
+        c=mixc(c,C(0xffdc9a),.56*line(rangeLine+.006,.006))
+        r[:]=.10; me[:]=.52
     elif b=='gstrap':
-        q=xf(p,H); y=q[:,1]-.004-.12*q[:,2]
-        c[:]=C(0x1a1e26); c[np.abs(y-.011)<.0025]=orange
-        c[(np.abs(y)<.009)&((q[:,0]+y)%.022<.008)]=C(0x424e60)
-        clip=(np.abs(q[:,0])<.014)&(q[:,2]>.159); c[clip]=C(0x283241); r[clip]=.31
-        c[clip&(np.abs(y+.010)<.004)]=steel
+        q=xf(p,H); X,Y,Z=q.T; y=Y-.006-.10*Z
+        c[:]=C(0x152132)
+        c[np.abs(y)<.014]=C(0x252f41)
+        c[np.abs(y+.014)<.003]=orange
+        # A woven chevron slants forward at each temple.
+        tape=(np.abs(y)<.012)&(Z<.064)
+        phase=Z+.6*y
+        c[tape&((phase+.048)%.062<.018)]=cream
+        c[tape&((phase+.048)%.062>.050)]=orange
+        c[(Z>.069)&(np.abs(y)<.003)]=C(0x626e76)
+        clip=((np.abs(X)<.014)&(Z>.153))|((Z>.112)&(Z<.131)&(np.abs(np.abs(X)-.083)<.018))
+        c[clip]=C(0x202c3e); r[clip]=.32
+        c[clip&(np.abs(y+.009)<.003)]=steel
+        dial=(Z>.127)&(y<-.041); c[dial]=black
+        c[dial&(np.hypot(X,y+.066)<.015)]=C(0x344653)
     elif b=='buff':
         q=xf(p,H); c[:]=C(0x1c2738)
-        c[(q[:,1]>-.090)&(q[:,1]<-.085)]=C(0x778698)
+        c[(q[:,1]>-.090)&(q[:,1]<-.086)]=C(0x667488)
+        c[q[:,1]<-.118]=C(0x101828)
     elif b=='pack':
-        X,y,z=q.T; back=z>.254
-        # Ballistic base, coated nylon lid and zip following the empty shovel pocket.
-        c[:]=C(0x283746); c[z>.276]=C(0x435768)
-        c[(y<.075+.20*x)|(y>.354-.32*x)]=C(0x16212d)
-        c,h=seam(c,h,y-.075-.20*x)
-        c,h=seam(c,h,y-.354+.32*x)
-        c,h=seam(c,h,z-.265)
-        c[np.abs(z-.214)<.007]=black
-        c,h=seam(c,h,np.abs(z-.214)-.010)
-        zipline=y-.262+.042*(x/.110)**2
+        X,y,z=q.T; back=z>.247
+        # Ballistic skid plate, a slate shell and a separate shovel sleeve.
+        c[:]=C(0x354854); r[:]=.69
+        lip=y+.38*x-.320
+        c[(z>.262)&(lip<0)]=C(0x84949c)
+        c,h=seam(c,h,np.where(back,lip,9))
+        gusset=(z<.249)&(z>.202)&(y>.105)&(y<.328)
+        c[gusset]=C(0x61717f)
+        # Diagonal cord sleeves and a reflective piping along the back yoke.
+        trim=y-.363+.34*x
+        c[back&(np.abs(trim+.013)<.004)]=C(0xa6b6b9)
+        c[gusset&(np.abs(y-.14-.7*(z-.20))<.010)]=char
+        c[(y<.075+.18*x)|(y>.363-.34*x)]=C(0x192331)
+        c,h=seam(c,h,y-.075-.18*x)
+        c,h=seam(c,h,y-.363+.34*x)
+        c,h=seam(c,h,z-.260)
+        c[np.abs(z-.194)<.008]=black
+        c[(np.abs(z-.194)<.0025)&(y>.109)]=C(0x77848d)
+        c,h=seam(c,h,np.abs(z-.194)-.011)
+        zipline=y-.254+.047*(x/.110)**2
         c[back&(np.abs(zipline)<.008)]=black
-        c[back&(np.abs(zipline)<.003)]=orange
+        c[back&(np.abs(zipline)<.003)]=C(0x8c9797)
         c,h=seam(c,h,np.where(back,np.abs(zipline)-.009,9))
-        tab=back&(np.abs(X-.061+.18*zipline)<.007)&(zipline<.005)&(zipline>-.043)
-        c[tab]=black; c[tab&(zipline<-.025)]=orange; h[tab]+=.002
-        # Reflective mountain mark and daisy-chain loops.
-        Y=y-.185
-        for ox,hh in((-.017,.040),(.020,.030)):
-            tri=back&(Y>-.018)&(Y+.018<hh-np.abs(X-ox)*1.35)&(Y+.018>hh-.017-np.abs(X-ox)*1.35)
-            c[tri]=cream; r[tri]=.38
-        st=back&(np.abs(x-.084)<.010)&(y>.068)&(y<.246)
-        c[st]=black; h[st]+=.002
-        c[st&(y%.043<.005)]=C(0x667380)
+        # A small reflective summit, visible above the lash points.
+        Y=y-.163
+        for ox,hh in((-.018,.046),(.020,.034)):
+            mark=back&(Y>-.016)&(Y+.016<hh-np.abs(X-ox)*1.28)&(Y+.016>hh-.017-np.abs(X-ox)*1.28)
+            c[mark]=cream; r[mark]=.34
+        belt=back&(x>.069)&(np.abs(y-.175)<.070)
+        c[belt]=C(0x2a3641)
+        c,h=seam(c,h,np.where(back,x-.069,9))
     elif b=='webbing':
         X,y,z=q.T
-        c[:]=C(0x1b2029)
-        slot=np.minimum(np.abs(y-.098-.23*(z-.25)),np.abs(y-.303+.25*(z-.25)))
-        c[(slot<.008)&(y<.4)]=C(0xe56429) if not bd else C(0x36b1af)
-        buckle=(z+.09*(y-.1)>.308)&(np.abs(x-.092)<.020)
+        c[:]=C(0x191f2a)
+        slot=strapLine(q)
+        c[(slot<.010)&(y<.4)]=orange
+        buckle=(z+.09*(y-.1)>.289)&(np.abs(x-.095)<.019)&(slot<.019)
         c[buckle]=C(0x111921); r[buckle]=.32
-        c[buckle&(np.abs(x-.092)<.006)&(slot<.011)]=steel
+        c[buckle&(np.abs(x-.095)<.005)&(slot<.010)]=steel
+        c[(np.abs(x-.086)<.011)&(y>.115)&(y<.262)&(y%.042<.008)]=C(0x81939e)
+        cord=(x>.088)&(x<.151)&(z>.235)&(slot>.011)&(y>.104)&(y<.282)
+        c[cord]=C(0x526576)
+        c[cord&(z>.264)]=C(0x9cadb2)
+        pull=((z>.28)&(x<.074))|((X<-.120)&(y>.279)&(z<.22)&(slot>.012))
+        c[pull]=orange
+        c[pull&((y<.198)|((y<.298)&(y>.264)))]=cream
     elif b=='straps':
-        c[:]=C(0x202935); e=np.abs(np.abs(x-.115)-.014)
-        c[(e<.0016)&(q[:,1]>.06)]*=2.2
-        bk=(np.abs(q[:,1]-.035)<.012)&(x<.024)&(q[:,2]<0)
-        c[bk]=C(0x495564); r[bk]=.4
-        chest=(q[:,2]<0)&(np.abs(q[:,1]-.32)<.009)&(x<.026)
-        c[chest]=orange
+        y,zq=q[:,1],q[:,2]; c[:]=C(0x202935)
+        web=np.abs(x-.115)
+        c[(np.abs(web-.014)<.0017)&(y>.06)]*=2.6
+        loop=(web<.021)&(np.abs(y-.250)<.025)&(zq<-.070)
+        c[loop]=C(0x121921)
+        c[loop&(web<.012)&(y>.248)]=C(0x617587)
+        bk=(np.abs(y-.052)<.021)&(x<.035)&(zq<-.156)
+        c[bk]=char; r[bk]=.36
+        c[bk&(x>.018)&(x<.025)]=steel
+        chest=(zq<0)&(np.abs(y-.32)<.014)&(x<.028)
+        c[chest]=char; c[chest&(x<.018)&(np.abs(y-.32)<.009)]=orange
     elif b=='glove':
-        q=xf(p,HF[s]); c[:]=C(0x20252e); d=(p-hand[s])@(-fore[s])
-        c[d>.115]=C(0x12161a); c[(d>.099)&(d<.108)]=orange
-        c,h=seam(c,h,d-.115); c,h=seam(c,h,d-.06)
-        pal=q[:,0]<-.004; c[pal&(d<.06)]=C(0x7d5034)
+        q=xf(p,HF[s]); X,Y,Z=q.T; d=(p-hand[s])@(-fore[s])
+        # Synthetic knuckle guard, split goatskin palm and elastic leash.
+        c[:]=C(0x263448); r[:]=.70
+        top=Z-.033+.36*Y
+        c[(d<.063)&(top>0)]=C(0x171f2d)
+        patch=(X>.021)&(np.abs(Y)<.035)&(np.abs(Z-.001)<.022)
+        c[patch]=C(0x495c70)
+        logo=Y+Z*.63
+        c[patch&(np.abs(logo-.008)<.006)]=cream
+        c[patch&(np.abs(logo+.008)<.005)]=orange
+        c,h=seam(c,h,np.where(X>.011,top,9))
+        # Articulated knuckle panels and a raised rubber fingertip cap.
+        cap=(X>.002)&(Z>.042-.15*Y)
+        c[cap]=C(0x35485c)
+        c[cap&(Y>.027)]=C(0x202831)
+        c,h=seam(c,h,np.where(X>.002,Z-.042+.15*Y,9))
+        c,h=seam(c,h,np.where(Z>.033,Y-.026,9))
+        palm=(X<-.005)&(d<.066)
+        c[palm]=C(0xa17849); r[palm]=.87
+        c[palm&((Z>.036)|(Y<-.034))]=C(0x634736)
+        c[palm&(Y>.036)]=C(0xb78b56)
+        c[palm&(Y>.038)&(Z>.023)]=C(0x705038)
+        c,h=seam(c,h,np.where(palm,Z-.028+.21*Y,9),dark=.27)
+        c[d>.115]=C(0x151d27)
+        c[np.abs(d-.082)<.014]=black
+        c[np.abs(d-.105)<.005]=orange
+        c[(d>.125)&(d<.141)]=C(0x4d6072)
+        c[(X>.039)&(np.abs(d-.082)<.009)]=C(0x566879)
+        c[(X>.045)&(np.abs(d-.082)<.004)]=cream
+        c,h=seam(c,h,d-.115); c,h=seam(c,h,d-.061)
     elif b in('boot','sboot'):
-        q=xf(p,P[n]['M']); c[:]=C(0xe9ebec) if b=='boot' else C(0x4a4038); r[:]=.38 if b=='boot' else .85
+        q=xf(p,P[n]['M']); c[:]=C(0xe9ebec); r[:]=.38
         so=q[:,1]<.060; c[so]=black; r[so]=.8
         if b=='boot':
             x,y,z=q.T
@@ -257,7 +426,19 @@ for i,n in enumerate(names):
             buckle=(np.abs(x)>.052)&(z<0)&((np.abs(y-.185)<.011)|(np.abs(y-.25)<.011)|(np.abs(y-.098)<.010)|(np.abs(y-.118)<.010))
             c[buckle]=steel; me[buckle]=1; r[buckle]=.35; c[y>.285]=black
             c[(y>.061)&(y<.070)]=char
-        else: lc=(np.abs(q[:,0])<.034)&(q[:,2]<-.03)&(q[:,1]>.13); c[lc]=C(0xd9c9a4)*(.35+.65*(np.sin(q[lc,1]*250)>.0)[:,None]); c[(q[:,1]>.27)]=C(0x2a2522)
+        else:
+            x,y,z=q.T
+            c[:]=C(0x414754); r[:]=.68
+            rand=y-.075+.38*np.maximum(.0,z+.096)
+            c[(rand<.003)|(z<-.13)]=C(0x151d27)
+            c[(y>.078)&(z<-.133)]=C(0x1e2a36)
+            c[so]=black
+            c[(y>.049)&(y<.059)]=C(0x687076)
+            c,h=seam(c,h,rand,.003)
+            c,h=seam(c,h,z+.13,.003)
+            lc=(np.abs(x)<.042)&(z<-.03)&(y>.120)&(y<.233)
+            c[lc]=C(0xc9d2cd)*(.26+.74*(np.cos((y[lc]+.34*np.abs(x[lc])-.133)*286)>.33)[:,None])
+            c[y>.249]=C(0x222a34)
     elif b in('bind','sbind'):
         q=xf(p,P[n]['M']); c[:]=C(0x1b1f26); r[:]=.45
         x,y,z=q.T
@@ -267,32 +448,108 @@ for i,n in enumerate(names):
             c[(z>.213)&(y>.09)]=C(0x465269)
             c[(z>.234)&(np.abs(x)<.017)&(y>.090)]=orange
         else:
-            c[(z<.03)&(y>.07)]=C(0x2b323c)
-            c[(y>.13)&(z>.092)]=C(0x374458)
-            c[(y>.252)&(z>.091)]=cyan
-            c[(np.abs(x)<.020)&(y>.14)&(y<.224)&(z>.132)]=black
-            bk=(np.abs(x)>.071)&(y<.130); c[bk]=steel; me[bk]=.8
+            c[(z<.022)&(y>.071)]=C(0x4c6071)
+            # Ribbed ankle strap and toe cap. The toothed inner ladder
+            # feeds into the metal ratchet on the outside of each boot.
+            outer=x*sg[s]
+            ankle=.80*(y-.119)+.60*(z+.03)
+            toe=.45*(y-.090)+.89*(z+.112)
+            strap=(z<.025)&(y>.075)
+            pad=strap&(np.abs(ankle)<.024)
+            c[pad]=C(0xd0d9d7)
+            c[pad&(np.abs(ankle)>.015)]=C(0x586673)
+            c[pad&(np.abs(x)<.027)&(np.abs(ankle)<.007)]=C(0x2c3949)
+            cap=strap&(np.abs(toe)<.020)
+            c[cap]=C(0x465b6b)
+            c[cap&(np.abs(toe)<.011)]=C(0xd0d9d7)
+            c[cap&(np.abs(x)<.021)&(np.abs(toe)<.007)]=C(0x778893)
+            c,h=seam(c,h,np.where(pad,np.abs(ankle)-.015,9))
+            c,h=seam(c,h,np.where(cap,np.abs(toe)-.011,9))
+            ladder=strap&(outer<-.049)&((np.abs(ankle)<.012)|(np.abs(toe)<.012))
+            c[ladder]=C(0x141b25)
+            c[ladder&(y%.008<.004)]=C(0x596572)
+            c[(z>.052)&(y>.097)]=C(0x334759)
+            arc=y+.31*np.abs(x)
+            c[(arc>.242)&(z>.048)]=cream
+            c[(arc>.267)&(z>.047)]=orange
+            c[(np.abs(x)<.022)&(y>.14)&(y<.218)&(z>.122)]=black
+            c[(np.abs(x)<.016)&(np.abs(y-.202)<.006)&(z>.13)]=steel
+            cup=(z>.105)&(y<.129)
+            c[cup]=C(0x212b39)
+            c[cup&(np.abs(y-.100)<.006)]=C(0x84939a)
+            c[(np.abs(x)>.071)&(y<.143)]=steel
+            bk=(outer>.075)&(y<.145)&(z<.047)
+            c[bk]=orange; me[bk]=.38
+            c[bk&(outer>.081)&(np.abs(z+.054)<.043)]=char
+            c[(outer<-.073)&(y<.143)&(z<.045)]=char
+            c[(y<.033)&(y>.025)]=C(0x73818b)
     elif b in('ski','deck'):
         q=p-(pos('ski'+s) if b=='ski' else 0); z=q[:,2]; X=q[:,0]; Y=q[:,1]; z0,z1=(-.89,.80) if bd else(-1,.885); tt=(z-z0)/(z1-z0); r[:]=.25
-        w=(.146 if bd else .045); top=nrmz=None
         rock=(.085*np.maximum(0,(.13-tt)/.13)**1.7+.075*np.maximum(0,(tt-.87)/.13)**1.7) if bd else (.105*np.maximum(0,(.15-tt)/.15)**1.8+.028*np.maximum(0,(tt-.95)/.05)**1.6)
         under=Y-rock<.0075; edge=(Y-rock>=.0062)&(Y-rock<.0098)
         if bd:
-            c[:]=orange; u=tt*1.69; ridge=lambda k,a,o:o+a*(np.abs(((X*k+.21*k)%1)-.5)*2-.5)
-            c[tt>.30]=C(0xf7803a); c[(tt>.52)]=C(0xffb35c)                       # sunset bands
-            far=tt>.60+ridge(5.2,-.10,0)*1; c[far]=C(0x5b86b4); near=tt>.70+ridge(8.3,-.12,0); c[near]=navy; cap=near&(tt<.70+ridge(8.3,-.12,0)+.022+.012*np.sin(X*160)); c[cap]=cream
-            sunm=(X-.035)**2+((tt-.44)*1.69)**2<.055**2; c[sunm]=cream; c[tt<.10]=navy; c[(tt>.10)&(tt<.108)]=cream
-            c[under]=navy; ch=under&(np.abs(((tt*1.69+np.abs(X)*.8)*3)%1-.5)<.17); c[ch]=orange
+            # Die-cut two-colour base and an illustrated topsheet. Large
+            # diagonal breaks read from the chase view. The contour lines,
+            # wax and brush marks resolve on close helmet grabs.
+            c[:]=orange
+            slope=tt-.24*X
+            cap=slope<.08
+            c[cap]=navy
+            c[(slope>=.08)&(slope<.093)]=cream
+            c[slope>.32]=C(0xead8b4)
+            c[(X-.039)**2+((tt-.46)*1.69)**2<.064**2]=orange
+            ridge=.54+.030*np.sin(X*21)+.014*np.cos(X*54)+.009*np.sin(X*101)
+            mountains=tt>ridge
+            c[mountains]=C(0x799aa9)
+            near=tt>.63+ridge-.54+.035*np.sin(X*52)
+            c[near]=navy
+            c[mountains&(tt<ridge+.012)]=cream
+            c[(slope>.83)&(slope<.85)]=cream
+            c[slope>=.85]=orange
+            marked=np.minimum(np.abs(slope-.187),np.abs(slope-.924))
+            c[(marked<.031)&(np.abs(X)<.032)]=navy
+            c[(marked<.018)&(np.abs(X)<.017)]=cream
+            c[under]=navy
+            stripe=np.minimum(np.abs(slope-.208),np.abs(slope-.755))
+            c[under&(stripe<.102)]=orange
+            c[under&(stripe>.117)&(stripe<.135)]=cream
+            # Twin peaks under the waist.
+            peaks=np.minimum(np.abs(z-.011-.065),np.abs(z-.011+.058))
+            ink=X-.062+1.24*peaks
+            c[under&(np.abs(ink)<.039)&(X>-.092)&(np.abs(z)<.22)]=cream
+            c[edge]=steel
+            topo=z+.12*np.sin(X*24+z*2)+.052*np.cos(X*44-z*3)
+            contour=(~under)&(tt>.096)&(np.abs((topo%.038)-.019)<.0021)
+            c[contour]*=.81
+            r[:]=np.where(under,.47,.35)+.035*f
+            h[~under]=.00010*vnoise(q[~under]*np.array([380,1,7]),6)
         else:
-            c[:]=navy; d=tt+X*(1.3 if s=='R' else -1.3)
-            c[(d>.10)&(d<.125)]=cream; c[(d>.135)&(d<.30)]=orange; c[(d>.31)&(d<.325)]=cyan; c[(d>.70)&(d<.715)]=cream; c[(d>.725)&(d<.80)]=cyan; c[(d>.81)&(d<.90)]=orange
-            c[under]=C(0x15181e); ch=under&(np.abs(((tt*1.9+np.abs(X)*1.0)*3)%1-.5)<.14); c[ch]=cream
-        c[edge]=steel; me[edge]=1; r[edge]=.3; own[:,2]=np.isclose(c,orange).all(1)
+            # A paired ridgeline joins across the two skis.
+            c[:]=navy
+            both=X+sg[s]*.062
+            ridge=.205+np.abs(both-.012)*.49+.009*np.sin(124*both)
+            c[(tt>.080)&(tt<ridge)]=orange
+            c[(tt>.080)&(tt<.091)]=cream
+            c[(tt>ridge)&(tt<ridge+.075)]=C(0x50687a)
+            c[(tt>ridge)&(tt<ridge+.013)]=cream
+            c[(tt>ridge+.064)&(tt<ridge+.075)]=cyan
+            d=tt-.62*X*sg[s]
+            c[(d>.695)&(d<.709)]=cream
+            c[(d>.709)&(d<.83)]=C(0x50687a)
+            c[(d>.83)&(d<.925)]=orange
+            c[(d>.925)&(d<.935)]=cream
+            c[under]=navy
+            c[under&(np.abs(d-.18)<.090)]=orange
+            c[under&(np.abs(d-.822)<.084)]=cream
+            c[under&(np.abs(d-.822)<.072)]=orange
+        c[edge]=steel; me[edge]=1; r[edge]=.3
+        own[:,2]=np.isclose(c,orange).all(1)
+        if bd: own[contour,2]=np.isclose(c[contour],orange*.81).all(1)*.81
     elif b=='pole':
         y=xf(p-0,mat(np.linalg.qr(np.eye(3))[0],np.zeros(3)))[:,1]*0; A=unit(M['pole'+s][:3,1]); y=(p-pos('pole'+s))@A; c[:]=C(0xd7dde2); r[:]=.3; c[(y>.62)&(y<.86)]=orange; c[(y>.88)&(y<.90)]=navy; g=y>1.145; c[g]=C(0x15181d); r[g]=.8; bs=y<.08; c[bs]=black; r[bs]=.6
     if b in('jacket','hood','pants','pack','webbing','straps','glove','buff'):
-        grid=ripstop(q); gain=.96+.14*f+.055*grid
-        h+=.00028*vnoise(p*420,i)+.00013*grid
+        grid=ripstop(q); gain=.95+.19*f+.074*grid
+        h+=.00031*vnoise(p*320,i)+.00018*grid
         c*=gain[:,None]; own*=gain[:,None]
         r+=.065*f
     col[m]=c; tint[m]=own; rough[m]=r; metal[m]=me; hgt[m]=h
@@ -318,6 +575,14 @@ def finalmat(name,tint=None):
 mj=finalmat('Jacket',0x008698 if bd else 0xff3914); mr=finalmat('Rider')
 for n,o in lo.items():
     o.data.materials.clear(); o.data.materials.append(mj if n in ('jacket','hood') else mr)
+    if n=='jacket':
+        o.data.materials.append(mr)
+        centers=B2G([poly.center for poly in o.data.polygons])
+        mask=np.zeros(len(centers),bool)
+        for k in S:
+            u=(centers-sho[k])@unit(elb[k]-sho[k])
+            mask|=(centers[:,0]*sg[k]>.229)&(u>.063)&(u<.155)
+        o.data.polygons.foreach_set('material_index',mask.astype(np.int32))
     w=W[n](coords(o)); w/=w.sum(1,keepdims=True)
     for b in np.nonzero(w.max(0)>0)[0]:
         g=o.vertex_groups.new(name=BONES[b])
@@ -336,4 +601,7 @@ for o in lods:
     o.data.validate(clean_customdata=False)    # remove coincident faces left by decimation
     o.parent=rig
     md=o.modifiers.new('rig','ARMATURE'); md.object=rig
+for image in bpy.data.images:
+    if image.source=='FILE' and image.filepath:
+        image.filepath_raw=bpy.path.relpath(image.filepath,start=out('blend'))
 save(pre); export(pre,[*lods,rig]); print('DONE',round(time.time()-T0,1))

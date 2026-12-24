@@ -7,7 +7,9 @@ import { parkPoint } from '../dist/parks.js';
 import { linePoint } from '../dist/park-lines.js';
 import { freestyleLines } from '../dist/park-view.js';
 import { kit, readGLB } from '../dist/kit.js';
-import { MeshLambertMaterial, Raycaster, Scene, Vector3 } from '../dist/vendor/three.module.js';
+import { Group, MeshLambertMaterial, Raycaster, Scene, Vector3 } from '../dist/vendor/three.module.js';
+import { createRider } from '../dist/rider.js';
+import { View } from '../dist/view.js';
 
 const read = path => readFileSync(new URL('../dist/'+path,import.meta.url));
 const file = read('models/park.glb');
@@ -89,6 +91,51 @@ for (const id of ['tignes','les-arcs']) {
       }
       assert.ok(s>=l.features[0].s && Math.abs((run.z-z)*l.fx-(run.x-x)*l.fz)<.1,l.name);
     }
+  });
+
+  if(id==='tignes')test('a slow off-axis flip clears both shoulders between the L and XL ramps',()=>{
+    const line=lines.find(l=>l.name.endsWith('L / XL')), lip=line.features[0].s;
+    const run=new FreeRide(world,true,undefined,line), start=linePoint(line,lip-18);
+    run.place(start.x,start.z,line.yaw);
+    run.speed=9;
+    run.setRiders(0);
+    const rider=createRider(true,0,{simple:true}),pivot=new Group();
+    pivot.add(rider.group);
+    const mountain=Object.assign(()=>{},{driftAt:()=>0,snowTopAt:world.surface,shadeAt:()=>0});
+    const view=Object.assign(Object.create(View.prototype),{rider,pivot,mountain,contact:{},noise:{userData:{}},
+      weather:{coating:{},sunlit:{}},lightOffset:new Vector3(-64,34,-32),pass:{adaptLight(){}},
+      drawCrew(){},drawGate(){},spray(){},aimSun(){},follow(){}});
+    for(let i=0;i<220&&!run.score;i++){
+      const jump=(run.x-line.x)*line.fx+(run.z-line.z)*line.fz<lip-1;
+      for(let j=0;j<3;j++)run.step(1/180,{jump,trickDir:jump?'down-left':''});
+      view.drawFree(run,1/60,0);
+      for(const end of [-.59,.59]){
+        const p=rider.equipment[0].localToWorld(new Vector3(0,.01,end));
+        assert.ok(p.y>=world.surface(p.x,p.z)-.005);
+      }
+    }
+    assert.ok(run.score&&!run.falls);
+  });
+
+  test(`${id} · time a tapped frontflip to the landing bank beyond the deck`,()=>{
+    const line=lines.find(l=>l.name.endsWith('· M')), lip=line.features[0].s;
+    const run=new FreeRide(world,true,undefined,line), start=linePoint(line,lip-18);
+    run.place(start.x,start.z,line.yaw);
+    run.speed=14;
+    let flight=0,inverted,estimate;
+    for(let i=0;i<540;i++){
+      const jump=(run.x-line.x)*line.fx+(run.z-line.z)*line.fz<lip-1;
+      run.step(1/120,{jump,trickDir:jump?'up':''});
+      if(!run.air&&flight)break;
+      if(run.air){
+        flight=run.airTime;
+        estimate||=run.landingTime;
+        if(run.flip<=-.5)inverted??=flight;
+      }
+    }
+    assert.ok(!run.air&&!run.falls&&run.score>0);
+    assert.ok(Math.abs(estimate-flight)<.035);
+    assert.ok(inverted>flight*.35&&inverted<flight*.55);
   });
 
   for (const board of [false,true]) test(`${id} · ${board?'board':'skis'} clear every jump without pressing jump`, () => {

@@ -67,7 +67,8 @@ for(const id of ['tignes','les-arcs']){
 
   test(id+' · Places starts face each landmark and dance floor from clear snow',()=>{
     const places=viewpoints(world);
-    assert.deepEqual(places.map(p=>p.kind),['Landmark','Landmark','Après-ski','Après-ski']);
+    assert.deepEqual(places.map(p=>p.kind),[...Array(id==='tignes'?3:2).fill('Landmark'),'Après-ski','Après-ski']);
+    if(id==='tignes')assert.match(places[2].name,/Saint-Bernard · Val d’Isère/);
     for(const place of places){
       const run=new FreeRide(world,false,undefined,place),{x,z,yaw}=run;
       const [a,b]=place.points[0];

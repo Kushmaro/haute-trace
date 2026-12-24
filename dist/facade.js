@@ -5,6 +5,8 @@
 import * as T from './vendor/three.module.js';
 import { randomSeed } from './course.js';
 import { oursons } from './landmarks.js';
+import { applyMountainAir } from './atmosphere.js';
+import { glassView } from './horizon.js';
 
 const PLANK=0, BEAM=1, STONE=2, PLASTER=3, SNOW=4, WINDOW=6, DARK_WINDOW=7, DOOR=8, DARK_DOOR=9, RAIL=10, SHOP=13, SHUTTER=14;
 const {min,max,abs,ceil,round,floor,hypot}=Math;
@@ -15,56 +17,113 @@ const shutters=[[.62,.10,.07],[.13,.30,.20],[.20,.33,.50]];
 
 // The modelled villages and measured facades use the same atlas. Only the
 // glass in occupied bays emits light. Window bars and snowy sills stay dark.
-export function villageMaterial(source,evening){
+export function villageMaterial(source,evening,noise){
   const material=source.clone();
   material.userData={shared:true};
   material.onBeforeCompile=shader=>{
-    shader.uniforms.roomLight={value:evening?1.18:.21};
+    applyMountainAir(shader,noise);
+    if(source.map)glassView(shader,noise);
+    shader.uniforms.roomLight={value:evening?1.04:.29};
     shader.vertexShader=`
-      varying float shadow;
+      varying float shadow, clearance;
       #ifndef USE_INSTANCING
-        attribute float ridge;
+        attribute vec2 ridge;
       #endif
     `+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
       #ifdef USE_INSTANCING
         shadow=0.;
+        clearance=position.y*instanceMatrix[1].y;
         #ifdef USE_INSTANCING_COLOR
           // Red and green hold the amount of shade at the base and roof.
           shadow=mix(instanceColor.r,instanceColor.g,smoothstep(.0,13.,position.y));
           float timber=instanceColor.b;
-          vColor.rgb=color.rgb*mix(vec3(.64,.74,.85),vec3(.99,.88,.76),timber);
+          vColor.rgb=color.rgb*mix(vec3(.52,.61,.72),vec3(1.12,.91,.72),timber);
           vColor.rgb*=mix(vec3(.45,.55,.68),vec3(1.),smoothstep(-.4,2.,position.y));
         #endif
       #else
-        shadow=ridge;
+        shadow=ridge.x;
+        clearance=(ridge.y*255.-128.)*.25;
       #endif`);
-    shader.fragmentShader='varying float shadow; uniform float roomLight;\n'+shader.fragmentShader
+    shader.fragmentShader=`
+      varying float shadow, clearance;
+      uniform float roomLight;
+    `+shader.fragmentShader
+      .replace('#include <color_fragment>',`#include <color_fragment>
+        // The narrow contact band follows the snowline even when a wall
+        // is drawn as a single panel with both bottom corners underground.
+        float contact=1.-smoothstep(-.16,1.28,clearance);
+        diffuseColor.rgb*=1.-vec3(.46,.38,.26)*contact;`)
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
         vec2 cell=vec2(vMapUv.x,1.-vMapUv.y)*4.;
         float panel=floor(cell.x)+4.*floor(cell.y);
         bool windowPane=panel==6.||panel==7.||panel==8.||panel==9.||panel==13.;
-        if(windowPane){
-          float glass=smoothstep(.06,.3,max(sampledDiffuseColor.b,sampledDiffuseColor.r));
-          roughnessFactor=mix(roughnessFactor,.24,glass);
+        // The coverage map doubles as a glass mask. Restoring window
+        // transparency here would make the opaque walls behind it show.
+        float glazing=windowPane?1.-smoothstep(.77,.94,diffuseColor.a):0.;
+        vec2 du=dFdx(cell),dv=dFdy(cell);
+        float span=max(length(du),length(dv));
+        float clear=glazing*(1.-smoothstep(.075,.32,span));
+        roughnessFactor=mix(roughnessFactor,.19,clear);
+        vec3 dx=-dFdx(vViewPosition),dy=-dFdy(vViewPosition);
+        float area=du.x*dv.y-dv.x*du.y;
+        if(glazing>0.){
+          // Project back to the middle of this bay so both panes and
+          // all triangles in one room share a stable light and tint.
+          vec2 uv=fract(cell)-.5;
+          vec3 center=-vViewPosition;
+          if(abs(area)>1.e-10)center-=((uv.x*dv.y-uv.y*dv.x)*dx+(uv.y*du.x-uv.x*du.y)*dy)/area;
+          center=cameraPosition+center*mat3(viewMatrix);
+          float occupancy=.5+.5*sin(dot(center,vec3(1.18,2.89,1.25)));
           if(panel==6.||panel==8.||panel==13.){
-            float warm=smoothstep(.07,.41,sampledDiffuseColor.r-sampledDiffuseColor.b);
-            totalEmissiveRadiance+=vec3(1.,.51,.19)*roomLight*warm*glass;
+            // Some bays have a reversed plan. Mirror only the interior
+            // in the glass, keeping the exterior joinery unchanged.
+            vec3 room=sampledDiffuseColor.rgb;
+            vec3 across=normalize(vNormal)*mat3(viewMatrix);
+            float bay=dot(center.xz,vec2(across.z,-across.x))+center.y;
+            float reverse=smoothstep(-.08,.08,sin(bay*1.04));
+            if(reverse*clear>.005){
+              vec2 plan=vMapUv-vec2(uv.x*.5,0.);
+              vec3 opposite=textureGrad(map,plan,-.25*du,-.25*dv).rgb;
+              room=mix(room,opposite,reverse);
+              diffuseColor.rgb=mix(diffuseColor.rgb,room*vColor.rgb,clear);
+            }
+            float warm=smoothstep(.028,.56,room.r-room.b);
+            vec3 tint=mix(vec3(.94,.38,.14),vec3(1.,.72,.42),occupancy);
+            totalEmissiveRadiance+=tint*roomLight*warm*glazing*(.14+1.08*occupancy);
+            diffuseColor.rgb*=1.-glazing*(.67-.52*occupancy);
           }
         }`)
       .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
-        reflectedLight.directDiffuse*=1.-shadow;
-        reflectedLight.directSpecular*=1.-shadow;`);
+        vec3 point=cameraPosition-vViewPosition*mat3(viewMatrix);
+        float sunlight=(1.-shadow)*(1.-cloudShadow(point));
+        reflectedLight.directDiffuse*=sunlight;
+        reflectedLight.directSpecular*=sunlight;
+        // Eaves and walls face the snowfield. Vary reflected skylight
+        // with orientation so the roofs stay bright and the timber reads.
+        float bounce=clamp(.5-.5*(normal*mat3(viewMatrix)).y,0.,1.);
+        vec3 snow=mix(vec3(.48,.63,.94),vec3(.62,.44,.47),sundown);
+        reflectedLight.indirectDiffuse+=diffuseColor.rgb*snow*bounce*(.12+.17*sunlight);
+        #ifdef REFLECT_RANGE
+          if(clear>.008){
+            vec3 eye=normalize(vViewPosition);
+            vec3 ray=reflect(-eye,normal)*mat3(viewMatrix);
+            float fresnel=.14+.74*pow(1.-clamp(dot(eye,normal),0.,1.),4.);
+            vec3 ridge=mountainReflection(point,ray,skySun,sundown);
+            reflectedLight.indirectSpecular+=ridge*fresnel*clear;
+            totalEmissiveRadiance*=1.-fresnel*clear;
+          }
+        #endif`);
   };
   return material;
 }
 
-function builder(shadeAt){
+function builder(shadeAt,ground){
   const position=[],normal=[],uv=[],color=[],index=[],ridge=[];
   // Bake ridge cover as each building is assembled over several frames.
   // A sunlit roof can emerge while the stone base is still in shade.
   function vertex(x,y,z){
     position.push(x,y,z);
-    if(shadeAt)ridge.push(round(shadeAt(x,z,y)*255));
+    if(shadeAt)ridge.push(round(shadeAt(x,z,y)*255),255);
   }
   let n=0;
   const cell=(tile,u,v)=>uv.push((tile%4)/4+.0012+.2476*u,1-(floor(tile/4)/4+.0012+.2476*v));
@@ -75,7 +134,16 @@ function builder(shadeAt){
       vertex(o[0]+U[0]*a+V[0]*b,o[1]+U[1]*a+V[1]*b,o[2]+U[2]*a+V[2]*b);
       normal.push(x/l,y/l,z/l);
       cell(tile,from+a*w,b*h);
-      const k=b?top:1;
+      let k=b?top:1;
+      // Wall footings occlude the adjacent snow. Darken the reciprocal
+      // contact on the stone too, following the slope along each wall.
+      if(tile===STONE){
+        const i=position.length-3;
+        const height=position[i+1]-ground(position[i],position[i+2]);
+        // Signed quarter metres in the second byte of the ridge attribute.
+        if(shadeAt)ridge[ridge.length-1]=max(0,min(255,128+round(height*4)));
+        k*=.48+.52*T.MathUtils.smoothstep(height,-.6,2.1);
+      }
       color.push(tint[0]*k,tint[1]*k,tint[2]*k);
     }
     index.push(n,n+1,n+2,n,n+2,n+3);
@@ -106,12 +174,16 @@ function builder(shadeAt){
   }
   function done(){
     const geometry=new T.BufferGeometry();
-    const pack=(list,type,size,scale)=>new T.BufferAttribute(type.from(list,v=>round(min(1,v)*scale)),size,true);
+    function pack(list,type,size,scale){
+      const data=new type(list.length);
+      for(let i=0;i<list.length;i++)data[i]=round(min(1,list[i])*scale);
+      return new T.BufferAttribute(data,size,true);
+    }
     geometry.setAttribute('position',new T.Float32BufferAttribute(position,3));
     geometry.setAttribute('normal',pack(normal,Int8Array,3,127));
     geometry.setAttribute('uv',pack(uv,Uint16Array,2,65535));
     geometry.setAttribute('color',pack(color,Uint8Array,3,255));
-    if(shadeAt)geometry.setAttribute('ridge',new T.Uint8BufferAttribute(ridge,1,true));
+    if(shadeAt)geometry.setAttribute('ridge',new T.Uint8BufferAttribute(ridge,2,true));
     geometry.setIndex(index);
     return geometry;
   }
@@ -161,7 +233,7 @@ function crosses(a,b,c,d){
 }
 
 // A hipped roof on any outline: offset every wall inwards, lift it and cover it in snow.
-function roof(kit,ring,top,seed,far){
+function roof(kit,ring,top,seed,far,fitted){
   const r=ring.filter((p,i)=>hypot(p[0]-ring.at(i-1)[0],p[1]-ring.at(i-1)[1])>.8), n=r.length;
   if(n<3)return;
   const unit=(a,b)=>{const l=hypot(b[0]-a[0],b[1]-a[1])||1;return [-(b[1]-a[1])/l,(b[0]-a[0])/l];};
@@ -202,6 +274,51 @@ function roof(kit,ring,top,seed,far){
     return (q[2]-p[2])*(s[0]-p[0])-(q[0]-p[0])*(s[2]-p[2])>0?[a,b,c]:[a,c,b];
   });
   kit.blanket(rings,cap);
+  if(fitted&&inset>=3.3)dormers(kit,r,top,seed);
+}
+
+// Timber dormers on the broad roof planes, laid out from the longest
+// eave. Their backs disappear beneath the existing blanket of snow.
+function dormers(kit,ring,top,seed){
+  let a,b,L=0;
+  for(let i=0;i<ring.length;i++){
+    const c=ring.at(i-1),d=ring[i],length=hypot(d[0]-c[0],d[1]-c[1]);
+    if(length>L){a=c;b=d;L=length;}
+  }
+  if(L<12.5||L>48)return;
+  const {p,panel,bar}=wall(kit,a,b,false);
+  const u=(b[0]-a[0])/L,v=(b[1]-a[1])/L;
+  const span=(x,y,z)=>[x*u-z*v,y,x*v+z*u];
+  const y=top+2.06, n=L>19?2:1;
+  for(let j=0;j<n;j++){
+    const x=(j+1)*L/(n+1);
+    panel(x-1,x+1,top+.4,y+.03,-.17,PLANK,white,.56);
+    bar(x-.79,x+.79,top+.99,top+1.12,-.17,-.05,BEAM,white);
+    panel(x-.65,x+.65,top+1.12,y-.11,-.145,(seed+j)%3?DARK_WINDOW:WINDOW);
+    kit.quad(p(x,y-.57,-.18),span(1,.60,0),span(-1,.60,0),BEAM,shadow);
+    for(const s of [-1,1]){
+      const x0=s<0?x-1.21:x, level=s<0?y-.096:y+.63;
+      const slope=span(1.21,-.726*s,0), back=span(0,0,-3.39);
+      kit.quad(p(x0,level,.06),back,slope,PLANK,shadow);
+      kit.quad(p(x0,level,.06),slope,[0,.13,0],BEAM);
+      kit.quad(p(x0,level+.13,.06),slope,[0,.16,0],SNOW);
+      kit.quad(p(x0,level+.29,.06),slope,back,SNOW);
+      kit.quad(p(x+s,top+.35,s<0?-3.36:-.17),span(0,0,-3.19*s),[0,1.73,0],PLANK,shadow);
+      kit.quad(p(x+1.21*s,y-.096,s<0?-3.33:.06),span(0,0,-3.39*s),[0,.29,0],SNOW);
+    }
+  }
+  // A slate cap projects over the flue clear of the ridge.
+  const x=seed%2?L-4.1:4.1, z=-2.64, h=top+4.41;
+  if(L<14)return;
+  for(const s of [-1,1]){
+    kit.quad(p(x-.46*s,top+1,z+.41*s),span(.92*s,0,0),[0,3.41,0],STONE,white,.35,1,.65);
+    kit.quad(p(x+.46*s,top+1,z+.41*s),span(0,0,-.82*s),[0,3.41,0],STONE,white,.35,1,.65);
+    kit.quad(p(x-.58*s,h-.16,z+.54*s),span(1.16*s,0,0),[0,.16,0],BEAM,shadow);
+    kit.quad(p(x+.58*s,h-.16,z+.54*s),span(0,0,-1.08*s),[0,.16,0],BEAM,shadow);
+  }
+  kit.quad(p(x-.58,h-.16,z+.54),span(0,0,-1.08),span(1.16,0,0),BEAM,shadow);
+  kit.quad(p(x-.58,h,z+.54),span(1.16,0,0),span(0,0,-1.08),SNOW);
+  kit.quad(p(x-.32,h+.015,z+.24),span(.64,0,0),span(0,0,-.48),BEAM,shadow);
 }
 
 export function facadeGeometry(world,houses,far=false,shadeAt){
@@ -212,8 +329,8 @@ export function facadeGeometry(world,houses,far=false,shadeAt){
 
 // Add one building at a time, so the game can spread a village over many frames.
 export function facadeSite(world,far=false,shadeAt){
-  const kit=builder(shadeAt);
-  function add(h){
+  const kit=builder(shadeAt,world.ground);
+  function* build(h){
     const seed=abs(floor(h.x*7+h.z*13)), random=randomSeed(seed), shutter=shutters[seed%3];
     const arc=world.id==='les-arcs'&&h.x>1250&&h.x<1430&&h.z>-1030&&h.z<-700;
     const hotel=world.id==='les-arcs'&&oursons(h);
@@ -229,6 +346,9 @@ export function facadeSite(world,far=false,shadeAt){
     for(const ring of rings)for(let i=0;i<ring.length;i++){
       const a=ring[i],b=ring[(i+1)%ring.length];
       if(hypot(b[0]-a[0],b[1]-a[1])<.3)continue;
+      // One apartment block may need tens of thousands of vertices.
+      // Let the approaching rider's scene builder stop between walls.
+      if(!far&&i)yield;
       const w=wall(kit,a,b,far), L=w.length, high=max(world.ground(...a),world.ground(...b));
       const above=floors.filter(y=>y>=high-.9);
       const stone=min(top-3,(above.length?min(...above):floors[0])+3);
@@ -263,7 +383,7 @@ export function facadeSite(world,far=false,shadeAt){
             w.panel(a,b,l,t,.03,tile,white,.73);
           };
           if(y<stone-1){
-            if(y<snow+2.2 && j%2)open(max(y,snow)+.15,max(y,snow)+2.35,2,SHOP);
+            if(y<snow+.55 && j===floor(bays/2) && bays>1)open(snow+.08,snow+2.28,2,SHOP);
             else open(y+.95,y+2.3,1.2,lit?WINDOW:DARK_WINDOW);
           }else if(terrace){open(y+.1,y+2.25,hotel?2.54:1.4,lit?DOOR:DARK_DOOR);doors++;}
           else{
@@ -285,7 +405,8 @@ export function facadeSite(world,far=false,shadeAt){
         }
       }
     }
-    if(rings.length===1)roof(kit,rings[0],top,seed,far);
+    if(rings.length===1)roof(kit,rings[0],top,seed,far,
+      !far&&!arc&&!hotel&&top<2160&&h.detailed&&h.height>=6.2&&h.height<=19.7);
     else{
       // Buildings around a courtyard keep a flat snow roof.
       const points=rings.flat(), shape=rings.map(r=>r.map(([x,z])=>new T.Vector2(x,z)));
@@ -300,5 +421,9 @@ export function facadeSite(world,far=false,shadeAt){
       }
     }
   }
-  return {add,done:kit.done};
+  function add(h){
+    const construction=build(h);
+    while(!construction.next().done){}
+  }
+  return {add,build,done:kit.done};
 }

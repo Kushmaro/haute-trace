@@ -8,6 +8,32 @@ export function contains(points,x,z){
   return inside;
 }
 
+// A piste can have hundreds of edges and span kilometres. Bin just the
+// edges a horizontal ray could cross, keeping the same half-open endpoints
+// and arithmetic as contains() for samples that land exactly on a boundary.
+export function areaTest(points){
+  const rows=new Map();
+  for(let i=0,j=points.length-1;i<points.length;j=i++){
+    const [a,b]=points[i], [c,d]=points[j];
+    if(b===d)continue;
+    const last=Math.ceil(Math.max(b,d)/20);
+    for(let k=Math.floor(Math.min(b,d)/20);k<last;k++){
+      if(!rows.has(k))rows.set(k,[]);
+      rows.get(k).push(a,b,c-a,d);
+    }
+  }
+  return (x,z)=>{
+    const row=rows.get(Math.floor(z/20));
+    if(!row)return false;
+    let inside=false;
+    for(let i=0;i<row.length;i+=4){
+      const b=row[i+1], d=row[i+3];
+      if((b>z)!==(d>z) && x<row[i+2]*(z-b)/(d-b)+row[i])inside=!inside;
+    }
+    return inside;
+  };
+}
+
 function distance2(x,z,a,b,dx,dz){
   const u=x-a,v=z-b;
   const t=Math.max(0,Math.min(1,(u*dx+v*dz)/(dx*dx+dz*dz||1)));

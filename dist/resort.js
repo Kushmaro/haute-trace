@@ -1,11 +1,12 @@
+import { lightMap } from './relief-map.js';
 import { RiderMotion } from './freestyle.js';
-import { boards, boardTurn } from './snowboard.js';
+import { boards, boardTurn, unwindButter } from './snowboard.js';
 import { snowAt } from './snow-conditions.js';
 import { railAt, lockRail, rideRail } from './grind.js';
 import { clamp } from './course.js';
 import { prepareLifts } from './lifts.js';
 import { chalets, placeVenues, venueRows } from './venues.js';
-import { contains, wallDistance, firstWall, blocksLine } from './footprints.js';
+import { areaTest, wallDistance, firstWall, blocksLine } from './footprints.js';
 import { slopeTraffic } from './traffic.js';
 import { parkPoint, prepareParks, snowLayer } from './parks.js';
 import { addFunSlopes } from './funslopes.js';
@@ -24,6 +25,23 @@ export function areaAt(id,x,z){
 }
 export const areaStart=(world,id)=>id==='val-disere'?world.lifts.find(l=>l.name===resorts[id].first):world.start;
 const loaded=new Map();
+
+// Fractional tree cover in 20 m cells. Centre texels between the elevation
+// samples so grove placement agrees with the distant canopy in the shader.
+export function treeSurvey(buffer,width){
+  if(!buffer||buffer.byteLength*4!==width*900)return;
+  const bits=new Uint8Array(buffer),pixels=new Uint8Array(width*900);
+  for(let i=0;i<pixels.length;i++)pixels[i]=85*((bits[i>>2]>>((i&3)*2))&3);
+  function treeCover(x,z){
+    const u=clamp(x/20+449.5,0,width-1), v=clamp(z/20+449.5,0,899);
+    const i=Math.min(width-2,Math.floor(u)),j=Math.min(898,Math.floor(v)),a=u-i,b=v-j,k=i+j*width;
+    return ((pixels[k]*(1-a)+pixels[k+1]*a)*(1-b)
+      +(pixels[k+width]*(1-a)+pixels[k+width+1]*a)*b)/255;
+  }
+  treeCover.pixels=pixels;
+  return treeCover;
+}
+
 export async function loadResort(id) {
   id=resorts[id]?.network||id;
   if(!loaded.has(id)) {
@@ -33,8 +51,14 @@ export async function loadResort(id) {
       return response[type]();
     };
     loaded.set(id, Promise.all([read(id+'.json'),read(id+'-elevation.bin','arrayBuffer'),
-      read(id+'-buildings.json'),read('lakes.json'),read(id+'-venues.json').catch(()=>[]),read(id+'-lift-details.json').catch(()=>({}))])
-      .then(([data,grid,buildings,lakes,venues,details])=>makeResort(id,{...data,lifts:withDetails(data.lifts,details),buildings,lakes:lakes[id],venues},new Int16Array(grid)))
+      read(id+'-buildings.json'),read('lakes.json'),read(id+'-venues.json').catch(()=>[]),read(id+'-lift-details.json').catch(()=>({})),
+      read(id+'-woodland.bin','arrayBuffer').catch(()=>null),
+      lightMap(id).catch(()=>null)])
+      .then(([data,grid,buildings,lakes,venues,details,cover,hillLight])=>{
+        const heights=new Int16Array(grid);
+        const treeCover=treeSurvey(cover,heights.length/901-1);
+        return makeResort(id,{...data,lifts:withDetails(data.lifts,details),buildings,lakes:lakes[id],venues,treeCover,hillLight},heights);
+      })
       .catch(error=>{loaded.delete(id);throw error;}));
   }
   return loaded.get(id);
@@ -102,12 +126,10 @@ export function makeResort(id,data,heights) {
       grid.get(key).push(item);
     }
   }
-  const bounds=new Map();
   for(const area of data.areas){
     const xs=area.points.map(p=>p[0]), zs=area.points.map(p=>p[1]);
     const box=[Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs)];
-    bounds.set(area,box);
-    insert(polygons,area,...box);
+    insert(polygons,{area,test:areaTest(area.points)},...box);
   }
   for(const line of [...data.pistes,...data.lifts]){
     if(line.underground)continue;
@@ -139,10 +161,7 @@ export function makeResort(id,data,heights) {
     return best;
   }
   world.nearest=(x,z,limit=32)=>nearest(limit>32?segments:paths.get(cell(x,z)),x,z,limit);
-  world.area=(x,z)=>polygons.get(cell(x,z))?.find(area=>{
-    const [west,north,east,south]=bounds.get(area);
-    return x>=west && x<=east && z>=north && z<=south && contains(area.points,x,z);
-  });
+  world.area=(x,z)=>polygons.get(cell(x,z))?.find(item=>item.test(x,z))?.area;
   const stops=new Map(), queues=new Map();
   // Village carpets and tows have no station building to keep clear.
   for(const lift of data.lifts){
@@ -169,6 +188,25 @@ export function makeResort(id,data,heights) {
   world.houses=[];
   world.houseAt=(x,z,margin=0)=>blocks.get(cell(x,z))?.some(h=>
     abs(x-h.x)<=h.radius+margin && abs(z-h.z)<=h.radius+margin && wallDistance(h,x,z)<=margin);
+  world.wallContact=(x,z,r)=>{
+    const nearby=blocks.get(cell(x,z));
+    if(!nearby)return;
+    for(const h of nearby){
+      if(abs(x-h.x)>h.radius+r||abs(z-h.z)>h.radius+r)continue;
+      const gap=wallDistance(h,x,z);
+      if(gap>=r)continue;
+      // The gradient of clearance points out of the building, including
+      // at corners and inside courtyards. Span a full physics step.
+      const m=.32;
+      const dx=wallDistance(h,x+m,z)-wallDistance(h,x-m,z);
+      const dz=wallDistance(h,x,z+m)-wallDistance(h,x,z-m);
+      const n=hypot(dx,dz);
+      if(!n)continue;
+      const signed=gap||wallDistance(h,x+m*dx/n,z+m*dz/n)-m;
+      const shift=(r-signed)/n;
+      return {x:x+dx*shift,z:z+dz*shift};
+    }
+  };
   const addHouse=([x,z,width,depth,angle,height,outline])=>{
     const w=width/2,d=depth/2,c=cos(angle),s=sin(angle),radius=hypot(w,d)+.2;
     const detailed=Array.isArray(outline);
@@ -280,7 +318,7 @@ export class FreeRide extends RiderMotion {
   constructor(course,board,signal=()=>{},start=course.start){
     super();
     Object.assign(this,{course,board,signal,free:true,time:0,falls:0,score:0,topSpeed:0,start,
-      boardType:'all-mountain',goofy:false});
+      boardType:'all-mountain',goofy:false,coating:0});
     this.riders=[];
     if(start.view){
       const {x,z,yaw}=start.view;
@@ -298,8 +336,8 @@ export class FreeRide extends RiderMotion {
     this.clearMoves();
     Object.assign(this,{x,z,yaw,heading:yaw,speed:0,crash:0,crashSide:1,slam:0,immune:1,rewinding:false,air:0,vy:0,grab:0,spin:0,flip:0,
       turn:0,edge:0,slip:0,brake:false,brakeAmount:0,tuck:0,gait:'',stride:0,cadence:0,charge:0,previousJump:false,previousTurn:0,ride:null,station:null,
-      natural:false,lift:0,liftV:0,wasGround:undefined,gv:undefined,
-      flex:0,release:0,checkSide:this.goofy?1:-1,sideslip:false,butter:0,butterSpin:0,lip:0,pump:0});
+      natural:false,lift:0,liftV:0,wasGround:undefined,gv:undefined,sink:undefined,
+      flex:0,release:0,inclination:0,checkSide:this.goofy?1:-1,sideslip:false,butter:0,butterSpin:0,lip:0,pump:0});
     this.locate();
     this.snow=snowAt(this);
   }
@@ -412,13 +450,30 @@ export class FreeRide extends RiderMotion {
     let catchOnLanding;
     if(flying){
       const ds=this.flightSpeed*dt;
+      // A kicker can fall away and rise again underneath a single jump.
+      // Once per trick, intersect the flight arc with the run ahead so the
+      // animation doesn't speed up and stall over every change of grade.
+      if(board&&!this.hop&&!this.landingTime&&(this.trickDir||keys.trickDir)){
+        const height=surface(0)+this.air;
+        let last=this.air;
+        for(let t=.0625;t<=4;t+=.0625){
+          const gap=height+this.vy*t-4.905*t*t-surface(this.flightSpeed*t);
+          if(gap<=0){
+            this.landingTime=this.airTime+t+.0625*gap/(last-gap);
+            break;
+          }
+          last=gap;
+        }
+        this.landingTime||=this.airTime+4;
+      }
       const hit=railAt(this,x+sin(this.heading)*ds,z-cos(this.heading)*ds,keys.grind);
       if(hit&&this.vy<hit.f.pitch*this.flightSpeed&&this.altitude+this.vy*dt-4.905*dt*dt<=hit.y)
         catchOnLanding=hit;
       this.inAir(dt,keys,steer,(catchOnLanding?.y??surface(ds))-surface(0),!!catchOnLanding);
       this.edge*=exp(-dt*3);
+      this.inclination*=exp(-dt*3);
       this.flex*=exp(-dt*9);this.release*=exp(-dt*9);
-      this.butter*=exp(-dt*12);this.butterSpin*=exp(-dt*16);
+      this.butter*=exp(-dt*12);this.butterSpin=unwindButter(this.butterSpin,dt);
     }
     else{
       const snow=this.snow=snowAt(this);
@@ -514,7 +569,7 @@ export class FreeRide extends RiderMotion {
       const rail=flying?catchOnLanding:railAt(this,this.x,this.z,keys.grind);
       if(rail?.approach){approach=true;this.lift=0;}
       else if(rail){
-        this.butter=this.butterSpin=this.flex=this.release=0;
+        this.butter=this.butterSpin=this.flex=this.release=this.inclination=0;
         return lockRail(this,rail,keys);
       }
       if(!flying)this.lastRail=null;

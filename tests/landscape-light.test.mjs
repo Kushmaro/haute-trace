@@ -2,13 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Vector3 } from '../dist/vendor/three.module.js';
 import { snowShade } from '../dist/landscape.js';
-import { facadeGeometry } from '../dist/facade.js';
+import { facadeGeometry, facadeSite } from '../dist/facade.js';
 
 const house={x:0,z:0,height:12,rings:[[[-9,-6],[9,-6],[9,6],[-9,6]]]};
 const pixel=(shade,x,z)=>{
   const {data,width}=shade.map.image;
   return data[(z-shade.origin.y)*width+x-shade.origin.x];
 };
+
+test('spreading a long sloping facade over frames retains every bay and its lighting',()=>{
+  const world={id:'les-arcs',ground:x=>1850+.18*x};
+  const shade=x=>x>5?.6:.3;
+  const annex={...house,rings:[[[-40,-3],[40,-3],[40,3],[-40,3]]]};
+  const continuous=facadeGeometry(world,[annex,house],false,shade);
+  const site=facadeSite(world,false,shade);
+  for(const block of [annex,house])assert.equal([...site.build(block)].length,3);
+  const streamed=site.done();
+  for(const [key,attr] of Object.entries(continuous.attributes)){
+    assert.deepEqual(streamed.attributes[key].array,attr.array);
+  }
+  assert.deepEqual(streamed.index.array,continuous.index.array);
+  streamed.dispose();
+  continuous.dispose();
+});
 
 test('building shadows extend away from the sun and stay on the same snow as the map scrolls',()=>{
   const shade=snowShade(new Vector3(-1,1,0));

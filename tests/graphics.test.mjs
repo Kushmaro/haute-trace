@@ -5,6 +5,7 @@ import { Graphics } from '../dist/graphics.js';
 import { View } from '../dist/view.js';
 import { snowfall, spindrift } from '../dist/weather.js';
 import { snowNoise } from '../dist/alpine.js';
+import { speedPass } from '../dist/speed.js';
 import { terraceMix } from '../dist/venues.js';
 
 test('desktop Auto starts at full Retina resolution, mobile has a smaller budget and presets are ordered',()=>{
@@ -37,6 +38,73 @@ test('resolution reacts to sustained misses, recovers slowly and leaves fixed se
   }
   assert.equal(settings.scale,.56);
   assert.equal(fixed.scale,1);
+});
+
+test('Auto trims recurring judder but waits for a stable run before returning to full resolution',()=>{
+  const g=new Graphics('auto');
+  const frames=(n,missed=0)=>{
+    for(let i=0;i<n;i++)g.sample(i%60<missed?1/30:1/60);
+  };
+  frames(45);
+  frames(120,4);
+  frames(60);
+  assert.equal(g.scale,1);
+  frames(180,3);
+  assert.equal(g.scale,.94);
+  frames(45+60*11);
+  assert.equal(g.scale,.94);
+  frames(60*12,1);
+  assert.equal(g.scale,.94);
+  frames(60*12);
+  assert.equal(g.scale,1);
+  frames(45);
+  frames(60,12);
+  assert.equal(g.scale,.88);
+  frames(45);
+  frames(60*4,1);
+  assert.equal(g.scale,.88);
+  frames(60*4);
+  assert.equal(g.scale,.94);
+  frames(45);
+  frames(180,4);
+  assert.equal(g.scale,.88);
+  frames(45+60*15);
+  assert.equal(g.scale,.88);
+  frames(60);
+  assert.equal(g.scale,.94);
+});
+
+test('moving valley light follows the camera only at high detail in clear mountain views',()=>{
+  const noise=snowNoise(),light=noise.userData.sky.skySun.value;
+  const eye=new T.PerspectiveCamera(54,1,.08,70000);
+  eye.position.set(-100,2420,650);
+  eye.lookAt(50,2100,300);
+  eye.updateMatrixWorld();
+  const draws=[];
+  let target;
+  const renderer={
+    extensions:{has:()=>true},getContext:()=>({getInternalformatParameter:()=>[]}),
+    getDrawingBufferSize:s=>s.set(1439,899),setRenderTarget:t=>{target=t;},
+    render(scene){if(target?.textures.length===2)draws.push([target,scene.children[0].material.uniforms]);}
+  };
+  for(const [tier,mapped,storm,expected] of [
+    [1,true,false,0],[2,false,false,0],[2,true,true,0],[2,true,false,1],[3,true,false,1]
+  ]){
+    noise.userData.lightFloor=mapped?noise:null;
+    const pass=speedPass(renderer,light,tier,noise);
+    pass.render(new T.Scene(),eye,0,0,false,storm);
+    assert.equal(draws.length,expected);
+    if(expected){
+      const [buffer,u]=draws.pop();
+      assert.deepEqual([buffer.width,buffer.height],[80,50]);
+      assert.ok(u.eye.value.equals(eye.position));
+      assert.ok(u.axes.value.equals(new T.Matrix3().setFromMatrix4(eye.matrixWorld)));
+      assert.equal(u.elapsed,noise.userData.elapsed);
+      assert.equal(u.lightFloor.value,noise.userData.lightFloor);
+    }
+    pass.dispose();
+  }
+  noise.dispose();
 });
 
 test('camera-following shadows stay aligned with the texel grid on both sun bearings',()=>{
