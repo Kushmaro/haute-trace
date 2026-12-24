@@ -264,6 +264,14 @@ test('courtyards are open in the 3D mesh, and only the walled side of a run narr
   assert.equal(w.pisteWidth(w.nearest(-6,0),-6,0),17);
   // Neither the chase camera nor a friend can cross the wall into the courtyard.
   assert.equal(w.clearDistance(0,0,1,0,10,.4),3.6);
+  // A step into the building must return the deck to the side it hit.
+  for(const [x,expected] of [[3.65,3.24],[4.12,3.24],[6.91,7.76],[7.25,7.76],[11.1,10.24]]){
+    const contact=w.wallContact(x,0,.76);
+    assert.ok(Math.abs(contact.x-expected)<1e-6);
+    assert.equal(contact.z,0);
+    assert.ok(!w.houseAt(contact.x,contact.z,.75));
+  }
+  assert.equal(w.wallContact(9,0,.76),undefined);
   const friend=w.behind(0,0,-Math.PI/2);
   assert.ok(friend.x<4 && !w.houseAt(friend.x,friend.z));
 });

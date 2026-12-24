@@ -408,7 +408,13 @@ export class View {
       }
       this.orbit=init?side:ease(this.orbit,side,5.2,dt);
       const bearing=this.camYaw+this.orbit,dx=-sin(bearing),dz=cos(bearing);
-      // Allow room for the trick, then close up as the rider rolls out.
+      // Keep the riding stance legible in the wide chase view. Leave
+      // room to spot a landing and hold the village arrival framing.
+      if(run.free&&mode===0&&!this.reduced){
+        const close=travel*wide*(1-this.camJump)*smoothstep(this.pace,.015,.25);
+        desired*=1-.10*close;
+        rise*=1-.059*close;
+      }
       desired+=.32*this.camJump;
       fov+=1.1*this.camJump;
       const clearance=run.free?c.clearDistance(x,z,dx,dz,desired,kit.ready?1.3:.4):desired;
@@ -437,7 +443,9 @@ export class View {
       // the horizon on the far side of a roller at high speed.
       const lift=ground+.94-py;
       py+=.5*(lift+Math.sqrt(lift*lift+.04));
-      const aim=this.camY+.14*this.camJump+rise*.63-dip+back*(.123*skyline+(run.free?.06:.026));
+      // Keep the shovel clear of the controls on flat run-outs and short climbs.
+      const frame=mode===0&&run.free&&!this.reduced ? .224*travel*wide*smoothstep(this.camPitch,-.25,.12) : 0;
+      const aim=this.camY-frame+.14*this.camJump+rise*.63-dip+back*(.123*skyline+(run.free?.06:.026));
       let pitch=atan2(aim-py,back);
       // Frame tall village landmarks on arrival. Blend back to the normal
       // chase view as soon as the rider turns away or pushes off.
@@ -618,7 +626,12 @@ export class View {
   }
 
   drawFree(run,dt,mode){
-    const {x,z,yaw,ride,air,course:c}=run;
+    const {yaw,ride,air,course:c}=run;
+    // The collision point is at the bindings. Keep the deck and camera
+    // pivot on the open side of a wall without moving the simulation.
+    const wall=!ride&&!air&&!run.rail&&c.wallContact?.(run.x,run.z,.76);
+    const focus=wall?Object.assign(Object.create(run),wall):run;
+    const {x,z}=focus;
     if(inTunnel(ride)){
       this.tunnel ||= createTunnel();
       this.tunnel.update(ride.t,this.camera.aspect);
@@ -682,7 +695,7 @@ export class View {
     // The Blender deck base is 6 mm above the rig origin. Let its low
     // edge bite under load, keeping the soft contact shadow on top.
     const bite=!air&&run.board&&!park&&!run.rail?.014+.015*load*(1-.72*(run.snow?.firm||0)):0;
-    orientRider(pivot,run,pitch,roll,y+.012-bite);
+    orientRider(pivot,focus,pitch,roll,y+.012-bite);
     if(this.contact.position)this.contact.position.y=bite;
     this.pose(run,mode);
     if(run.board)centerFlight(this.rider,run.hop?0:air);
@@ -702,10 +715,10 @@ export class View {
     this.traffic?.(run);
     this.drawCrew(run,this.others);
     this.drawGate(run);
-    this.trail?.(run,this.spray.crossing);
-    this.spray(run,top,dt);
+    this.trail?.(focus,this.spray.crossing);
+    this.spray(focus,top,dt);
     this.aimSun(x+fx*10,run.altitude-3,z+fz*10);
-    this.follow(run,dt,mode,y,atan(slope(10)),run.heading??yaw);
+    this.follow(focus,dt,mode,y,atan(slope(10)),run.heading??yaw);
   }
 
   pose(run,mode){

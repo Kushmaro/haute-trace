@@ -187,6 +187,25 @@ export function makeResort(id,data,heights) {
   world.houses=[];
   world.houseAt=(x,z,margin=0)=>blocks.get(cell(x,z))?.some(h=>
     abs(x-h.x)<=h.radius+margin && abs(z-h.z)<=h.radius+margin && wallDistance(h,x,z)<=margin);
+  world.wallContact=(x,z,r)=>{
+    const nearby=blocks.get(cell(x,z));
+    if(!nearby)return;
+    for(const h of nearby){
+      if(abs(x-h.x)>h.radius+r||abs(z-h.z)>h.radius+r)continue;
+      const gap=wallDistance(h,x,z);
+      if(gap>=r)continue;
+      // The gradient of clearance points out of the building, including
+      // at corners and inside courtyards. Span a full physics step.
+      const m=.32;
+      const dx=wallDistance(h,x+m,z)-wallDistance(h,x-m,z);
+      const dz=wallDistance(h,x,z+m)-wallDistance(h,x,z-m);
+      const n=hypot(dx,dz);
+      if(!n)continue;
+      const signed=gap||wallDistance(h,x+m*dx/n,z+m*dz/n)-m;
+      const shift=(r-signed)/n;
+      return {x:x+dx*shift,z:z+dz*shift};
+    }
+  };
   const addHouse=([x,z,width,depth,angle,height,outline])=>{
     const w=width/2,d=depth/2,c=cos(angle),s=sin(angle),radius=hypot(w,d)+.2;
     const detailed=Array.isArray(outline);

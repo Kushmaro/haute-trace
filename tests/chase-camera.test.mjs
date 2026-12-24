@@ -160,6 +160,17 @@ test('a steep descent keeps the ridge above the horizon and the board above the 
   assert.ok(tail.y>-.8);
 });
 
+test('the board clears the controls through a slow uphill traverse',()=>{
+  const {run,camera,draw}=scene({ground:(x,z)=>2200-.17*z});
+  for(let i=0;i<180;i++){
+    run.speed=16-i/15;
+    run.z-=run.speed/60;
+    draw();
+    const tail=new Vector3(0,run.course.ground(0,run.z+.82),run.z+.82).project(camera);
+    assert.ok(tail.y>-.82);
+  }
+});
+
 test('a high speed carve over rollers keeps the rider in frame and the camera above the slope',()=>{
   const ground=(x,z)=>2200+.36*z+.23*Math.sin(.53*z);
   for(const aspect of [1.6,.46])for(const fps of [30,60,120]){
