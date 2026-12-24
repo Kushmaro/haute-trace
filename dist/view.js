@@ -230,7 +230,6 @@ export class View {
     this.lightOffset=c.forest?new T.Vector3(22,8.6,-88):new T.Vector3(-64,34,-32);
     this.noise=c.free||kit.ready?atmosphere(scene,this.lightOffset,c.forest,!c.free):snowNoise();
     if(c.free)this.noise.userData.sight={value:new T.Vector4(0,0,0,0)};
-    this.weather=c.free?{noise:this.noise,coating:{value:0},sunlit:{value:1}}:null;
     this.snowfall=c.free?snowfall(scene,c.forest,phone):null;
     this.mountain=c.free?buildTerrain(c,scene,this.noise,this.lightOffset):buildMountain(c,scene,this.noise);
     this.pass=speedPass(this.renderer,this.lightOffset,this.graphics.tier,this.noise);
@@ -239,6 +238,8 @@ export class View {
     if(c.free)scene.onBeforeRender=(_,scene,camera)=>this.mountain.select(camera,sun);
     this.configureShadows();
     const skyLight=new T.HemisphereLight(c.forest?0x8cafff:0x9ec8ff,0xdbeaff,c.forest?1.12:1.04);
+    this.weather=c.free?{noise:this.noise,coating:{value:0},sunlit:{value:1},
+      sky:skyLight,direct:sun.intensity,ambient:skyLight.intensity}:null;
     scene.add(sun,sun.target,skyLight);
     this.pivot=new T.Group();
     this.dress(board,look);
@@ -505,6 +506,14 @@ export class View {
     camera.updateProjectionMatrix();
     if(!run.free)this.sky.style.transform='translate3d('+(-this.camYaw*25)+'%, '+((this.camPitch+.3)*46+this.camJump*1.6)+'%, 0) rotate('+this.lean+'rad)';
     const storm=run.snowSession===2;
+    // A snow cloud scatters sunlight across the sky. Soften distant
+    // cast shadows while keeping the contact shadows under the board.
+    if(this.weather&&this.weather.storm!==storm){
+      this.weather.storm=storm;
+      this.sun.intensity=this.weather.direct*(storm?.53:1);
+      this.sun.shadow.intensity=storm?.31:1;
+      this.weather.sky.intensity=this.weather.ambient*(storm?1.54:1);
+    }
     const time=this.reduced?0:run.time;
     this.noise.userData.elapsed.value=time;
     this.snowfall?.(time,this.renderer.domElement.height,storm&&!this.reduced);

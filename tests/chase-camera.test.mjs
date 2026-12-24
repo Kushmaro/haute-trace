@@ -27,6 +27,22 @@ function scene({aspect=1.6,reduced=false,ground=()=>2200}={}){
   return {run,camera,draw,view};
 }
 
+test('fresh snowfall diffuses the light even with motion disabled and restores it when clear',()=>{
+  const {view,run,draw}=scene({reduced:true});
+  view.sun={intensity:7.3,shadow:{intensity:1}};
+  const sky={intensity:1.12};
+  view.weather={sky,direct:view.sun.intensity,ambient:sky.intensity};
+  for(let i=0;i<2;i++){
+    run.snowSession=2;
+    draw();draw();
+    assert.ok(view.sun.intensity<5&&sky.intensity>1.3);
+    assert.ok(view.sun.shadow.intensity<.5);
+    run.snowSession=i;
+    draw();
+    assert.deepEqual([view.sun.intensity,sky.intensity,view.sun.shadow.intensity],[7.3,1.12,1]);
+  }
+});
+
 test('frontflips dive down the line and corks tip to the same side in switch',()=>{
   const pivot=new Group();
   for(const yaw of [-1.4,0,.84])for(const direction of [-1,1]){
