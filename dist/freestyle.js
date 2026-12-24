@@ -86,7 +86,8 @@ export class RiderMotion {
 
   clearAir(){
     this.trickDir=this.grabDir='';
-    this.grab=this.spin=this.flip=this.rotationTime=this.grip=this.grabInput=0;
+    this.grab=this.spin=this.flip=this.grip=this.grabInput=0;
+    this.rotationTime=this.poseTime=this.landingTime=0;
     this.cork=this.pop=this.spot=this.tweak=this.tweakTime=0;
     this.loadAtTakeoff=this.popFoot=this.coil=this.lipLoad=0;
     this.heldSteer=this.trim=this.brace=0;
@@ -270,7 +271,16 @@ export class RiderMotion {
         this.rotations+=extra;
         end+=extra*period;
       }
-      const progress=rotation(this.rotationTime,end),turn=progress*this.rotations;
+      // On a big kicker the rider can stretch a single rotation out over
+      // the flight. Reserve the last quarter second to open and spot.
+      // Keep the input clock for holds, corrections and judging short jumps.
+      const duration=this.landingTime&&!toRail&&this.air>0?this.landingTime-this.airTime:remaining;
+      const room=Math.max(0,duration-.26);
+      const step=board&&!this.halfTurn&&keys.trickDir!==dir ?
+        Math.max(dt*.31,(end-this.poseTime)*dt/(dt+room)) : dt*rate;
+      this.poseTime=Math.min(this.rotationTime,this.poseTime+step);
+      if(!room)this.poseTime=this.rotationTime;
+      const progress=rotation(this.poseTime,end),turn=progress*this.rotations;
       this.spin=side*turn;
       // Spot the nearest ride-out. Steering into a miss can bring the feet
       // back by up to 23° across the final third of a second.
@@ -282,7 +292,7 @@ export class RiderMotion {
         this.spin+=this.trim;
       }
       this.flip=dir==='up'?-turn:dir.startsWith('down')?turn:0;
-      this.cork=dir.startsWith('up-')?side*1.24*smooth(clamp(this.rotationTime/.41))*smooth(clamp((end-this.rotationTime)/.18)):0;
+      this.cork=dir.startsWith('up-')?side*1.24*smooth(clamp(this.poseTime/.41))*smooth(clamp((end-this.poseTime)/.18)):0;
     }else if(keys.flip || this.flip){
       // A direct flip input carries the turn at takeoff into the flip.
       this.rotationTime+=dt;

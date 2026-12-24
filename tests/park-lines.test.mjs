@@ -91,6 +91,27 @@ for (const id of ['tignes','les-arcs']) {
     }
   });
 
+  test(`${id} · time a tapped frontflip to the landing bank beyond the deck`,()=>{
+    const line=lines.find(l=>l.name.endsWith('· M')), lip=line.features[0].s;
+    const run=new FreeRide(world,true,undefined,line), start=linePoint(line,lip-18);
+    run.place(start.x,start.z,line.yaw);
+    run.speed=14;
+    let flight=0,inverted,estimate;
+    for(let i=0;i<540;i++){
+      const jump=(run.x-line.x)*line.fx+(run.z-line.z)*line.fz<lip-1;
+      run.step(1/120,{jump,trickDir:jump?'up':''});
+      if(!run.air&&flight)break;
+      if(run.air){
+        flight=run.airTime;
+        estimate||=run.landingTime;
+        if(run.flip<=-.5)inverted??=flight;
+      }
+    }
+    assert.ok(!run.air&&!run.falls&&run.score>0);
+    assert.ok(Math.abs(estimate-flight)<.035);
+    assert.ok(inverted>flight*.35&&inverted<flight*.55);
+  });
+
   for (const board of [false,true]) test(`${id} · ${board?'board':'skis'} clear every jump without pressing jump`, () => {
     for (const l of lines) for (const f of l.features.filter(f=>f.ramp)) for (const u of lanes(f)) {
       const run = new FreeRide(world,board,undefined,l), start = linePoint(l,f.start-3,u);

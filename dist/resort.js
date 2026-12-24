@@ -430,6 +430,22 @@ export class FreeRide extends RiderMotion {
     let catchOnLanding;
     if(flying){
       const ds=this.flightSpeed*dt;
+      // A kicker can fall away and rise again underneath a single jump.
+      // Once per trick, intersect the flight arc with the run ahead so the
+      // animation doesn't speed up and stall over every change of grade.
+      if(board&&!this.hop&&!this.landingTime&&(this.trickDir||keys.trickDir)){
+        const height=surface(0)+this.air;
+        let last=this.air;
+        for(let t=.0625;t<=4;t+=.0625){
+          const gap=height+this.vy*t-4.905*t*t-surface(this.flightSpeed*t);
+          if(gap<=0){
+            this.landingTime=this.airTime+t+.0625*gap/(last-gap);
+            break;
+          }
+          last=gap;
+        }
+        this.landingTime||=this.airTime+4;
+      }
       const hit=railAt(this,x+sin(this.heading)*ds,z-cos(this.heading)*ds,keys.grind);
       if(hit&&this.vy<hit.f.pitch*this.flightSpeed&&this.altitude+this.vy*dt-4.905*dt*dt<=hit.y)
         catchOnLanding=hit;

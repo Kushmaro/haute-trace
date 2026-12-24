@@ -143,6 +143,25 @@ test('a tap spins once, a hold extends only as far as the flight allows',()=>{
   }
 });
 
+test('a single trick on a long air keeps turning through the apex and opens before contact',()=>{
+  for(const hz of [60,90,144])for(const dir of ['up','down','right','up-left','down-right']){
+    const run=new FreeRide(flat,true);
+    run.launch(8.6,0);
+    let last=0,apex;
+    for(let i=0;i<2*hz&&run.air;i++){
+      run.step(1/hz,i===0?{trickDir:dir}:{});
+      if(!run.air)break;
+      const progress=Math.max(Math.abs(run.spin),Math.abs(run.flip));
+      assert.ok(progress>=last&&progress-last<1.38/hz,dir);
+      if(run.vy<=0)apex??=progress;
+      if(run.spot>.4)assert.ok(progress>.99&&Math.abs(run.cork)<.02);
+      last=progress;
+    }
+    assert.ok(apex>.48&&apex<.72,dir+' at apex '+apex);
+    assert.ok(!run.falls&&run.score>0);
+  }
+});
+
 test('an airborne 180 rides out switch and a second 180 returns to regular',()=>{
   for(const board of [false,true]){
     const run=new FreeRide(flat,board);
