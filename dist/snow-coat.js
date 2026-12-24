@@ -1,4 +1,5 @@
 import { glassView } from './horizon.js';
+import { cloudLayer } from './atmosphere.js';
 import { MathUtils } from './vendor/three.module.js';
 
 // Loose snow catches along cuffs and binding straps. Impacts, air and
@@ -31,7 +32,9 @@ export function coatedMaterial(source,weather){
     }
     shader.uniforms.coating=weather.coating;
     shader.uniforms.sunlit=weather.sunlit;
-    shader.uniforms.snowGrain={value:weather.noise};
+    shader.uniforms.snowField=weather.slope;
+    shader.uniforms.grain={value:weather.noise};
+    shader.uniforms.elapsed=weather.noise?.userData.elapsed;
     shader.vertexShader='varying vec4 cloth;\n'+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
       cloth=vec4(position,normal.y);`);
     shader.fragmentShader=`
@@ -42,14 +45,15 @@ export function coatedMaterial(source,weather){
         #define SHADOWMAP_TYPE_PCF_SOFT
       #endif
       varying vec4 cloth;
-      uniform float coating,sunlit,sundown;
-      uniform vec3 skySun;
-      uniform sampler2D snowGrain;
+      uniform float coating,sunlit,elapsed;
+      uniform vec4 snowField;
+      uniform sampler2D grain;
+      ${cloudLayer}
     `+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
       vec2 thread=vec2(cloth.x+.51*cloth.z,cloth.y+.71*cloth.z-.23*cloth.x);
-      float flake=texture2D(snowGrain,thread*.47).r;
-      float clump=texture2D(snowGrain,thread*.103).r;
-      float crust=texture2D(snowGrain,thread*.036).r;
+      float flake=texture2D(grain,thread*.47).r;
+      float clump=texture2D(grain,thread*.103).r;
+      float crust=texture2D(grain,thread*.036).r;
       float upward=smoothstep(-.08,.88,cloth.w);
       float gather=.29*flake+.43*clump+.28*crust+.16*upward;
       float hem=1.-smoothstep(.18,.73,cloth.y);
@@ -66,8 +70,15 @@ export function coatedMaterial(source,weather){
       // The mountain screens direct light, while the slope still fills in
       // the shadow side of the rider and the underside of the sleeves.
       vec3 upNormal=normal*mat3(viewMatrix);
-      vec3 bounce=vec3(.091,.134,.192)*(.55+.45*sunlit)*(1.-.7*upNormal.y);
+      float fieldView=.5-.5*dot(upNormal,snowField.xyz);
+      float slopeSun=sunlit*smoothstep(-.04,.63,dot(snowField.xyz,skySun));
+      vec3 skyFill=mix(vec3(.26,.46,.82),vec3(.31,.30,.68),sundown);
+      vec3 snowLight=mix(vec3(.86,.91,1.),vec3(1.,.58,.36),sundown);
+      vec3 field=mix(skyFill,snowLight,slopeSun)*snowField.w;
+      vec3 bounce=field*(.045+.25*fieldView);
       outgoingLight-=(reflectedLight.directDiffuse+reflectedLight.directSpecular)*(1.-sunlit);
+      outgoingLight-=(reflectedLight.indirectDiffuse+reflectedLight.indirectSpecular)
+        *(.36*(1.-snowField.w)+.16*fieldView*(1.-sunlit));
       outgoingLight+=bounce*(diffuseColor.rgb+.055);
       // The soft shell catches skylight along the ridges of the cloth.
       // Let the roughness atlas distinguish it from buckles and plastics.
@@ -76,8 +87,7 @@ export function coatedMaterial(source,weather){
       float fibre=smoothstep(.46,.72,roughnessFactor)*(1.-metalnessFactor)*(1.-dust);
       float upper=smoothstep(-.35,.86,upNormal.y);
       vec3 sky=mix(vec3(.26,.55,.92),vec3(.31,.36,.78),sundown);
-      vec3 snowLight=mix(vec3(.81,.88,.99),vec3(1.,.61,.39),sundown);
-      vec3 surround=mix(snowLight,sky,upper);
+      vec3 surround=mix(field,sky,upper);
       outgoingLight*=1.-fibre*(.10-.12*upper);
       outgoingLight+=rim*surround*(.029+fibre*.106)*(.54+.46*sunlit);
       #if NUM_DIR_LIGHTS > 0

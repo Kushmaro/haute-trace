@@ -36,7 +36,7 @@ test('powder uniforms preserve a custom outfit and leave shared materials untouc
   const base=new MeshStandardMaterial();
   base.userData.kit=true;
   base.onBeforeCompile=shader=>{shader.uniforms.tint={value:7};};
-  const local={coating:{value:.35},sunlit:{value:.7}};
+  const local={coating:{value:.35},sunlit:{value:.7},slope:{}};
   const m=coatedMaterial(base,local);
   const shader={...ShaderLib.standard,uniforms:{}};
   m.onBeforeCompile(shader);
@@ -44,13 +44,16 @@ test('powder uniforms preserve a custom outfit and leave shared materials untouc
   assert.equal(shader.uniforms.sunlit,local.sunlit);
   assert.equal(shader.uniforms.tint.value,7);
   assert.notEqual(m.customProgramCacheKey(),base.customProgramCacheKey());
-  const sky={skySun:{},sundown:{}},range={dem:{},ref:{}};
-  const glass=coatedMaterial(base,{...local,noise:{userData:{sky,range}}});
+  const sky={skySun:{},sundown:{},whiteout:{value:0}},range={dem:{},ref:{}},elapsed={value:7.8};
+  const glass=coatedMaterial(base,{...local,noise:{userData:{sky,range,elapsed}}});
   const reflected={...ShaderLib.standard,uniforms:{}};
   glass.onBeforeCompile(reflected);
   assert.notEqual(m.customProgramCacheKey(),glass.customProgramCacheKey());
   assert.equal(reflected.uniforms.dem,range.dem);
   assert.equal(reflected.uniforms.skySun,sky.skySun);
+  assert.equal(reflected.uniforms.snowField,local.slope);
+  assert.equal(reflected.uniforms.whiteout,sky.whiteout);
+  assert.equal(reflected.uniforms.elapsed,elapsed);
   assert.equal(shader.uniforms.dem,undefined);
   glass.dispose();
   assert.ok(base.userData.kit&&!m.userData.kit&&m.userData.shared);

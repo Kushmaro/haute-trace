@@ -273,10 +273,44 @@ function wake(run,y){
 // Fine crystals and billows drift in the same eastward wind.
 const windX=1.32,windZ=.46;
 
+// Sample the same moving shadows as the deck. A vertex sample per chip
+// or fan corner keeps the shadow filter off large, overlapping billboards.
+const sprayLight=`
+  #include <common>
+  #include <packing>
+  #include <lights_pars_begin>
+  #include <shadowmap_pars_fragment>
+  #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+    uniform mat4 directionalShadowMatrix[NUM_DIR_LIGHT_SHADOWS];
+  #endif
+  uniform float sunlit,scatter;
+  uniform vec3 sun;
+  varying vec3 beam,fill;
+  float lightAt(vec3 point){
+    float visibility=sunlit;
+    #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+      DirectionalLightShadow s=directionalLightShadows[0];
+      visibility*=getShadow(directionalShadowMap[0],s.shadowMapSize,s.shadowIntensity,
+        s.shadowBias,s.shadowRadius,directionalShadowMatrix[0]*vec4(point,1.));
+    #endif
+    #if NUM_DIR_LIGHTS > 0
+      beam=directionalLights[0].color*(scatter*visibility);
+    #else
+      beam=vec3(0.);
+    #endif
+    #if NUM_HEMI_LIGHTS > 0
+      fill=.42*mix(hemisphereLights[0].skyColor,hemisphereLights[0].groundColor,.21);
+    #else
+      fill=vec3(.17,.26,.42);
+    #endif
+    return visibility;
+  }`;
+
 // Instanced sheets stay rooted at the loaded edge in world space, even
 // when viewed from the side. The finer suspended snow rolls into billows.
 // Quads avoid the GPU point-size ceiling on close, high-resolution views.
-function plumes(scene,light,evening,count,sunlit,wear,focus){
+function plumes(scene,lighting,count,wear,focus){
+  const {sun:{value:light},sunlit}=lighting;
   const geo=new T.InstancedBufferGeometry().copy(new T.PlaneGeometry(1,1,1,3));
   const attr=name=>{
     const a=new T.InstancedBufferAttribute(new Float32Array(count*4),4).setUsage(T.DynamicDrawUsage);
@@ -286,16 +320,22 @@ function plumes(scene,light,evening,count,sunlit,wear,focus){
   const centre=attr('centre'),shape=attr('shape'),slope=attr('slope');
   const material=new T.ShaderMaterial({
     transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
-    defines:kit.ready?{FLIPBOOK:1}:{},
-    uniforms:{sunlit,focus:{value:focus},sun:{value:light},fan:{value:kit.maps.spray_fan},fanAlpha:{value:kit.maps.spray_fan_alpha},
-      puff:{value:kit.maps.spray_puff},puffAlpha:{value:kit.maps.spray_puff_alpha},
-      tint:{value:new T.Color().setRGB(...(evening?[1.59,1.02,.68]:[1.33,1.32,1.27]))}},
+    defines:{...(kit.ready?{FLIPBOOK:1}:{}),...(wear?{MIST_SHADE:1}:{})},
+    lights:true,uniforms:{...T.UniformsUtils.clone(T.UniformsLib.lights),...lighting,
+      wakeMap:{value:wear?.map},mistOrigin:{value:wear?.mist},
+      focus:{value:focus},fan:{value:kit.maps.spray_fan},fanAlpha:{value:kit.maps.spray_fan_alpha},
+      puff:{value:kit.maps.spray_puff},puffAlpha:{value:kit.maps.spray_puff_alpha}},
     vertexShader:`
+      ${sprayLight}
       attribute vec4 centre,shape,slope;
       varying vec2 coord;
       varying float frame,fade,clearance,shimmer;
       varying vec3 lane;
-      uniform vec3 sun,focus;
+      uniform vec3 focus;
+      #ifdef MIST_SHADE
+        uniform sampler2D wakeMap;
+        uniform vec2 mistOrigin;
+      #endif
       void main(){
         float t=centre.w;
         bool sheet=shape.z!=0.;
@@ -315,7 +355,8 @@ function plumes(scene,light,evening,count,sunlit,wear,focus){
           vec2 offset=mat2(c,s,-s,c)*position.xy*shape.x;
           delta=vec3(offset*vec2(1.07,.89),0.)*mat3(viewMatrix);
         }
-        vec4 mv=viewMatrix*vec4(centre.xyz+delta,1.);
+        vec3 point=centre.xyz+delta;
+        vec4 mv=viewMatrix*vec4(point,1.);
         gl_Position=projectionMatrix*mv;
         // Taper only foreground mist crossing the follow camera's view
         // of the rider. Keep the low fan and snow beyond the rider intact.
@@ -323,8 +364,23 @@ function plumes(scene,light,evening,count,sunlit,wear,focus){
         lane.xy=aim.xy*mv.z-mv.xy*aim.z;
         lane.z=smoothstep(2.,3.8,-aim.z)*smoothstep(.2,1.25,mv.z-aim.z);
         vec3 toEye=normalize(cameraPosition-centre.xyz);
-        shimmer=pow(max(0.,dot(-toEye,sun)),4.);
+        float forward=max(0.,dot(-toEye,sun));
+        shimmer=.29*pow2(forward)+.71*pow4(pow2(forward));
         clearance=(sheet?0.:slope.z)+delta.y-dot(delta.xz,slope.xy);
+        lightAt(point);
+        // The projected wake stores the extinction of the entire column.
+        // Follow this ray to the slope and attenuate the lower layers.
+        #ifdef MIST_SHADE
+          float incidence=sun.y-dot(sun.xz,slope.xy);
+          if(incidence>.07){
+            vec2 ground=point.xz-sun.xz*max(0.,clearance)/incidence;
+            vec2 patchUV=clamp((ground-mistOrigin)/16.,.0078125,.9921875);
+            float column=texture2D(wakeMap,patchUV*vec2(.25,.2)+vec2(0.,.8)).r;
+            beam*=1.-column*.85*(1.-smoothstep(.0,shape.x*.56,clearance));
+          }
+        #endif
+        // Keep the sun-facing side warm as the wind rolls each billow.
+        beam*=1.+.72*clamp(dot(delta,sun)/shape.x,-.55,.55);
         fade=shape.y*smoothstep(.86,2.7,-mv.z);
         // The airborne billows provide volume when a fan is edge-on.
         // Fade out the sheet before it collapses into a bright line.
@@ -336,8 +392,7 @@ function plumes(scene,light,evening,count,sunlit,wear,focus){
       varying vec2 coord;
       varying float frame,fade,clearance,shimmer;
       varying vec3 lane;
-      uniform vec3 tint;
-      uniform float sunlit;
+      varying vec3 beam,fill;
       #ifdef FLIPBOOK
       uniform sampler2D fan,fanAlpha,puff,puffAlpha;
       vec4 sampleFrame(float f){
@@ -355,18 +410,17 @@ function plumes(scene,light,evening,count,sunlit,wear,focus){
         float key=abs(frame),f=floor(key);
         vec4 c=mix(sampleFrame(f),sampleFrame(f+1.),key-f);
         float brightness=smoothstep(.03,.91,c.r);
-        opacity*=c.a;
+        float density=c.a;
         #else
         vec2 p=coord*2.-1.;
         float brightness=1.-coord.y;
-        opacity*=pow(max(0.,1.-dot(p,p)),2.);
+        float density=pow(max(0.,1.-dot(p,p)),2.);
         #endif
-        // Cold, dense undersides and forward-scattered light at the rim.
-        float lit=brightness*(1.-.47*smoothstep(.28,.99,coord.y))*(1.-.21*opacity);
-        vec3 snow=mix(vec3(.274,.364,.552),tint,lit);
-        snow=mix(vec3(.080,.16,.34)*(1.+lit),snow,sunlit);
-        snow+=sunlit*shimmer*tint*(.48-.34*opacity);
-        gl_FragColor=vec4(snow,opacity);
+        // The flipbook carries simulated light penetration and density.
+        // Thin crests transmit a bright rim, even when the fan is fading.
+        float rim=shimmer*(1.-.86*density)*(.27+.66*brightness);
+        vec3 snow=fill*(.84+.43*brightness)+beam*(.12+.92*brightness+rim);
+        gl_FragColor=vec4(snow,opacity*density);
         #include <colorspace_fragment>
       }`
   });
@@ -465,7 +519,7 @@ function plumes(scene,light,evening,count,sunlit,wear,focus){
 
 // The larger fragments fly on ballistic arcs. Retire them at the tangent
 // plane of the slope and vary their glint as the crystals tumble.
-function crystals(scene,evening,local,sunlit){
+function crystals(scene,lighting,local){
   const count=local+local/4;
   const geo=new T.BufferGeometry();
   const flakes=new T.BufferAttribute(new Float32Array(count*3),3).setUsage(T.DynamicDrawUsage);
@@ -474,14 +528,15 @@ function crystals(scene,evening,local,sunlit){
   geo.setAttribute('position',flakes);
   geo.setAttribute('grain',grains);
   geo.setAttribute('motion',motion);
-  const material=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{
-    sunlit,height:{value:1},tint:{value:evening?new T.Color(0xffc692):new T.Color(0xfffaf0)}
+  const material=new T.ShaderMaterial({transparent:true,depthWrite:false,lights:true,uniforms:{
+    ...T.UniformsUtils.clone(T.UniformsLib.lights),...lighting,height:{value:1}
   },
     vertexShader:`
+      ${sprayLight}
       attribute vec3 grain,motion;
       uniform float height;
       varying float opacity,glint,clump,angle;
-      varying vec3 streak;
+      varying vec3 streak,toLight;
       void main(){
         vec4 mv=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*mv;
@@ -489,6 +544,8 @@ function crystals(scene,evening,local,sunlit){
         opacity=grain.y*smoothstep(.55,1.9,-mv.z)*min(1.,px);
         clump=step(grain.x,0.);
         angle=grain.z;
+        float visibility=lightAt(position);
+        toLight=mat3(viewMatrix)*sun;
         glint=pow(.5+.5*cos(angle),14.)*(1.-.86*clump);
         // A short exposure catches slivers in flight. Project each
         // velocity into the eye plane so they follow the ballistic arc.
@@ -496,15 +553,17 @@ function crystals(scene,evening,local,sunlit){
         vec2 axis=speed.xy+mv.xy*speed.z/max(.1,-mv.z);
         float stretch=min(1.,length(axis)*.103)*(1.-.88*clump);
         streak=vec3(normalize(axis+vec2(.0001,0.)),1.+stretch);
-        gl_PointSize=clamp((px+glint*1.6)*streak.z,1.,9.+7.*clump);
+        gl_PointSize=clamp((px+glint*visibility*1.6)*streak.z,1.,9.+7.*clump);
       }`,
     fragmentShader:`
-      uniform vec3 tint;
-      uniform float sunlit;
       varying float opacity,glint,clump,angle;
-      varying vec3 streak;
+      varying vec3 streak,toLight,beam,fill;
       void main(){
         vec2 p=gl_PointCoord*2.-1.;
+        // Round the clumps in eye space. Their lit side follows the sun,
+        // independently of the direction of their motion streak.
+        vec3 n=vec3(p.x,-p.y,sqrt(max(0.,1.-dot(p,p))));
+        float cosine=dot(n,toLight);
         p=vec2(dot(p,vec2(streak.x,-streak.y)),streak.z*dot(p,streak.yx));
         float radius=dot(p,p);
         if(clump>.5){
@@ -513,9 +572,10 @@ function crystals(scene,evening,local,sunlit){
           radius+=.42*q.x*q.x+.15*sin(q.y*8.)+.16*cos(q.x*13.+q.y*5.);
         }
         float a=1.-smoothstep(.15+.40*clump,1.,radius);
-        vec3 snow=mix(1.46*tint,vec3(.18,.34,.57),smoothstep(-.13,.53,gl_PointCoord.y*2.-1.));
-        snow=mix(vec3(.13,.25,.49)*(1.2-.56*gl_PointCoord.y),snow,sunlit);
-        gl_FragColor=vec4(snow+sunlit*glint*1.25*tint,opacity*a);
+        float lit=mix(.76,.19+.92*max(0.,cosine),clump);
+        float back=max(0.,-toLight.z)*(.39-.26*clump*n.z);
+        vec3 snow=fill*(1.04+.27*n.y)+beam*(lit+back+1.31*glint);
+        gl_FragColor=vec4(snow,opacity*a);
         #include <colorspace_fragment>
       }`
   });
@@ -591,8 +651,9 @@ function crystals(scene,evening,local,sunlit){
 
 export function snowSpray(scene,sun,evening,small,sunlit={value:1},wear){
   const focus=new T.Vector3();
-  const mist=plumes(scene,sun.clone().normalize(),evening,small?100:208,sunlit,wear,focus);
-  const chips=crystals(scene,evening,small?360:800,sunlit);
+  const lighting={sunlit,sun:{value:sun.clone().normalize()},scatter:{value:evening?.215:.25}};
+  const mist=plumes(scene,lighting,small?100:208,wear,focus);
+  const chips=crystals(scene,lighting,small?360:800);
   let puffs=0,sheets=0,flakes=0,airborne=0,crashed=false,time=0;
   const spray=(run,y,dt)=>{
     focus.set(run.x,y+(run.air||0)+.78,run.free?run.z:-run.s);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { paceAt, lens, speedPass } from '../dist/speed.js';
 import * as T from '../dist/vendor/three.module.js';
 import { FreeRide } from '../dist/resort.js';
+import { snowNoise } from '../dist/alpine.js';
 
 test('80 and 100 km/h produce progressively wider, lower views while keeping the route scale',()=>{
   const at=v=>lens(0,paceAt(v/3.6),false);
@@ -55,4 +56,80 @@ test('motion follows camera translation and yaw, with no streak across resets or
   assert.equal(draw(0),0);
   assert.equal(draw(1/60,0),0);
   pass.dispose();
+});
+
+// Inspect the same render graph the browser draws. The HUD is outside it.
+function cameraPass(tier,float=true){
+  const scene=new T.Scene(),eye=new T.PerspectiveCamera(54,1.6,.08,70000);
+  const sun=new T.Vector3(22,8.6,-88),noise=snowNoise(sun,true);
+  noise.userData.lightFloor=noise;
+  const size=new T.Vector2(1440,900);
+  let target,grade,resolve;
+  const renderer={
+    extensions:{has:()=>float},getContext:()=>({getInternalformatParameter:()=>[2]}),
+    getDrawingBufferSize:s=>s.copy(size),setRenderTarget:t=>{target=t;},
+    render(s){
+      if(s===scene)return;
+      const m=s.children[0].material;
+      if(m.uniforms.toneMappingExposure)grade={m,target};
+      if(m.uniforms.previous)resolve={m,target};
+    }
+  };
+  const pass=speedPass(renderer,sun,tier,noise);
+  return {pass,size,draw(dt=1/60,helmet=false,storm=false){
+    pass.render(scene,eye,1,0,helmet,storm,dt);
+    return {grade,resolve,target};
+  },dispose(){pass.dispose();noise.dispose();}};
+}
+
+test('one ACES fit at every quality with smooth exposure recovery and a non-float fallback',()=>{
+  for(const [tier,float] of [[0,false],[1,true],[2,false],[2,true],[3,true]]){
+    const graph=cameraPass(tier,float);
+    graph.pass.adaptLight(1,0,true);
+    const {grade:{m},target,resolve}=graph.draw();
+    assert.equal(target,null);
+    assert.equal(!!resolve,tier>=2&&float);
+    assert.equal(m.toneMapped,false);
+    assert.equal(m.uniforms.evening.value,1);
+    assert.equal(m.fragmentShader.match(/ACESFilmicToneMapping\(/g).length,1);
+    const exposure=m.uniforms.toneMappingExposure,day=exposure.value;
+    graph.pass.adaptLight(0,.1,false);
+    const entering=exposure.value;
+    graph.pass.adaptLight(0,0,true);
+    assert.ok(day<entering&&entering<exposure.value);
+    graph.pass.adaptLight(1,0,true);
+    assert.equal(exposure.value,day);
+    graph.dispose();
+  }
+});
+
+test('temporal samples alternate, reject cuts, storm, rewind and resize, then release both buffers',()=>{
+  const graph=cameraPass(2);
+  let released=0;
+  const {grade,resolve}=graph.draw();
+  const u=resolve.m.uniforms;
+  assert.equal(u.valid.value,false);
+  assert.equal(grade.target.texture,u.current.value);
+  assert.equal(grade.target.depthBuffer,false);
+  const next=graph.draw();
+  assert.notEqual(next.grade.target,grade.target);
+  assert.equal(u.previous.value,grade.target.texture);
+  assert.equal(u.valid.value,true);
+  for(const [dt,helmet,storm,valid] of [[0,false,false,false],[1/60,true,false,false],
+    [1/60,true,true,false],[1/60,true,true,true],[.25,true,true,false]]){
+    graph.draw(dt,helmet,storm);
+    assert.equal(u.valid.value,valid);
+    assert.notEqual(u.current.value,u.previous.value);
+  }
+  graph.size.set(912,570);
+  graph.draw(1/60,true,true);
+  assert.equal(u.valid.value,false);
+  graph.draw(1/60,true,true);
+  assert.equal(u.valid.value,true);
+  for(const t of [grade.target,next.grade.target]){
+    assert.deepEqual([t.width,t.height],[912,570]);
+    t.addEventListener('dispose',()=>released++);
+  }
+  graph.dispose();
+  assert.equal(released,2);
 });

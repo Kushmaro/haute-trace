@@ -1,4 +1,5 @@
 import { valleyLight } from './valley.js';
+import { temporalResolve } from './temporal.js';
 import * as T from './vendor/three.module.js';
 
 // Speed is always in m/s. Preserve actual travel time and progressively bring
@@ -42,24 +43,26 @@ export function speedPass(renderer,light,tier,noise){
     colorMap:{value:frame.texture},glowMap:{value:glow?.texture},pixel:{value:new T.Vector2()},depthMap:{value:frame.depthTexture},
     toLastFrame:{value:new T.Matrix4()},clip:{value:new T.Vector2()},shutter:{value:0},focus:{value:new T.Vector2()},
     projection:{value:new T.Vector2()},sun:{value:new T.Vector3()},helmet:{value:false},storm:{value:false},
-    exposure:{value:1}
+    toneMappingExposure:{value:1.04},evening:{value:noise?.userData.sky?.sundown.value||0}
   };
   const geometry=new T.PlaneGeometry(2,2);
+  const history=bloom&&noise?.userData.lightFloor?temporalResolve(geometry,vertexShader,uniforms):null;
   const shafts=bloom&&noise?.userData.lightFloor?valleyLight(noise,geometry,vertexShader,uniforms.projection):null;
   if(shafts)Object.assign(uniforms,{
     iceMap:{value:shafts.target.textures[0]},sunMap:{value:shafts.target.textures[1]},
     sundown:noise.userData.sky.sundown,beamDir:{value:new T.Vector3()}
   });
   const shader=new T.ShaderMaterial({
-    uniforms,depthTest:false,depthWrite:false,vertexShader,
-    defines:{...(tier>0?{CONTACT:1}:{}),...(bloom?{BLOOM:1}:{}),...(shafts?{SHAFTS:1}:{})},
+    uniforms,depthTest:false,depthWrite:false,toneMapped:false,vertexShader,
+    defines:{...(tier>0?{CONTACT:1}:{}),...(bloom?{BLOOM:1}:{}),...(shafts?{SHAFTS:1}:{}),...(history?{TEMPORAL:1}:{})},
     fragmentShader:`
+      #include <tonemapping_pars_fragment>
       varying vec2 coord;
       uniform sampler2D colorMap, depthMap, glowMap;
       uniform vec2 pixel;
       uniform vec2 clip, focus, projection;
       uniform vec3 sun;
-      uniform float shutter,exposure;
+      uniform float shutter,evening;
       uniform mat4 toLastFrame;
       uniform bool helmet,storm;
       #ifdef SHAFTS
@@ -111,34 +114,47 @@ export function speedPass(renderer,light,tier,noise){
             color.rgb=sum/total;
           }
         }
+        float wearer=clamp(color.a-1.,0.,1.);
         color.a=min(1.,color.a);
         #ifdef CONTACT
         if(depth<260.){
           float r=clamp(.0025*depth,.02,.28);
           float ao=shelter(vec2(.96,.28),r,depth)+shelter(vec2(-.28,.96),1.6*r,depth)
                   +shelter(vec2(.59,.81),3.7*r,depth)+shelter(vec2(-.81,.59),5.4*r,depth);
-          color.rgb*=1.-min(.39,ao*.1)*(1.-smoothstep(85.,260.,depth))*vec3(1.,.89,.76);
+          color.rgb*=1.-min(.36,ao*.116)*(1.-smoothstep(85.,260.,depth))*vec3(1.,.89,.76);
         }
         #endif
-        // A little forward scattering near the sun. Sample along the ray
-        // so the ridgeline and trees break up the glare.
+        // Only open sky can feed the sun shafts. Follow light through the
+        // gaps in ridges and branches without picking up bright foreground
+        // snow, helmet stripes or white buildings.
         vec2 delta=(sun.xy-coord)/projection;
-        float halo=max(0.,1.-length(delta)*1.6);
-        if(sun.z<0. && halo>0.){
+        float halo=max(0.,1.-length(delta)*2.1);
+        if(sun.z<0. && halo>0.&&!storm){
           float air=0.;
+          float phase=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
           for(int i=1;i<=8;i++){
-            vec2 uv=mix(coord,sun.xy,float(i)*.089);
-            air+=smoothstep(.86,.99,texture2D(colorMap,uv).r);
+            vec2 uv=mix(coord,sun.xy,(float(i)-phase)*.108);
+            vec2 inset=min(uv,1.-uv);
+            float visible=smoothstep(.0,.018,min(inset.x,inset.y))*step(.99999997,texture2D(depthMap,uv).r);
+            air+=visible*smoothstep(.63,1.,texture2D(colorMap,uv).r);
           }
-          color.rgb+=vec3(1.,.55,.22)*air*halo*halo*.025;
+          float reach=.19+.81*smoothstep(8.,330.,depth);
+          color.rgb+=mix(vec3(1.,.88,.70),vec3(1.,.54,.18),evening)*air*halo*halo*.036*reach;
         }
         #ifdef BLOOM
           vec2 offset=vec2(4.5,1.5)*pixel;
-          vec3 haloLight=texture2D(glowMap,coord).rgb*2.;
-          haloLight+=texture2D(glowMap,coord+offset).rgb+texture2D(glowMap,coord-offset).rgb;
+          vec4 haloLight=texture2D(glowMap,coord)*2.;
+          haloLight+=texture2D(glowMap,coord+offset)+texture2D(glowMap,coord-offset);
           offset=vec2(-1.5,4.5)*pixel;
-          haloLight+=texture2D(glowMap,coord+offset).rgb+texture2D(glowMap,coord-offset).rgb;
-          color.rgb+=haloLight*.023;
+          haloLight+=texture2D(glowMap,coord+offset)+texture2D(glowMap,coord-offset);
+          // Use the luminance carried with the bloom to retain small changes
+          // across bright ribs. Ignore silhouettes and dark clothing.
+          float average=haloLight.a/6.;
+          float y=dot(color.rgb,vec3(.2126,.7152,.0722));
+          float difference=(y-average)/(.16+average);
+          float textureContrast=smoothstep(.22,.82,y)*(1.-smoothstep(.15,.43,abs(difference)));
+          color.rgb*=1.+difference*textureContrast*.78;
+          color.rgb+=haloLight.rgb*.019;
         #endif
         #ifdef SHAFTS
         if(depth>100.&&!storm){
@@ -166,15 +182,17 @@ export function speedPass(renderer,light,tier,noise){
         }
         vec2 lens=coord-.5;
         color.rgb*=1.-.42*dot(lens,lens);
-        // Keep low-light blacks, then compress the shoulder in linear
-        // light, after glare and reflections, just before display conversion.
-        vec3 radiance=max(color.rgb,vec3(0.))*exposure;
-        radiance*=1.14-.27*exp(-9.*radiance);
-        vec3 excess=max(radiance-.54,vec3(0.));
-        color.rgb=radiance-excess+.46*(1.-exp(-excess/.46));
+        // One scene-linear ACES fit, after aerial perspective and bloom.
+        // Keep texture in the dark kit and separate the warm alpenglow
+        // from the cooler shadows without grading the HUD or piste map.
+        vec3 radiance=max(color.rgb,vec3(0.));
+        radiance+=vec3(.005,.007,.010)*(1.-smoothstep(.0,.11,dot(radiance,vec3(.21,.72,.07))));
+        color.rgb=ACESFilmicToneMapping(radiance);
         float luma=dot(color.rgb,vec3(.2126,.7152,.0722));
-        color.rgb=mix(vec3(luma),color.rgb,1.065);
-        color.rgb+=vec3(.001,.002,.004)*(1.-smoothstep(.0,.09,luma));
+        float dusk=storm?0.:evening;
+        color.rgb=mix(vec3(luma),color.rgb,1.015+.092*smoothstep(.45,.87,luma));
+        color.rgb+=luma*(1.-luma)*mix(vec3(-.018,.006,.020),vec3(.038,.002,-.019),dusk);
+        color.rgb+=vec3(.002,.003,.006)*(1.-smoothstep(.0,.09,luma));
         if(helmet){
           // A lightly amber lens with a cool reflected sky at grazing angles.
           // Leave the middle neutral so piste colours remain easy to read.
@@ -185,8 +203,18 @@ export function speedPass(renderer,light,tier,noise){
           color.rgb+=vec3(.014,.028,.052)*smoothstep(.68,1.14,border);
           color.rgb=mix(color.rgb,vec3(.012,.021,.036),.90*smoothstep(1.01,1.24,rim));
         }
-        gl_FragColor=color;
-        #include <colorspace_fragment>
+        color.rgb=clamp(color.rgb,0.,1.);
+        #ifdef TEMPORAL
+          // The history stores perceptual colour and a logarithmic depth.
+          // Zero reserves the animated wearer, who moves independently.
+          gl_FragColor=sRGBTransferOETF(color);
+          gl_FragColor.a=wearer>.025?0.:min(1.,log2(2.+depth)/16.);
+        #else
+          gl_FragColor=color;
+          #include <colorspace_fragment>
+        #endif
+        float dither=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+        gl_FragColor.rgb+=(dither-.5)/255.;
       }
     `
   });
@@ -200,16 +228,17 @@ export function speedPass(renderer,light,tier,noise){
         varying vec2 coord;
         uniform vec2 pixel;
         uniform sampler2D colorMap;
-        vec3 bright(vec2 at){
+        vec4 bright(vec2 at){
           vec3 c=texture2D(colorMap,at).rgb;
-          return min(vec3(3.),c*smoothstep(.90,1.72,dot(c,vec3(.21,.72,.07))));
+          float luma=dot(c,vec3(.2126,.7152,.0722));
+          return vec4(min(vec3(3.),c*smoothstep(1.02,1.85,luma)),min(3.,luma));
         }
         void main(){
-          vec3 light=vec3(0.);
+          vec4 light=vec4(0.);
           for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
             light+=bright(coord+pixel*vec2(float(i),float(j))*2.);
           }
-          gl_FragColor=vec4(light/9.,1.);
+          gl_FragColor=light/9.;
         }`
     });
     highlights.add(new T.Mesh(quad.geometry,material));
@@ -217,21 +246,26 @@ export function speedPass(renderer,light,tier,noise){
   return {
     frame,
     adaptLight(light,dt,reset){
-      const current=uniforms.exposure.value, target=.98+.25*(1-light);
+      const current=uniforms.toneMappingExposure.value, target=1.04+.26*(1-light);
       // Recover bright detail quickly on emerging from shade. Adapt more
       // gradually on entering a shadow so the transition remains legible.
       const rate=target<current?5.2:1.75;
-      uniforms.exposure.value=reset?target:target+(current-target)*Math.exp(-dt*rate);
+      uniforms.toneMappingExposure.value=reset?target:target+(current-target)*Math.exp(-dt*rate);
     },
     compile(){
+      if(history)renderer.setRenderTarget(history.target);
       renderer.compile(screen,camera);
+      renderer.setRenderTarget(null);
+      if(history)renderer.compile(history.scene,camera);
       if(bloom)renderer.compile(highlights,camera);
       if(shafts)renderer.compile(shafts.scene,camera);
     },
     render(scene,eye,pace,turn,helmet=false,storm=false,dt=0){
       renderer.getDrawingBufferSize(size);
+      const continuous=ready&&dt>0&&dt<.1&&frame.width===size.x&&frame.height===size.y&&
+        uniforms.helmet.value===helmet&&uniforms.storm.value===storm;
       frame.setSize(size.x,size.y);
-      uniforms.shutter.value=ready&&dt>0&&dt<.1?.0105*smooth(pace,0,.68)/dt:0;
+      uniforms.shutter.value=continuous?.0105*smooth(pace,0,.68)/dt:0;
       uniforms.helmet.value=helmet;
       uniforms.storm.value=storm;
       uniforms.clip.value.set(1/eye.near,1/eye.far);
@@ -254,13 +288,15 @@ export function speedPass(renderer,light,tier,noise){
         uniforms.beamDir.value.copy(sun);
         shafts.render(renderer,camera,eye,size);
       }
-      renderer.setRenderTarget(null);
+      if(history)history.target.setSize(size.x,size.y);
+      renderer.setRenderTarget(history?history.target:null);
       if(sun.z<0.){
         sun.x=.5-sun.x*uniforms.projection.value.x/sun.z;
         sun.y=.5-sun.y*uniforms.projection.value.y/sun.z;
       }
       renderer.render(screen,camera);
+      if(history)history.resolve(renderer,camera,continuous);
     },
-    dispose(){shafts?.dispose();glow?.dispose();highlights.children[0]?.material.dispose();frame.dispose();quad.geometry.dispose();shader.dispose();}
+    dispose(){history?.dispose();shafts?.dispose();glow?.dispose();highlights.children[0]?.material.dispose();frame.dispose();quad.geometry.dispose();shader.dispose();}
   };
 }

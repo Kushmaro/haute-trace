@@ -99,9 +99,13 @@ export const cloudBank=`
       float density=smoothstep(-.092,.27,weather+.34*billow-profile);
       if(density<.001)continue;
       float sunDepth=cloudField(p.xz+skySun.xz*.113)+.32*lobe(q+skySun*vec3(.045,.1,.045))-profile-.11*t;
-      float light=exp(-6.3*max(0.,sunDepth));
+      float light=exp(-7.3*max(0.,sunDepth));
       float dim=1.-exp(-density*2.7/reach);
-      vec3 scatter=shade*(.42+.76*t)+sun*light*(.50+.97*t+.69*forward);
+      // Dense cores occlude the blue sky. Sparse, backlit ice crystals
+      // on the windward rim scatter an additional narrow forward lobe.
+      float silver=forward*forward*forward*(1.-density);
+      vec3 scatter=shade*(.34+.87*t-.10*density)
+        +sun*light*(.44+1.12*t+.58*forward+1.42*silver);
       color+=transmitted*dim*scatter;
       transmitted*=1.-dim;
     }

@@ -12,7 +12,19 @@
   <link rel="stylesheet" href="race.css">
   <link rel="stylesheet" href="atlas.css">
   <link rel="stylesheet" href="free.css">
-  <script type="module" src="main.js"></script>
+  <script type="module">
+    try {
+      await import('./main.js');
+    } catch (error) {
+      console.error(error);
+      document.getElementById('loading').hidden=true;
+      const panel=document.getElementById('panel');
+      panel.innerHTML='<h2 id="modal-title">Game couldn’t load</h2><p>Check your connection and try again.</p><button class="slant action">Reload game</button>';
+      panel.querySelector('button').onclick=()=>location.reload();
+      panel.oncancel=e=>e.preventDefault();
+      panel.showModal();
+    }
+  </script>
 </head>
 <body>
   <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">

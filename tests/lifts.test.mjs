@@ -89,6 +89,32 @@ test('chair and gondola vehicles follow the occupied lane through the last tower
   }
 });
 
+test('cable spans retain both endpoints through culling and follow the render resolution',()=>{
+  const lifts=[0,5000].map(x=>({type:'gondola',name:'Test',points:[[x,0],[x,-400]]}));
+  const world=prepareLifts({lifts,ground:()=>2000}),scene=new Group();
+  const update=buildLifts(world,scene,makeScenery());
+  const ropes=scene.children.find(o=>o.geometry?.attributes.startPoint);
+  const {startPoint,endPoint}=ropes.geometry.attributes;
+  assert.equal(startPoint.data,endPoint.data);
+  update({x:0,z:-200,time:1});
+  const count=ropes.geometry.instanceCount;
+  assert.ok(count>0);
+  assert.equal(startPoint.getX(0),0);
+  assert.equal(endPoint.getZ(count-1),-400);
+  const version=startPoint.data.version;
+  update({x:5,z:-201,time:2});
+  assert.equal(startPoint.data.version,version);
+  update({x:5000,z:-200,time:3});
+  assert.equal(startPoint.getX(0),5000);
+  assert.equal(ropes.geometry.instanceCount,count);
+  assert.ok(startPoint.data.version>version);
+  ropes.onBeforeRender({getDrawingBufferSize:s=>s.set(1920,1080)});
+  assert.equal(ropes.material.uniforms.size.value.y,1080);
+  update({x:2500,z:-200,time:4});
+  assert.equal(ropes.geometry.instanceCount,0);
+  assert.equal(ropes.visible,false);
+});
+
 test('both station approaches read the same sign left to right with the standard sign material', t => {
   globalThis.document={createElement:()=>({getContext:()=>({fillText(){},fillRect(){}})})};
   t.after(()=>{delete globalThis.document;});

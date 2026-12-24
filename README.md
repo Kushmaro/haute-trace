@@ -56,6 +56,8 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory dist
 
 Open [the game](http://127.0.0.1:8765/) in a WebGL 2 browser. The game bundles its fonts, Three.js and artwork. No install or build step is required.
 
+For Sites, run `node tools/build-site.mjs` before packaging. It rebuilds the generated `out/` directory and gives every JavaScript module the same versioned path so browsers cannot mix releases. To test that build locally, serve `out/` in place of `dist/`.
+
 | Action | Key |
 | --- | --- |
 | Start from the menu | Enter |
