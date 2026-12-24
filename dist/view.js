@@ -352,7 +352,8 @@ export class View {
     this.camYaw=init?heading:this.camYaw+ease(0,atan2(sin(delta),cos(delta)),helmet?16:this.reduced?10:6.8,dt);
     const u=sin(this.camYaw),v=cos(this.camYaw);
     this.rider.show(!helmet,!run.flip&&!run.cork&&!run.crash);
-    this.contact.visible=!air&&!run.rail;
+    const deck=run.free&&run.board&&this.noise.userData.deck;
+    this.contact.visible=!deck&&!air&&!run.rail;
     const fast=ride?0:paceAt(speed);
     this.pace=init?fast:ease(this.pace,fast,4,dt);
     const strength=this.reduced?0:this.pace;
@@ -710,6 +711,15 @@ export class View {
         lift=Math.max(lift,h(p.x,p.z)-p.y);
       }
       pivot.position.y+=Math.min(.10,lift);
+    }
+    const frame=this.noise.userData.deck;
+    if(frame){
+      frame.nearBoard.value=run.board&&!ride&&air<1.6;
+      if(frame.nearBoard.value){
+        const deck=this.rider.equipment[0];
+        deck.updateWorldMatrix(true,false);
+        frame.baseFrame.value.copy(deck.matrixWorld).invert();
+      }
     }
     if(run.riders.length && !this.traffic)this.traffic=createTraffic(c,this.scene);
     this.traffic?.(run);

@@ -148,6 +148,7 @@ export function reliefShadows(world,light,noise){
 // geometry. The original bitmap belongs to the cached resort.
 export function mountainMaps(world,noise){
   const {hillLight,treeCover,columns}=world;
+  noise.userData.deck={baseFrame:{value:new T.Matrix4()},nearBoard:{value:false}};
   const maps=noise.userData.terrain={};
   if(hillLight)maps.hillLight=new T.Texture(hillLight);
   if(treeCover?.pixels)maps.woods=new T.DataTexture(treeCover.pixels,columns-1,900,T.RedFormat);
@@ -183,6 +184,7 @@ export function alpineSnow(noise,shade){
       shader.uniforms.wearOrigin={value:shade.wear?.origin};
       shader.uniforms.mistOrigin={value:shade.wear?.mist};
       shader.uniforms.boots={value:shade.boots};
+      Object.assign(shader.uniforms,noise.userData.deck);
       shader.uniforms.snowSession=shade.session||{value:0};
     }
     if(kit.ready){
@@ -231,6 +233,8 @@ export function alpineSnow(noise,shade){
         uniform sampler2D wearMap;
         uniform vec2 wearOrigin,mistOrigin;
         uniform vec4 boots;
+        uniform mat4 baseFrame;
+        uniform bool nearBoard;
         uniform float snowSession;
         varying vec3 exposure;
       #endif
@@ -574,6 +578,18 @@ export function alpineSnow(noise,shade){
         direct*=1.+(spec+velvet)*(1.-crag);
         indirect*=mix(vec3(.76,.89,1.13),vec3(1.),sunlightMask);
         indirect+=vec3(.011,.026,.043)*(1.-crag)*grazing;
+      #endif
+      #ifdef ALPINE
+        // Occlude skylight at the actual contact patch. The short axis
+        // turns onto the working edge, the other follows a raised shovel.
+        if(nearBoard&&depth<16.){
+          vec3 q=(baseFrame*vec4(snowPos,1.)).xyz;
+          vec2 offset=max(abs(q.xz)-vec2(.115,.64),vec2(0.));
+          float d=dot(offset,offset)+q.y*q.y;
+          float seal=(1.-smoothstep(.0,.13,d))*(.46+.54/(1.+225.*d));
+          direct*=1.-seal*vec3(.39,.32,.23);
+          indirect*=1.-seal*vec3(.83,.74,.62);
+        }
       #endif
       outgoingLight=direct*.84+indirect;
       #if defined(ALPINE) && defined(FOG_EXP2)

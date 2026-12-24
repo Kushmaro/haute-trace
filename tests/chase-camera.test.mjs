@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Group, PerspectiveCamera, Vector3, Vector4 } from '../dist/vendor/three.module.js';
+import { Group, Matrix4, PerspectiveCamera, Vector3, Vector4 } from '../dist/vendor/three.module.js';
 import { View, orientRider } from '../dist/view.js';
 import { FreeRide } from '../dist/resort.js';
 import { createRider } from '../dist/rider.js';
@@ -68,8 +68,24 @@ function drift(grade=0){
     view.drawFree(run,1/60,0);
     return view.pivot.position.y;
   };
-  return {run,draw,rider:view.rider};
+  return {run,draw,rider:view.rider,view};
 }
+
+test('the contact patch stays under the pitched deck in a press and switches off in flight',()=>{
+  const {run,draw,rider,view}=drift(.28);
+  const baseFrame={value:new Matrix4()},nearBoard={value:false};
+  view.noise.userData.deck={baseFrame,nearBoard};
+  for(const press of [-1,1]){
+    Object.assign(run,{butter:1,press,butterSpin:.31});
+    draw(0);
+    assert.ok(nearBoard.value);
+    const tip=new Vector3(.12,.01,press*.6);
+    const local=rider.equipment[0].localToWorld(tip.clone()).applyMatrix4(baseFrame.value);
+    assert.ok(local.distanceTo(tip)<1e-6);
+  }
+  draw(2);
+  assert.equal(nearBoard.value,false);
+});
 
 test('a steep landing brings the deck under the body before the last airborne frame',()=>{
   for(const grade of [-.35,.27,.54]){
