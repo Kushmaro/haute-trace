@@ -174,10 +174,13 @@ function trackBuffer(scene,driftAt,snowTopAt,sun,wear,crowd){
     const skid=Math.min(1,Math.abs(slip)*2.7+Math.abs(run.butterSpin||0)*4);
     const load=Math.min(1,Math.abs(run.edge||0)+skid+(run.landing||0)*.62);
     const outside=-Math.sign(Math.abs(slip)>.045?slip:run.edge||0);
-    const deep=run.powder?loose:0;
+    // Let long tracks retain the depth changes as the deck planes over
+    // a thin patch or ploughs into a drift below a landing.
+    const buried=run.powder?T.MathUtils.smoothstep(run.sink??.18,.015,.24):0;
+    const deep=run.powder?loose*(.45+.73*buried):0;
     const relief=!crowd&&wear?.relief&&!run.piste?.park&&(!run.powder||run.sink>.008);
     const half=board?(.14+.13*loose)*(run.carving?.48+.3*deep:1)+.32*skid:.044+.041*loose+.03*skid;
-    const base=snowTopAt&&!run.piste?.park&&!run.piste?.features?snowTopAt:
+    const base=snowTopAt&&!run.piste?.park&&(run.powder||!run.piste?.features)?snowTopAt:
       (u,v)=>(c.surface||c.ground)(u,v)+driftAt(u,v);
     const join=last.board===run.board&&last.slot!==undefined&&when[last.slot]===last.time;
     const lipWidth=(.033+.042*load+.094*loose+.088*deep)*(board?1:.51);
@@ -208,7 +211,8 @@ function trackBuffer(scene,driftAt,snowTopAt,sun,wear,crowd){
           // inside ridges between the skis only have half a gap each.
           const inner=!board&&side!==l;
           const rough=.95+(.16+.18*deep)*Math.sin(point.x*15.3-point.z*8.2+sign);
-          const rise=(.007+.012*load+.063*loose+.051*deep)*(1-.59*firm)*pressure*rough*(inner?.45:1);
+          const rise=(.007+.012*load+.063*loose+.051*deep)*(1-.59*firm)*pressure*rough*(inner?.45:1)*
+            (run.powder?.36+.64*buried:1);
           const width=Math.min(lipWidth*pressure*rough,inner?.13-half:Infinity);
           const mark=(i,delta,height,across)=>{
             const offset=off+sign*(half+delta),u=point.x+nx*offset,v=point.z+nz*offset;
@@ -312,12 +316,12 @@ const sprayLight=`
 function plumes(scene,lighting,count,wear,focus){
   const {sun:{value:light},sunlit}=lighting;
   const geo=new T.InstancedBufferGeometry().copy(new T.PlaneGeometry(1,1,1,3));
-  const attr=name=>{
-    const a=new T.InstancedBufferAttribute(new Float32Array(count*4),4).setUsage(T.DynamicDrawUsage);
+  const attr=(name,size=4)=>{
+    const a=new T.InstancedBufferAttribute(new Float32Array(count*size),size).setUsage(T.DynamicDrawUsage);
     geo.setAttribute(name,a);
     return a;
   };
-  const centre=attr('centre'),shape=attr('shape'),slope=attr('slope');
+  const centre=attr('centre'),shape=attr('shape'),slope=attr('slope'),powder=attr('powder',1);
   const material=new T.ShaderMaterial({
     transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
     defines:{...(kit.ready?{FLIPBOOK:1}:{}),...(wear?{MIST_SHADE:1}:{})},
@@ -328,6 +332,7 @@ function plumes(scene,lighting,count,wear,focus){
     vertexShader:`
       ${sprayLight}
       attribute vec4 centre,shape,slope;
+      attribute float powder;
       varying vec2 coord;
       varying float frame,fade,clearance,shimmer;
       varying vec3 lane;
@@ -381,6 +386,11 @@ function plumes(scene,lighting,count,wear,focus){
         #endif
         // Keep the sun-facing side warm as the wind rolls each billow.
         beam*=1.+.72*clamp(dot(delta,sun)/shape.x,-.55,.55);
+        // A compact blue foot gives way to a sunlit, translucent crest.
+        // Only direct light makes the airborne crystals flash.
+        float cap=smoothstep(.02,.58,clearance/shape.x);
+        fill*=mix(vec3(1.),vec3(.76,.87,.96),powder*(1.-cap));
+        shimmer+=powder*cap*(.14+.52*forward);
         fade=shape.y*smoothstep(.86,2.7,-mv.z);
         // The airborne billows provide volume when a fan is edge-on.
         // Fade out the sheet before it collapses into a bright line.
@@ -432,11 +442,17 @@ function plumes(scene,lighting,count,wear,focus){
   // Two cursors in one batch keep a busy piste from cutting short the
   // player's spray. Draw the other riders' sheets behind the local wake.
   const half=count/2;
-  let next=0,traffic=0;
+  let next=0,traffic=0,fanSide=1,mistSide=1;
   function emit(run,w,fan,impact,opacity=1,other=false){
     const index=other?traffic++%half:half+next++%half;
     const p=pool[index];
-    const side=(!impact&&w.side)||((index&1)?-1:1);
+    // A flat base parts the snow on both sides. Sheets and puffs arrive
+    // at different rates, so alternate each stream independently.
+    let side=(!impact&&w.side)||((index&1)?-1:1);
+    if(run.powder&&!w.side&&!impact&&!other){
+      if(fan)side=fanSide=-fanSide;
+      else side=mistSide=-mistSide;
+    }
     const power=impact||w.force;
     // The active edge sheds a continuous fan. In powder, the submerged
     // nose also peels snow outwards before the spray reaches the bindings.
@@ -451,11 +467,11 @@ function plumes(scene,lighting,count,wear,focus){
     p.y=w.y+(p.x-w.x)*w.dx+(p.z-w.z)*w.dz+.025;
     p.fan=fan;
     p.dx=w.dx;p.dz=w.dz;
-    const swing=(Math.random()-.5)*(.46+.85*w.skid);
+    const swing=(Math.random()-.5)*(run.powder&&impact?2.36:.46+.85*w.skid);
     const a=side*Math.cos(swing),b=Math.sin(swing);
     p.u=w.v*a+w.u*b;p.v=w.u*a-w.v*b;
     const out=fan?.53+Math.random()*.47:.62+power*(1.12+Math.random()*2.45);
-    const forward=run.speed*(fan?.45:.24+Math.random()*.28);
+    const forward=run.speed*(fan?(run.powder&&!impact?.63:.45):.24+Math.random()*.28);
     p.vx=p.u*out+w.fx*forward;
     p.vz=p.v*out+w.fz*forward;
     p.vy=fan?0:(.62+Math.random()*1.23)*(.15+power*2.35+.83*w.skid);
@@ -464,10 +480,19 @@ function plumes(scene,lighting,count,wear,focus){
     p.life=fan?.21+.075*power+Math.random()*.13:.63+Math.random()*.42+w.cloud*.34;
     p.curl=(.3+Math.random()*.56)*side;
     p.height=fan?.61+w.edge*.24+.21*Math.min(1,w.cloud)+Math.random()*.21:0;
-    if(run.powder&&!impact){
-      p.height*=.46+.54*w.lift;
-      p.density*=.46+.54*w.lift;
-      p.vy*=.62+.31*w.lift;
+    p.roll=run.powder?Math.min(1.25,w.cloud*(.54+.46*w.lift)+.42*impact):0;
+    if(run.powder){
+      if(!impact){
+        p.height*=.46+.54*w.lift;
+        p.density*=.62+.38*w.lift;
+        // The shovel pushes a low bow wave. Lighter snow released from
+        // the tail rises through it and hangs behind the rider.
+        p.vy*=bow?.37:.56+.32*w.lift;
+      }
+      if(!fan){
+        p.life+=.15*p.roll;
+        p.curl*=1+1.6*p.roll;
+      }
     }
     p.age=impact?p.life*.07:0;
     p.rise=fan?0:.09;
@@ -491,6 +516,14 @@ function plumes(scene,lighting,count,wear,focus){
         p.vy=p.vy*drag-.94*dt;
         p.rise=Math.max(0,p.rise+p.vy*dt);
       }
+      // The leading edge rolls out, up and back into the drifting wake.
+      // Translate along the tangent plane so the plume and its shadow
+      // stay together on the side of a bank.
+      const arc=p.roll*4*t*(1-t);
+      const out=p.fan?0:arc*(.98-1.6*t);
+      const x=p.x+p.u*out,z=p.z+p.v*out,y=p.y+(p.dx*p.u+p.dz*p.v)*out;
+      const rise=p.fan?0:p.rise+.39*arc;
+      const height=p.height*(1+.18*arc);
       const radius=p.size*(p.fan?1:.51+1.19*Math.sqrt(t));
       const alpha=p.density*Math.min(1,.21+t*12)*(p.fan?Math.min(1,(1-t)*2.7):1-t);
       if(wear&&sunlit.value>.04){
@@ -498,21 +531,22 @@ function plumes(scene,lighting,count,wear,focus){
         // local slope. The actual receiving mesh supplies the last few cm.
         const incidence=light.y-p.dx*light.x-p.dz*light.z;
         if(incidence>.07){
-          const out=p.fan?radius*(.12+t*.32):0;
-          const height=p.fan?out*p.height*.69:p.rise;
-          const cast=height/incidence;
-          wear.shadow(p.x+p.u*out-light.x*cast,p.z+p.v*out-light.z*cast,
-            .17+radius*.32+.29*height,alpha*sunlit.value*(1-t)*(p.fan?.23:.18));
+          const spread=p.fan?radius*(.12+t*.32):0;
+          const mid=p.fan?spread*height*.69:rise;
+          const cast=mid/incidence;
+          wear.shadow(x+p.u*spread-light.x*cast,z+p.v*spread-light.z*cast,
+            .17+radius*.32+.29*mid,alpha*sunlit.value*(1-t)*(p.fan?.23:.18));
         }
       }
-      centre.setXYZW(active,p.x,p.y+p.rise,p.z,t);
-      shape.setXYZW(active,radius,alpha,p.height,p.curl*(.5+t));
-      slope.setXYZW(active,p.dx,p.dz,p.fan?p.u:p.rise,p.v);
+      centre.setXYZW(active,x,y+rise,z,t);
+      shape.setXYZW(active,radius,alpha,height,p.curl*(.5+t));
+      slope.setXYZW(active,p.dx,p.dz,p.fan?p.u:rise,p.v);
+      powder.setX(active,p.roll);
       active++;
     }
     mesh.visible=!!active;
     geo.instanceCount=active;
-    if(active)centre.needsUpdate=shape.needsUpdate=slope.needsUpdate=true;
+    if(active)centre.needsUpdate=shape.needsUpdate=slope.needsUpdate=powder.needsUpdate=true;
   }
   return {emit,advance};
 }
@@ -663,9 +697,9 @@ export function snowSpray(scene,sun,evening,small,sunlit={value:1},wear){
       airborne=puffs=sheets=flakes=0;
       crashed=run.crash>0;
     }else{
-      const touchdown=airborne>.16&&!run.air;
+      const touchdown=run.air?0:run.powder?T.MathUtils.smoothstep(airborne,.07,.29):+(airborne>.16);
       airborne=run.air?airborne+dt:0;
-      const impact=run.crash>0&&!crashed?1.26:touchdown?.35+.83*(run.impact||0):0;
+      const impact=run.crash>0&&!crashed?1.26:touchdown*(.35+.83*(run.impact||0));
       crashed=run.crash>0;
       if(!run.ride&&!run.rail&&!run.air&&(impact||!crashed&&run.speed>2)){
         const w=wake(run,y),step=dt*(small?.62:1);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { treeSurvey } from '../dist/resort.js';
-import { treeStand, woodland } from '../dist/woodland.js';
+import { glade, treeStand, woodland } from '../dist/woodland.js';
 import { mountainMaps, snowNoise } from '../dist/alpine.js';
 import { FogExp2, Scene, Texture } from '../dist/vendor/three.module.js';
 import { release } from '../dist/kit.js';
@@ -52,6 +52,7 @@ test('distant forest follows clearings, terrain and slope lighting on desktop an
     for(let i=0;i<geo.instanceCount;i++){
       const x=stem.getX(i),z=stem.getZ(i);
       assert.equal(world.cleared(x,z),false);
+      assert.equal(glade(x,z),false);
       assert.equal(exposure.getX(i),1-shade(x));
       assert.ok(Math.abs(stem.getY(i)+1.6-world.ground(x,z))<.001);
     }

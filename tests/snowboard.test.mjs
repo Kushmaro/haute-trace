@@ -45,6 +45,38 @@ test('the three board shapes affect radius and powder drag at the same input',()
   assert.ok(twin.speed<regular.speed&&regular.speed<wide.speed);
 });
 
+test('powder resistance falls with speed and the wide nose planes first',()=>{
+  const loss=(speed,boardType='all-mountain',switchStance=false)=>{
+    const glide=powder=>advance(Object.assign(ride(0,powder),{speed,boardType,switchStance}),1/120).speed;
+    return glide(false)-glide(true);
+  };
+  assert.ok(loss(15)>0&&loss(15)<loss(3)/2);
+  assert.ok(loss(6,'powder')<loss(6,'powder',true)/2);
+  const flat=Object.assign(ride(0,true),{speed:0,snowSession:2});
+  advance(flat,5,{tuck:true});
+  assert.ok(flat.speed>6.5&&flat.speed<9);
+  advance(flat,1,{brake:true});
+  assert.equal(flat.speed,0);
+});
+
+test('short powder turns let the tail slash while linked carves carry more speed',()=>{
+  for(const snowSession of [0,1,2]){
+    const line=carve=>{
+      const r=Object.assign(ride(.25,true),{snowSession});
+      for(let i=0;i<8;i++){
+        const steer=i%2?-1:1,heading=r.heading;
+        advance(r,.65,{steer,carve});
+        assert.ok(steer*(r.heading-heading)>(carve?.26:.4));
+        assert.equal(r.carving,carve);
+        assert.ok(carve?Math.abs(r.slip)<.08:steer*r.slip>.28);
+      }
+      return r.speed;
+    };
+    const slash=line(false),carve=line(true);
+    assert.ok(slash>8&&carve>slash+3&&carve<15);
+  }
+});
+
 test('a sideslip carries speed, a hard stop holds, and steeper pitches take longer to stop',()=>{
   const stop=grade=>{
     const r=ride(grade);

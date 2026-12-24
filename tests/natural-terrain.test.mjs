@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Mesh, Raycaster, Vector3 } from '../dist/vendor/three.module.js';
-import { makeResort, FreeRide } from '../dist/resort.js';
+import { makeResort, FreeRide, areaAt, treeSurvey } from '../dist/resort.js';
 import { terrainTile } from '../dist/terrain.js';
 import { tileSize } from '../dist/terrain-features.js';
 import { createRider } from '../dist/rider.js';
@@ -16,11 +16,74 @@ for(const [id,x,z,yaw] of [
   const read=file=>readFileSync(new URL('../dist/data/'+file,import.meta.url));
   const grid=read(id+'-elevation.bin');
   const world=makeResort(id,{...JSON.parse(read(id+'.json')),
+    treeCover:treeSurvey(read(id+'-woodland.bin'),grid.byteLength/2/901-1),
     buildings:JSON.parse(read(id+'-buildings.json')),venues:JSON.parse(read(id+'-venues.json')),
     lakes:JSON.parse(read('lakes.json'))[id]
   },new Int16Array(grid.buffer,grid.byteOffset,grid.byteLength/2));
   const dx=Math.sin(yaw),dz=-Math.cos(yaw);
   const point=s=>[x+dx*s,z+dz*s];
+
+  test(id+' · an open bowl and a glade in each area have two natural jumps from rest',()=>{
+    for(const area of id==='tignes'?['tignes','val-disere']:[id]){
+      const drops=world.powderStarts.filter(p=>areaAt(id,...p.points[0])===area);
+      assert.equal(drops.length,2);
+      assert.equal(drops.filter(p=>world.treeCover(...p.points[0])>.5).length,1);
+      for(const start of drops){
+        const run=new FreeRide(world,true,()=>{},start);
+        const {x,z}=start.view;
+        run.snowSession=2;
+        let peak=0,jumps=0;
+        while(run.time<22&&Math.hypot(run.x-x,run.z-z)<190){
+          run.step(1/120,{tuck:Math.hypot(run.x-x,run.z-z)<16});
+          assert.ok(run.powder,start.name);
+          if(run.air)peak=Math.max(peak,run.air);
+          else if(peak){
+            if(peak>.8)jumps++;
+            peak=0;
+          }
+        }
+        assert.ok(run.time<22&&!run.air&&!run.falls,start.name);
+        assert.equal(jumps,2,start.name);
+      }
+    }
+  });
+
+  test(id+' · powder features beyond the starts have clear runouts and respect the map',()=>{
+    const kinds=new Set();
+    for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){
+      const left=i*tileSize,top=j*tileSize;
+      for(const p of world.landforms(left,top)||[]){
+        if(!p.powder)continue;
+        kinds.add(p.kind);
+        assert.ok(!world.cleared(p.x,p.z));
+        assert.ok(world.relief(p.x,p.z)>.6);
+        assert.ok(p.x-p.radius>left&&p.z-p.radius>top);
+        assert.ok(p.x+p.radius<left+tileSize&&p.z+p.radius<top+tileSize);
+        if(p.kind==='windlip')for(let s=9;s<30;s+=2){
+          const x=p.x+s*p.dx,z=p.z+s*p.dz;
+          assert.ok(world.powderClearance(x,z));
+          assert.equal(world.relief(x,z),0);
+        }
+      }
+    }
+    assert.deepEqual([...kinds].sort(),['pillow','spine','windlip']);
+  });
+
+  test(id+' · the visible powder crests agree with the surface under the bindings',()=>{
+    for(const {view:{x,z}} of world.powderStarts){
+      const origin=v=>Math.floor(v/tileSize)*tileSize;
+      const mesh=new Mesh(terrainTile(world,()=>0,origin(x),origin(z),4));
+      for(const p of world.landforms(x,z)){
+        if(!p.powder||Math.hypot(p.x-x,p.z-z)>180)continue;
+        for(const s of [-3,0,3]){
+          const a=p.x+s*p.dx,b=p.z+s*p.dz,y=world.surface(a,b);
+          const ray=new Raycaster(new Vector3(a,y+5,b),new Vector3(0,-1,0));
+          const [hit]=ray.intersectObject(mesh);
+          assert.ok(hit&&Math.abs(hit.point.y-y)<(p.kind==='pillow'?.17:.09),p.kind+' near '+a+', '+b);
+        }
+      }
+    }
+  });
 
   if(id==='tignes')test('Double M · holding Jump over a short roller keeps the hands loaded until release',()=>{
     const run=new FreeRide(world,true),rider=createRider(true),view={rider};

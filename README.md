@@ -34,6 +34,8 @@ The helmet follows your weight through turns, dips as you absorb a landing and k
 
 ## Snowboard practice
 
+Open **Mountain map → Powder** for two simulated starts per resort. Try the open Grande Motte bowls in Tignes, the trees at Le Fornet in Val d’Isère or the sunset over the Plan Bois glades in Les Arcs. Hold **↑** to build speed and ride straight over the first wind lip for air. Rewind and try the lower shoulder, or carve between the pillows. Green shading on both maps follows the woodland survey. The drop locations, gaps between trees and individual jumps are for gameplay only.
+
 In **Your rider**, choose Regular (left foot first) or Goofy (right foot first). The default all-mountain board balances edge hold and flex. The shorter freestyle twin responds quickly to presses and rides switch easily. The powder board has a wider, raised nose and floats higher at speed in loose snow.
 
 Try the opening stretch of **Double M**. Ride the right shoulder about 150 m from the start to find a side hit. First let the lip do the work, then rewind, hold Space on the approach and release near the crest. On the next pair of rollers, tuck into each face and release at the crest to carry speed over the back. Try the same moves on Aiguille Rouge. The rollers, banks, bumps and side hits are simulated over the mapped mountain.

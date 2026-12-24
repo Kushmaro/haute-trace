@@ -38,9 +38,19 @@ function balancePress(r,steer,counter,dt){
 
 // Roll onto a contact edge before it starts driving the turn. The direction
 // of the board (yaw) can swing much further than the track it cuts (heading).
-export function boardTurn(r,keys,dt,cross){
+export function boardTurn(r,keys,dt,cross,resistance=0){
   const {speed,snow,brakeAmount:brake}=r, deck=boards[r.boardType];
   const moving=min(1,speed/6),loose=r.powder?snow.loose:0;
+  let surf=0;
+  if(r.powder){
+    // Lift builds with speed along the base. The wider powder nose planes
+    // earlier, but turning broadside sinks the board back into the snow.
+    const sink=r.switchStance&&r.boardType==='powder'?1:deck.sink;
+    const along2=(speed*cos(r.slip))**2;
+    const lift=along2/(along2+(6*sink)**2);
+    resistance*=sink*(1-.78*lift);
+    surf=lift*(.5+.5*loose)*(1-brake);
+  }
   const foot=(r.goofy?-1:1)*(r.switchStance?-1:1);
   const steer=keys.steer||0;
   const held=keys.carve&&!r.brake;
@@ -73,9 +83,9 @@ export function boardTurn(r,keys,dt,cross){
 
   const toe=steer*foot>0, switchWeight=r.switchStance&&r.boardType!=='freestyle'?.89:1;
   const rate=steer*r.edge<=0?9:toe?5.9:5.1;
-  r.turn=ease(r.turn,end?0:steer,dt*rate*switchWeight);
+  r.turn=ease(r.turn,end?0:steer,dt*rate*switchWeight*(1+.3*surf));
   const demand=abs(r.turn);
-  const grip=snow.grip*(1-.19*loose)*switchWeight;
+  const grip=snow.grip*(1-.19*loose+.21*surf)*switchWeight;
   const angle=(held?1.19:.90-.20*demand**2)*(toe?1:.92);
   const load=moving*r.turn*angle*(1-.62*brake)*(1-.6*r.butter);
   // The head and chest start across the board before it goes flat. Keep
@@ -94,20 +104,20 @@ export function boardTurn(r,keys,dt,cross){
   const bite=clamp(speed*speed/radius,0,12.6*grip*Math.sqrt(8.1/deck.radius));
   const arc=sin(r.edge)*bite/max(1,speed);
   const pivotRate=r.turn*1.94/(1+.032*speed);
-  const track=held?.88:.34+.29*(1-demand);
+  const track=(held?.88:.34+.29*(1-demand))-.15*surf;
   const yawRate=pivotRate*(1-track*moving)+arc*track*moving;
   const drift=cross*max(0,1-abs(r.edge)*2)*.22*moving;
   r.heading+=(yawRate*(1-.64*brake)+drift)*dt;
   if(!r.brake)r.checkSide=abs(r.turn)>.12?sign(r.turn):-foot;
-  const skid=held?.018:.04+.30*demand**2;
+  const skid=held?.018+.032*surf:.04+(.30+.05*surf)*demand**2;
   const slide=moving*r.turn*skid/max(.35,grip);
   const check=(abs(steer)>.2?sign(steer):r.checkSide)*1.24*(r.sideslip?1:brake);
   r.slip=ease(r.slip,slide*(1-brake)+check,dt*(r.brake?12:9));
   r.yaw=r.heading+r.slip;
   r.carving=abs(r.edge)>.15&&abs(r.slip)<.085&&speed>5&&!r.brake&&!r.butter;
-  // A full stop and a feathered speed check both bring the deck across
-  // the slope. Gravity still acts along the actual direction of travel.
-  const friction=abs(sin(r.slip))*(3.1+speed*.61)*(1-.52*brake);
+  // The tail can slash through loose snow. Deliberate braking still
+  // brings the deck across the slope and digs in fully.
+  const friction=abs(sin(r.slip))*(3.1+speed*.61)*(1-.52*brake)*(1-.68*surf);
   const drag=friction+brake*10.8*(1-.27*snow.firm);
-  return (r.sideslip?.23*drag:drag)+r.butter*.65;
+  return resistance+(r.sideslip?.23*drag:drag)+r.butter*.65;
 }

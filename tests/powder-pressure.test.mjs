@@ -36,6 +36,7 @@ test('powder hugs a flat base and curls on each loaded edge during a reversal',t
       const turn=crossing(.95,small);
       const loaded=turn.travel(20);
       assert.ok(flat.fans.length&&loaded.fans.length);
+      assert.ok(flat.fans.some(n=>n<0)&&flat.fans.some(n=>n>0));
       assert.ok(loaded.count>flat.count);
       assert.ok(Math.max(...loaded.fans)<-1.6*Math.max(...flat.fans.map(Math.abs)));
       const release=turn.travel(6,{edge:-.95});
@@ -44,6 +45,28 @@ test('powder hugs a flat base and curls on each loaded edge during a reversal',t
       assert.ok(next.fans.length&&next.fans.every(n=>n>0));
     }
   }finally{kit.ready=ready;}
+});
+
+test('a short powder hop throws a smaller two-sided cloud than a long drop',t=>{
+  t.mock.method(Math,'random',()=>.5);
+  for(const small of [true,false]){
+    function land(frames){
+      const {travel,mist}=crossing(.95,small);
+      travel(frames,{air:.14});
+      const {count}=travel(1,{air:0,speed:1,impact:1});
+      const {centre,powder}=mist.attributes;
+      const sides=new Set();
+      for(let i=0;i<mist.instanceCount;i++){
+        assert.ok(powder.getX(i)>0);
+        sides.add(Math.sign(centre.getX(i)));
+      }
+      if(count)assert.equal(sides.size,2);
+      return count;
+    }
+    assert.equal(land(3),0);
+    const hop=land(9);
+    assert.ok(hop>0&&land(24)>hop);
+  }
 });
 
 test('a fast groomed carve sheds an overlapping veil, even with a smaller particle budget',t=>{

@@ -1,6 +1,7 @@
 // Simulated snow formations on mapped runs. The 20 m height survey gives us
 // the mountain; it can't resolve a wind lip or individual tracks of moguls.
 import { randomSeed } from './course.js';
+import { jumpLane, powderTerrain } from './powder.js';
 
 const {abs,cos,sin,hypot,floor,max}=Math;
 export const tileSize=400;
@@ -20,6 +21,15 @@ function shape(p,x,z){
   const a=x-p.x,b=z-p.z;
   const s=a*p.dx+b*p.dz, u=b*p.dx-a*p.dz;
   if(abs(s)>=p.length||abs(u)>=p.width)return 0;
+  if(p.kind==='windlip'){
+    // Broad windward ramp, curling crest and a sharper drop on the lee side.
+    const v=u/p.width,t=s+1.6*v*(p.side+.45*v);
+    return p.h*bell(v*v)*(1+.17*p.side*v-.27*v*v)*bell(t/(t<0?p.length-2.4:5.2));
+  }
+  if(p.powder){
+    const v=u/p.width,t=s/p.length;
+    return p.h*bell(t)*bell(v)*(1+.38*p.side*t*v);
+  }
   if(p.kind==='bumps'){
     // Interleaved rows leave a winding trough between the high points.
     const row=cos(s*.91+.36*sin(u*1.3)), lane=cos(u*1.23+.46*sin(s*.56));
@@ -76,9 +86,39 @@ export function naturalTerrain(world,clear){
       }
     }
   }
-  world.landforms=(x,z)=>tiles.get(tile(x,z));
+  const powder=powderTerrain(world,clear,tileSize);
+  // A tile contains many small drifts. Only sample those in the current
+  // 25 m square during mesh construction and the 120 Hz contact loop.
+  const built=new Set(),cells=new Map();
+  const cell=(x,z)=>floor(x/25)+2048*floor(z/25);
+  function prepare(x,z){
+    const key=tile(x,z);
+    if(built.has(key))return;
+    built.add(key);
+    const forms=tiles.get(key)||[];
+    powder.fill(floor(x/tileSize)*tileSize,floor(z/tileSize)*tileSize,forms);
+    if(forms.length)tiles.set(key,forms);
+    for(const p of forms){
+      const r=p.kind==='windlip'?31:p.radius;
+      for(let i=floor((p.x-r)/25);i<=floor((p.x+r)/25);i++)
+        for(let j=floor((p.z-r)/25);j<=floor((p.z+r)/25);j++){
+          const k=i+2048*j;
+          if(!cells.has(k))cells.set(k,[]);
+          cells.get(k).push(p);
+        }
+    }
+  }
+  world.landforms=(x,z)=>{prepare(x,z);return tiles.get(tile(x,z));};
+  world.powderClearance=(x,z)=>{
+    if(powder.inLane(x,z,0))return true;
+    prepare(x,z);
+    const forms=cells.get(cell(x,z));
+    if(forms)for(const p of forms)if(jumpLane(p,x,z))return true;
+    return false;
+  };
   world.relief=(x,z)=>{
-    const forms=world.landforms(x,z);
+    prepare(x,z);
+    const forms=cells.get(cell(x,z));
     let height=0;
     if(forms)for(const p of forms)height=max(height,shape(p,x,z));
     return height;

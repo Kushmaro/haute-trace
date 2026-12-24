@@ -1,11 +1,25 @@
 import * as T from './vendor/three.module.js';
 import { randomSeed } from './course.js';
 import { cloudLayer, mountainAir } from './atmosphere.js';
+import { forecourt } from './landmarks.js';
 
 // Between the nearby 3D trees and the distant forest floor, resolve a
 // continuous canopy. Each stand uses one draw, with one quad per crown.
 // The measured cover controls density, not the height of individual trees.
 const span=600;
+
+// Two crossing sets of winding, roughly 9 m gaps. Use mountain coordinates
+// so the skier can follow the same opening through tile and LOD boundaries.
+export function glade(x,z){
+  const u=.91*x+.415*z,v=.91*z-.415*x;
+  const a=u+9*Math.sin(v*.034)+8*Math.cos(u*.015-v*.012);
+  const b=v+8*Math.sin(u*.039)+11*Math.cos(v*.016+u*.013);
+  return Math.abs(a-63*Math.round(a/63))<4.8 || Math.abs(b-79*Math.round(b/79))<4.6;
+}
+
+export function protectedSnow(world,x,z){
+  return world.cleared(x,z)||forecourt(world,x,z);
+}
 
 export function treeStand(world,i,j,shadeAt,phone){
   const {pixels}=world.treeCover, stride=world.columns-1;
@@ -16,11 +30,11 @@ export function treeStand(world,i,j,shadeAt,phone){
   for(let z=0;z<span/20;z++)for(let x=0;x<span/20;x++){
     const cover=pixels[first+x+(row+z)*stride];
     if(!cover)continue;
-    const count=Math.floor(cover*(phone?2.7:5.8)/255+random());
+    const count=Math.floor(cover*(phone?3.6:7.8)/255+random());
     for(let n=0;n<count;n++){
       const u=i*span+(x+random())*20,v=j*span+(z+random())*20;
       const y=world.ground(u,v);
-      if(y>2410||world.cleared(u,v))continue;
+      if(y>2410||glade(u,v)||protectedSnow(world,u,v))continue;
       const height=(9+random()*11)*(1-.43*T.MathUtils.smoothstep(y,1850,2360));
       points.push(u,y-1.6,v,random()<.63?height:-height);
       sun.push(Math.round(255*(1-shadeAt(u,v,y+.72*height))));

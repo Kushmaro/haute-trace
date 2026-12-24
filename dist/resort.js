@@ -1,6 +1,6 @@
 import { lightMap } from './relief-map.js';
 import { RiderMotion } from './freestyle.js';
-import { boards, boardTurn, unwindButter } from './snowboard.js';
+import { boardTurn, unwindButter } from './snowboard.js';
 import { snowAt } from './snow-conditions.js';
 import { railAt, lockRail, rideRail } from './grind.js';
 import { clamp } from './course.js';
@@ -484,7 +484,8 @@ export class FreeRide extends RiderMotion {
       const rx=cos(this.heading), rz=sin(this.heading);
       const lateral=this.piste?.features?0:(height(x-rx*5,z-rz*5)-height(x+rx*5,z+rz*5))/10;
       const lock=keys.carve&&!keys.brake?2.6:1;
-      const boardFriction=board?boardTurn(this,keys,dt,lateral):0;
+      const resistance=(this.powder?.8:this.piste.surface==='mogul'?1.1:0)+snow.drag;
+      const boardFriction=board?boardTurn(this,keys,dt,lateral,resistance):0;
       if(this.pressTime&&abs(this.balance)>=1)return this.fall('Lost balance');
       if(!board){
         // Edges bite in over a fraction of a second and let go a little faster.
@@ -538,10 +539,8 @@ export class FreeRide extends RiderMotion {
       const glide=(keys.tuck||keys.boost&&!climb)&&!walk;
       const folding=glide&&!keys.brake&&this.gait!=='scoot';
       this.tuck+=((folding?1:0)-this.tuck)*(1-exp(-dt*5));
-      const resistance=((this.powder?.8:this.piste.surface==='mogul'?1.1:0)+snow.drag)*
-        (board&&this.powder?boards[this.boardType].sink:1);
-      const scrub=board?boardFriction:abs(sin(this.slip))*(3+this.speed*.5);
-      const drag=.32+resistance+abs(this.turn)*(lock>1?.12:.5)+scrub+this.speed**2*(.009-.004*this.tuck);
+      const scrub=board?boardFriction:resistance+abs(sin(this.slip))*(3+this.speed*.5);
+      const drag=.32+abs(this.turn)*(lock>1?.12:.5)+scrub+this.speed**2*(.009-.004*this.tuck);
       // A push sustains a slow traverse over flats and small uphill DEM steps.
       // Pump a roller by drawing the knees up on the face, then extending
       // on the back. A sustained tuck absorbs the crest instead.

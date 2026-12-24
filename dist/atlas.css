@@ -12,11 +12,12 @@
 #atlas .map-tools svg{width:19px;height:19px}
 #atlas .map-options{display:flex;flex-direction:column;justify-content:center;gap:12px;min-width:0}
 #atlas .switcher{grid-column:1/-1;width:100%;max-width:none;padding:3px}
-#atlas .switcher button{padding:7px 4px;font-size:1rem}
+#atlas .switcher button{padding:7px 2px;font-size:.94rem}
 #atlas .map-key{display:grid;grid-template-columns:1fr 1fr;gap:8px 15px;border-bottom:1px solid #c9cfcf;padding-bottom:18px;margin-bottom:5px;font-size:.95rem}
 #atlas .map-key span,#atlas .map-info{display:flex;align-items:center;gap:7px;text-transform:capitalize}
 #atlas .map-key span:before,#atlas .map-info:before{content:'';flex:none;width:11px;height:11px;border-radius:50%;background:var(--key)}
-#atlas .map-key span:last-child:before{background:none;width:15px;height:0;border-top:3px dashed var(--ink);border-radius:0}
+#atlas .map-key .lift:before{background:none;width:15px;height:0;border-top:3px dashed var(--ink);border-radius:0}
+#atlas .map-key .woods:before{width:15px;background:#95c5b0;border-radius:2px}
 #atlas label{font-size:.875rem;letter-spacing:.1em;text-transform:uppercase;font-weight:800}
 #atlas select{appearance:none;display:block;width:100%;margin-top:7px;height:47px;border:2px solid var(--ink);border-radius:4px;padding:0 33px 0 11px;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 10'%3E%3Cpath d='M2 2l6 6 6-6' fill='none' stroke='%2308264b' stroke-width='2.5'/%3E%3C/svg%3E") right 12px center/15px no-repeat;font:800 1.1rem Barlow,sans-serif;color:inherit;text-overflow:ellipsis;cursor:pointer}
 #atlas .map-info{margin-top:-4px;font-size:.96rem}
