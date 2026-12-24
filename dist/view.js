@@ -461,7 +461,7 @@ export class View {
     const time=this.reduced?0:run.time;
     this.noise.userData.elapsed.value=time;
     this.snowfall?.(time,this.renderer.domElement.height,storm&&!this.reduced);
-    this.pass.render(this.scene,camera,strength,turn,helmet,storm);
+    this.pass.render(this.scene,camera,strength,turn,helmet,storm,init||run.rewinding?0:dt);
   }
 
   // Friends in the same room. Each gets its own rider model and a name tag that

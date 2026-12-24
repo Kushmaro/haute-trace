@@ -62,7 +62,9 @@ export function coatedMaterial(source,weather){
       vec3 bounce=vec3(.091,.134,.192)*(.55+.45*sunlit)*(1.-.7*upNormal.y);
       outgoingLight-=(reflectedLight.directDiffuse+reflectedLight.directSpecular)*(1.-sunlit);
       outgoingLight+=bounce*(diffuseColor.rgb+.055);
-      #include <opaque_fragment>`);
+      #include <opaque_fragment>
+      // Tag the wearer for speedPass. Fixed-point targets clamp to opaque.
+      gl_FragColor.a=2.;`);
   };
   return material;
 }

@@ -28,7 +28,8 @@ export function speedPass(renderer,light,tier,noise){
     type:hdr?T.HalfFloatType:T.UnsignedByteType,samples:msaa?2:0});
   if(!hdr)frame.texture.colorSpace=T.SRGBColorSpace;
   const screen=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,0,1);
-  const size=new T.Vector2();
+  const size=new T.Vector2(),previous=new T.Matrix4();
+  let ready=false;
   const vertexShader=`
     varying vec2 coord;
     void main(){coord=uv; gl_Position=vec4(position.xy,0.,1.);}
@@ -39,7 +40,7 @@ export function speedPass(renderer,light,tier,noise){
   const highlights=new T.Scene();
   const uniforms={
     colorMap:{value:frame.texture},glowMap:{value:glow?.texture},pixel:{value:new T.Vector2()},depthMap:{value:frame.depthTexture},
-    clip:{value:new T.Vector2()},shutter:{value:0},focus:{value:new T.Vector2()},
+    toLastFrame:{value:new T.Matrix4()},clip:{value:new T.Vector2()},shutter:{value:0},focus:{value:new T.Vector2()},
     projection:{value:new T.Vector2()},sun:{value:new T.Vector3()},helmet:{value:false},storm:{value:false},
     exposure:{value:1}
   };
@@ -59,6 +60,7 @@ export function speedPass(renderer,light,tier,noise){
       uniform vec2 clip, focus, projection;
       uniform vec3 sun;
       uniform float shutter,exposure;
+      uniform mat4 toLastFrame;
       uniform bool helmet,storm;
       #ifdef SHAFTS
         uniform sampler2D iceMap,sunMap;
@@ -80,20 +82,36 @@ export function speedPass(renderer,light,tier,noise){
       }
       void main(){
         float depth=distanceAt(coord);
-        float invDist=1./depth;
-        vec2 ray=coord-focus;
-        float edge=smoothstep(.16,.56,length(ray*vec2(1.17,.92)));
-        // The equipment just below the camera travels with the rider.
-        edge*=1.-smoothstep(.38,.60,invDist)*(1.-smoothstep(.085,.20,abs(coord.x-.5)));
-        if(helmet)edge*=smoothstep(.95,2.1,depth);
         vec4 color=texture2D(colorMap,coord);
-        float blur=min(.063,shutter*invDist)*edge;
-        if(blur>.0007){
-          vec2 stepUV=ray*(blur/6.);
-          color*=2.;
-          for(int i=1;i<=6;i++)color+=texture2D(colorMap,coord-stepUV*float(i));
-          color*=.125;
+        if(shutter>0.){
+          // Reproject this surface into the previous camera. A lateral carve
+          // and a straight fall line sweep the piste in different directions.
+          vec3 here=vec3((coord-.5)/projection,-1.)*depth;
+          vec4 prior=toLastFrame*vec4(here,1.);
+          vec2 motion=.5+.5*prior.xy/max(.01,prior.w)-coord;
+          float edge=smoothstep(.08,.51,length((coord-focus)*vec2(1.15,.94)));
+          float lockOn=smoothstep(.2,.48,1./depth)*(1.-smoothstep(.08,.21,abs(coord.x-.5)));
+          if(helmet)lockOn=1.-smoothstep(.94,2.1,depth);
+          // Preserve the line of sight to signs, riders and the skyline.
+          float weight=mix(.16,1.,edge)*(1.-lockOn)*(1.-.94*smoothstep(4.,24.,depth));
+          // The wearer is marked in the spare alpha channel of the HDR
+          // buffer. Keep the board sharp and its colours out of the trail.
+          weight*=clamp(2.-color.a,0.,1.);
+          vec2 span=motion*min(shutter*weight,.021/max(.0001,length(motion)));
+          if(dot(span,span)>.00000036){
+            vec3 sum=color.rgb;
+            float total=1.;
+            for(int i=-3;i<=3;i++){
+              if(i==0)continue;
+              vec4 tap=texture2D(colorMap,coord+span*(float(i)/6.));
+              float w=clamp(2.-tap.a,0.,1.);
+              sum+=tap.rgb*w;
+              total+=w;
+            }
+            color.rgb=sum/total;
+          }
         }
+        color.a=min(1.,color.a);
         #ifdef CONTACT
         if(depth<260.){
           float r=clamp(.0025*depth,.02,.28);
@@ -210,16 +228,19 @@ export function speedPass(renderer,light,tier,noise){
       if(bloom)renderer.compile(highlights,camera);
       if(shafts)renderer.compile(shafts.scene,camera);
     },
-    render(scene,eye,pace,turn,helmet=false,storm=false){
+    render(scene,eye,pace,turn,helmet=false,storm=false,dt=0){
       renderer.getDrawingBufferSize(size);
       frame.setSize(size.x,size.y);
-      uniforms.shutter.value=.31*pace;
+      uniforms.shutter.value=ready&&dt>0&&dt<.1?.0105*smooth(pace,0,.68)/dt:0;
       uniforms.helmet.value=helmet;
       uniforms.storm.value=storm;
       uniforms.clip.value.set(1/eye.near,1/eye.far);
       uniforms.focus.value.set(.5+.06*turn,.58);
       renderer.setRenderTarget(frame);
       renderer.render(scene,eye);
+      uniforms.toLastFrame.value.multiplyMatrices(previous,eye.matrixWorld);
+      previous.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse);
+      ready=true;
       if(bloom){
         uniforms.pixel.value.set(1/size.x,1/size.y);
         glow.setSize(Math.ceil(size.x/4),Math.ceil(size.y/4));
