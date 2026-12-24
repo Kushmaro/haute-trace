@@ -5,6 +5,7 @@ import { makeScenery } from './scenery.js';
 import { alpineSnow, reliefShadows, mountainMaps } from './alpine.js';
 import { snowWear } from './snow-wear.js';
 import { snowRelief } from './snow-relief.js';
+import { instanceSelection } from './instance-selection.js';
 import { createLandscape, phone, snowShade } from './landscape.js';
 import { buildLifts } from './lifts.js';
 import { createVenues, labelSprite } from './venue-view.js';
@@ -417,8 +418,9 @@ export function buildTerrain(world,scene,noise,light){
   shade.boots=new T.Vector4();
   shade.wear=snowWear();
   shade.session={value:0};
-  const land=createLandscape(world,scene,models,shade,shadeAt,noise);
-  const lifts=buildLifts(world,scene,models), posts=markers(world,scene), venues=createVenues(world,scene);
+  const {capture,draw}=instanceSelection();
+  const land=createLandscape(world,scene,models,shade,shadeAt,noise,capture);
+  const lifts=buildLifts(world,scene,models,capture), posts=markers(world,scene), venues=createVenues(world,scene);
   spindrift(world,scene,noise,light);
   const range=hasAlps()?addRange(world,scene,light,noise,phone):null;
   const map=range?survey(world):world;
@@ -448,6 +450,7 @@ export function buildTerrain(world,scene,noise,light){
     if(!top)return bank;
     return bank+(world.relief(x,z)?world.surface(x,z):triangleHeight(position.array,u,v,n,3,1));
   }
+  update.select=draw;
   update.wear=shade.wear;
   update.shadeAt=shadeAt;
   update.driftAt=(x,z)=>sample(x,z,false);

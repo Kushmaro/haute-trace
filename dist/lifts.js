@@ -287,7 +287,7 @@ function signage(lift) {
   return signs;
 }
 
-export function buildLifts(world, scene, models) {
+export function buildLifts(world, scene, models, capture) {
   const material=new T.MeshLambertMaterial({vertexColors:true});
   const wire=new T.LineBasicMaterial({color:navy});
   const batches=[], dummy=new T.Object3D();
@@ -406,6 +406,7 @@ export function buildLifts(world, scene, models) {
   const lines=new T.BufferAttribute(new Float32Array(total*3),3).setUsage(T.DynamicDrawUsage);
   const geometry=new T.BufferGeometry().setAttribute('position',lines);
   const cables=new T.LineSegments(geometry,wire);
+  const connected=[];
   cables.frustumCulled=false;
   scene.add(cables);
 
@@ -437,7 +438,7 @@ export function buildLifts(world, scene, models) {
       group.rotation.set(0,-p.yaw,0,'YXZ');
       pose({time,sit:1,goofy:run.goofy,boardType:run.boardType});
     }
-    let vertices=0;
+    let vertices=0,active=0,changed=false;
     for(const {lift,cable,bounds,ends,poles,vehicle,scale,count,sky,rail,carpet,set,kind,tram,hang} of routes){
       const on=ride?.lift===lift, reverse=on&&ride.reverse;
       const visible=on || (x>bounds.min.x-1600 && x<bounds.max.x+1600 &&
@@ -458,7 +459,11 @@ export function buildLifts(world, scene, models) {
         }
       }
       if(!visible || lift.underground) continue;
-      lines.array.set(cable.array,vertices*3);
+      // Cables are static. Only the suffix after a route enters or leaves
+      // the visible set needs rewriting, even when counts happen to match.
+      if(connected[active]!==cable)changed=true;
+      connected[active++]=cable;
+      if(changed)lines.array.set(cable.array,vertices*3);
       vertices+=cable.count;
       for(const p of poles) if(near(p,1600)) place(detail(towers,p),p,lane/2,0,false,lane/6,p.h,1);
       const phase=on?ride.t:time*(sky?5.8:3.2)/lift.length;
@@ -501,11 +506,21 @@ export function buildLifts(world, scene, models) {
         rider.pose({time,helmet,goofy:run.goofy,boardType:run.boardType});
       }
     }
+    connected.length=active;
     geometry.setDrawRange(0,vertices);
-    lines.needsUpdate=true;
+    if(changed){
+      lines.clearUpdateRanges();
+      lines.addUpdateRange(0,vertices*3);
+      lines.needsUpdate=true;
+    }
     for(const mesh of batches){
       mesh.visible=mesh.count>0;
-      if(mesh.visible) mesh.instanceMatrix.needsUpdate=true;
+      capture?.(mesh);
+      if(mesh.visible){
+        mesh.instanceMatrix.clearUpdateRanges();
+        mesh.instanceMatrix.addUpdateRange(0,mesh.count*16);
+        mesh.instanceMatrix.needsUpdate=true;
+      }
     }
   };
 }

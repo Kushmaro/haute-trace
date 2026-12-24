@@ -387,7 +387,7 @@ export function snowShade(light){
   };
 }
 
-export function createLandscape(world,scene,models,shade,shadeAt,noise) {
+export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) {
   const stands=woodland(world,scene,noise,shadeAt,kit.maps,phone);
   const sun=noise.userData.sky.skySun.value;
   const material=new T.MeshLambertMaterial({vertexColors:true});
@@ -598,6 +598,7 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise) {
     }
     for(const mesh of meshes) {
       mesh.visible=mesh.count>0;
+      capture?.(mesh);
       if(mesh.visible) {
         mesh.instanceMatrix.clearUpdateRanges();
         mesh.instanceMatrix.addUpdateRange(0,mesh.count*16);

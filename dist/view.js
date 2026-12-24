@@ -204,6 +204,7 @@ export class View {
     this.mountain=c.free?buildTerrain(c,scene,this.noise,this.lightOffset):buildMountain(c,scene,this.noise);
     const sun=this.sun=new T.DirectionalLight(c.forest?0xffb869:0xffe3bd,c.forest?7.3:4.65);
     sun.castShadow=true;
+    if(c.free)scene.onBeforeRender=(_,scene,camera)=>this.mountain.select(camera,sun);
     this.configureShadows();
     const skyLight=new T.HemisphereLight(c.forest?0x8cafff:0x9ec8ff,0xdbeaff,c.forest?1.12:1.04);
     scene.add(sun,sun.target,skyLight);
