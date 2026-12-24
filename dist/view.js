@@ -355,8 +355,18 @@ export class View {
       this.shoulder=init?stance:ease(this.shoulder,stance,4.6,dt);
       const flight=this.reduced?0:smoothstep(air,.12,2.6);
       this.camJump=init?flight:ease(this.camJump,flight,6,dt);
-      const side=mode===0?travel*(.16+.84*wide)*(.335*this.shoulder+.035*this.arc)*
+      let side=mode===0?travel*(.16+.84*wide)*(.335*this.shoulder+.035*this.arc)*
         (1-.58*this.camJump):0;
+      // Timber balconies project beyond the surveyed walls. Ease to the
+      // open shoulder as the boom approaches them, before shortening it.
+      if(run.free&&travel>.01){
+        const bx=x-u*desired*.72,bz=z+v*desired*.72;
+        const wall=offset=>c.houseAt?.(bx+v*offset,bz+u*offset,3.3);
+        const left=wall(-2.2),right=wall(2.2);
+        if(left&&right)side=0;
+        else if(left)side=min(side,this.reduced?0:-.19*travel);
+        else if(right)side=max(side,this.reduced?0:.19*travel);
+      }
       this.orbit=init?side:ease(this.orbit,side,5.2,dt);
       const bearing=this.camYaw+this.orbit,dx=-sin(bearing),dz=cos(bearing);
       // Allow room for the trick, then close up as the rider rolls out.

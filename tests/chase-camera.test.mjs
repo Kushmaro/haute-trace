@@ -163,6 +163,26 @@ test('the chase camera absorbs a heavy landing without snapping its pitch at tou
   assert.equal(run.air,0);
 });
 
+test('a grazing wall eases the boom over the open shoulder before a projecting balcony',()=>{
+  for(const sign of [-1,1]){
+    const {draw,run,camera}=scene();
+    run.goofy=sign>0;
+    run.course.houseAt=(x,z,r)=>Math.hypot(Math.max(0,1.9-sign*x),Math.max(0,z))<=r;
+    let last;
+    for(let i=0;i<110;i++){
+      run.z=10-i*.2;
+      const rider=draw();
+      const x=sign*camera.position.x;
+      if(i===0)assert.ok(x>1.3);
+      if(last!==undefined)assert.ok(Math.abs(last-x)<.25);
+      if(camera.position.z<0)assert.ok(1.9-x>1.6);
+      assert.ok(Math.abs(rider.x)<.3&&Math.abs(rider.y)<.7);
+      last=x;
+    }
+    assert.ok(last<-.6);
+  }
+});
+
 test('releasing a building obstruction does not fling the camera back in one frame',()=>{
   const {draw,run,camera}=scene();
   draw();
