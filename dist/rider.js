@@ -1,6 +1,7 @@
 import * as THREE from './vendor/three.module.js';
 import { kit } from './kit.js';
 import { createBody, setRest, hasRest, shapeDeck, deckPoint } from './body.js';
+import { smoothRiderShadows } from './snow-coat.js';
 import * as clips from './models/rider-motion.js';
 
 const navy = 0x12223c, ink = 0x071323, slate = 0x253c5b, white = 0xfffcf1;
@@ -735,6 +736,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
 export function jacketSleeves(group,jacket){
   const shell=new THREE.Color(jacket),fold=shell.clone().multiplyScalar(.69);
   const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.83});
+  material.onBeforeCompile=smoothRiderShadows;
   const wrist=new THREE.Vector3(),elbow=new THREE.Vector3();
   for(const [i,arm] of group.children.slice().entries()){
     const side=i?1:-1,shoulder=new THREE.Vector3(.2*side,-.26,.24);

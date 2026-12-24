@@ -15,6 +15,17 @@ export function snowPickup(run,dt){
   return MathUtils.lerp(coating,pickup/rate,1-Math.exp(-dt*rate));
 }
 
+// A close cuff can span many screen pixels per shadow texel. Interpolate
+// Three's PCF footprint only on the wearer, leaving the snow map alone.
+export function smoothRiderShadows(shader){
+  shader.fragmentShader=`
+    #ifdef SHADOWMAP_TYPE_PCF
+      #undef SHADOWMAP_TYPE_PCF
+      #define SHADOWMAP_TYPE_PCF_SOFT
+    #endif
+  `+shader.fragmentShader;
+}
+
 // Keep the procedural crust in the Blender mesh's rest coordinates, so
 // the snow sticks to folds as knees bend. Never tint other riders' gear.
 export function coatedMaterial(source,weather){
@@ -23,6 +34,7 @@ export function coatedMaterial(source,weather){
   material.customProgramCacheKey=()=>source.customProgramCacheKey()+'-powder';
   material.onBeforeCompile=(shader,renderer)=>{
     source.onBeforeCompile(shader,renderer);
+    smoothRiderShadows(shader);
     shader.uniforms.coating=weather.coating;
     shader.uniforms.sunlit=weather.sunlit;
     shader.uniforms.snowGrain={value:weather.noise};
