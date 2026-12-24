@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Mesh, MeshBasicMaterial, Raycaster, Vector3 } from '../dist/vendor/three.module.js';
 import { readGLB } from '../dist/kit.js';
+import { facadeGeometry } from '../dist/facade.js';
 
 const file=readFileSync(new URL('../dist/models/buildings.glb',import.meta.url));
 const {meshes}=readGLB(file.buffer.slice(file.byteOffset,file.byteOffset+file.length));
@@ -44,3 +45,28 @@ for(const [name,width,depth,eave] of [['chalet',9.6,7.2,4],['residence',24,12.4,
     }
   });
 }
+
+test('dormers on a surveyed eave face out of the snow and leave distant and custom roofs alone',()=>{
+  function roof(detailed,far=false,x=0,z=0){
+    const world={id:'les-arcs',ground:()=>0};
+    const rings=[[[x-12,z+6],[x+12,z+6],[x+12,z-6],[x-12,z-6]]];
+    const g=facadeGeometry(world,[{x,z,height:10,rings,detailed}],far);
+    const mesh=new Mesh(g,new MeshBasicMaterial());
+    mesh.position.set(-x,0,-z);
+    mesh.updateMatrixWorld();
+    return mesh;
+  }
+  const near=roof(true), plain=[roof(false),roof(true,true),roof(true,false,1223.8,-924.9)];
+  for(const x of [-4,4]){
+    const ray=new Raycaster(new Vector3(x,11.5,12),new Vector3(0,0,-1));
+    const panel=mesh=>{
+      const hit=ray.intersectObject(mesh)[0];
+      return tile(hit.uv.x,hit.uv.y);
+    };
+    assert.ok([6,7].includes(panel(near)));
+    for(const mesh of plain)assert.equal(panel(mesh),4);
+    ray.set(new Vector3(x,20,5.6),new Vector3(0,-1,0));
+    assert.equal(panel(near),4);
+    assert.ok(ray.intersectObject(near)[0].point.y>12.7);
+  }
+});

@@ -233,7 +233,7 @@ function crosses(a,b,c,d){
 }
 
 // A hipped roof on any outline: offset every wall inwards, lift it and cover it in snow.
-function roof(kit,ring,top,seed,far){
+function roof(kit,ring,top,seed,far,fitted){
   const r=ring.filter((p,i)=>hypot(p[0]-ring.at(i-1)[0],p[1]-ring.at(i-1)[1])>.8), n=r.length;
   if(n<3)return;
   const unit=(a,b)=>{const l=hypot(b[0]-a[0],b[1]-a[1])||1;return [-(b[1]-a[1])/l,(b[0]-a[0])/l];};
@@ -274,6 +274,51 @@ function roof(kit,ring,top,seed,far){
     return (q[2]-p[2])*(s[0]-p[0])-(q[0]-p[0])*(s[2]-p[2])>0?[a,b,c]:[a,c,b];
   });
   kit.blanket(rings,cap);
+  if(fitted&&inset>=3.3)dormers(kit,r,top,seed);
+}
+
+// Timber dormers on the broad roof planes, laid out from the longest
+// eave. Their backs disappear beneath the existing blanket of snow.
+function dormers(kit,ring,top,seed){
+  let a,b,L=0;
+  for(let i=0;i<ring.length;i++){
+    const c=ring.at(i-1),d=ring[i],length=hypot(d[0]-c[0],d[1]-c[1]);
+    if(length>L){a=c;b=d;L=length;}
+  }
+  if(L<12.5||L>48)return;
+  const {p,panel,bar}=wall(kit,a,b,false);
+  const u=(b[0]-a[0])/L,v=(b[1]-a[1])/L;
+  const span=(x,y,z)=>[x*u-z*v,y,x*v+z*u];
+  const y=top+2.06, n=L>19?2:1;
+  for(let j=0;j<n;j++){
+    const x=(j+1)*L/(n+1);
+    panel(x-1,x+1,top+.4,y+.03,-.17,PLANK,white,.56);
+    bar(x-.79,x+.79,top+.99,top+1.12,-.17,-.05,BEAM,white);
+    panel(x-.65,x+.65,top+1.12,y-.11,-.145,(seed+j)%3?DARK_WINDOW:WINDOW);
+    kit.quad(p(x,y-.57,-.18),span(1,.60,0),span(-1,.60,0),BEAM,shadow);
+    for(const s of [-1,1]){
+      const x0=s<0?x-1.21:x, level=s<0?y-.096:y+.63;
+      const slope=span(1.21,-.726*s,0), back=span(0,0,-3.39);
+      kit.quad(p(x0,level,.06),back,slope,PLANK,shadow);
+      kit.quad(p(x0,level,.06),slope,[0,.13,0],BEAM);
+      kit.quad(p(x0,level+.13,.06),slope,[0,.16,0],SNOW);
+      kit.quad(p(x0,level+.29,.06),slope,back,SNOW);
+      kit.quad(p(x+s,top+.35,s<0?-3.36:-.17),span(0,0,-3.19*s),[0,1.73,0],PLANK,shadow);
+      kit.quad(p(x+1.21*s,y-.096,s<0?-3.33:.06),span(0,0,-3.39*s),[0,.29,0],SNOW);
+    }
+  }
+  // A slate cap projects over the flue clear of the ridge.
+  const x=seed%2?L-4.1:4.1, z=-2.64, h=top+4.41;
+  if(L<14)return;
+  for(const s of [-1,1]){
+    kit.quad(p(x-.46*s,top+1,z+.41*s),span(.92*s,0,0),[0,3.41,0],STONE,white,.35,1,.65);
+    kit.quad(p(x+.46*s,top+1,z+.41*s),span(0,0,-.82*s),[0,3.41,0],STONE,white,.35,1,.65);
+    kit.quad(p(x-.58*s,h-.16,z+.54*s),span(1.16*s,0,0),[0,.16,0],BEAM,shadow);
+    kit.quad(p(x+.58*s,h-.16,z+.54*s),span(0,0,-1.08*s),[0,.16,0],BEAM,shadow);
+  }
+  kit.quad(p(x-.58,h-.16,z+.54),span(0,0,-1.08),span(1.16,0,0),BEAM,shadow);
+  kit.quad(p(x-.58,h,z+.54),span(1.16,0,0),span(0,0,-1.08),SNOW);
+  kit.quad(p(x-.32,h+.015,z+.24),span(.64,0,0),span(0,0,-.48),BEAM,shadow);
 }
 
 export function facadeGeometry(world,houses,far=false,shadeAt){
@@ -360,7 +405,8 @@ export function facadeSite(world,far=false,shadeAt){
         }
       }
     }
-    if(rings.length===1)roof(kit,rings[0],top,seed,far);
+    if(rings.length===1)roof(kit,rings[0],top,seed,far,
+      !far&&!arc&&!hotel&&top<2160&&h.detailed&&h.height>=6.2&&h.height<=19.7);
     else{
       // Buildings around a courtyard keep a flat snow roof.
       const points=rings.flat(), shape=rings.map(r=>r.map(([x,z])=>new T.Vector2(x,z)));
