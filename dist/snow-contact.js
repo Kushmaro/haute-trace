@@ -263,13 +263,20 @@ function wake(run,y){
   const cloud=(loose*(run.powder?.67:.4)+depth*.3+Math.min(.36,run.sink||0))*pace;
   // Dense pockets break away in short bursts along a carve.
   const pack=1+.57*grain(x*.93,z*.93)+.25*grain(x*3.1,z*3.1);
-  return {x,z,y,u,v,fx,fz,dx,dz,edge,side,skid,cloud,force:Math.min(1.66,(edge+cloud)*pack)};
+  // A flat board parts a deep drift in two low waves. As an edge sets,
+  // the same volume accelerates up the outside wall of the turn.
+  const lift=run.powder?T.MathUtils.smoothstep(edge,.05,.68):1;
+  const force=Math.min(1.66,(edge+cloud*(.32+.68*lift))*pack);
+  return {x,z,y,u,v,fx,fz,dx,dz,edge,side,skid,cloud,lift,force};
 }
+
+// Fine crystals and billows drift in the same eastward wind.
+const windX=1.32,windZ=.46;
 
 // Instanced sheets stay rooted at the loaded edge in world space, even
 // when viewed from the side. The finer suspended snow rolls into billows.
 // Quads avoid the GPU point-size ceiling on close, high-resolution views.
-function plumes(scene,light,evening,count,sunlit,wear){
+function plumes(scene,light,evening,count,sunlit,wear,focus){
   const geo=new T.InstancedBufferGeometry().copy(new T.PlaneGeometry(1,1,1,3));
   const attr=name=>{
     const a=new T.InstancedBufferAttribute(new Float32Array(count*4),4).setUsage(T.DynamicDrawUsage);
@@ -280,14 +287,15 @@ function plumes(scene,light,evening,count,sunlit,wear){
   const material=new T.ShaderMaterial({
     transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
     defines:kit.ready?{FLIPBOOK:1}:{},
-    uniforms:{sunlit,sun:{value:light},fan:{value:kit.maps.spray_fan},fanAlpha:{value:kit.maps.spray_fan_alpha},
+    uniforms:{sunlit,focus:{value:focus},sun:{value:light},fan:{value:kit.maps.spray_fan},fanAlpha:{value:kit.maps.spray_fan_alpha},
       puff:{value:kit.maps.spray_puff},puffAlpha:{value:kit.maps.spray_puff_alpha},
       tint:{value:new T.Color().setRGB(...(evening?[1.59,1.02,.68]:[1.33,1.32,1.27]))}},
     vertexShader:`
       attribute vec4 centre,shape,slope;
       varying vec2 coord;
       varying float frame,fade,clearance,shimmer;
-      uniform vec3 sun;
+      varying vec3 lane;
+      uniform vec3 sun,focus;
       void main(){
         float t=centre.w;
         bool sheet=shape.z!=0.;
@@ -298,8 +306,9 @@ function plumes(scene,light,evening,count,sunlit,wear){
           // towards the wake. Keep the thin, early frames tightly cropped.
           st*=min(1.,.53+1.6*t);
           vec2 offset=st-.095;
-          vec2 curl=vec2(-slope.w,slope.z)*shape.w*offset.y*offset.y*.41;
-          vec2 flow=slope.zw*offset.x+curl;
+          float roll=offset.y*offset.y;
+          vec2 curl=vec2(-slope.w,slope.z)*shape.w*roll*.76;
+          vec2 flow=slope.zw*(offset.x*(1.-.45*roll)-.15*roll)+curl;
           delta=vec3(flow.x,dot(slope.xy,flow)+offset.y*shape.z,flow.y)*shape.x;
         }else{
           float s=sin(shape.w),c=cos(shape.w);
@@ -308,6 +317,11 @@ function plumes(scene,light,evening,count,sunlit,wear){
         }
         vec4 mv=viewMatrix*vec4(centre.xyz+delta,1.);
         gl_Position=projectionMatrix*mv;
+        // Taper only foreground mist crossing the follow camera's view
+        // of the rider. Keep the low fan and snow beyond the rider intact.
+        vec3 aim=(viewMatrix*vec4(focus,1.)).xyz;
+        lane.xy=aim.xy*mv.z-mv.xy*aim.z;
+        lane.z=smoothstep(2.,3.8,-aim.z)*smoothstep(.2,1.25,mv.z-aim.z);
         vec3 toEye=normalize(cameraPosition-centre.xyz);
         shimmer=pow(max(0.,dot(-toEye,sun)),4.);
         clearance=(sheet?0.:slope.z)+delta.y-dot(delta.xz,slope.xy);
@@ -321,6 +335,7 @@ function plumes(scene,light,evening,count,sunlit,wear){
     fragmentShader:`
       varying vec2 coord;
       varying float frame,fade,clearance,shimmer;
+      varying vec3 lane;
       uniform vec3 tint;
       uniform float sunlit;
       #ifdef FLIPBOOK
@@ -333,6 +348,8 @@ function plumes(scene,light,evening,count,sunlit,wear){
       #endif
       void main(){
         float opacity=fade*smoothstep(-.052,.08,clearance);
+        vec2 offset=lane.xy*gl_FragCoord.w*vec2(1.,.67)-vec2(0.,.105);
+        opacity*=1.-.79*lane.z*(1.-smoothstep(.025,.56,dot(offset,offset)));
         if(opacity<.003)discard;
         #ifdef FLIPBOOK
         float key=abs(frame),f=floor(key);
@@ -371,9 +388,10 @@ function plumes(scene,light,evening,count,sunlit,wear){
     // nose also peels snow outwards before the spray reaches the bindings.
     const bow=Math.random()<w.cloud*.37;
     // On touchdown the whole running length evacuates snow at once.
-    const back=impact?(Math.random()-.5)*1.36:bow?-.54+Math.random()*.49:
+    const back=impact?(Math.random()-.5)*1.36:fan&&run.powder?-.46+Math.random()*.34:
+      bow?-.54+Math.random()*.49:
       (.04+Math.random()*.61)*(1-w.skid)+w.skid*(Math.random()-.5)*1.24;
-    const offset=side*((run.board?.15:.21)+(fan?.05:Math.random()*.26));
+    const offset=side*((run.board?.15:.21)+(fan?.025:Math.random()*.19));
     p.x=w.x-w.u*back+w.v*offset;
     p.z=w.z+w.v*back+w.u*offset;
     p.y=w.y+(p.x-w.x)*w.dx+(p.z-w.z)*w.dz+.025;
@@ -392,6 +410,11 @@ function plumes(scene,light,evening,count,sunlit,wear){
     p.life=fan?.21+.075*power+Math.random()*.13:.63+Math.random()*.42+w.cloud*.34;
     p.curl=(.3+Math.random()*.56)*side;
     p.height=fan?.61+w.edge*.24+.21*Math.min(1,w.cloud)+Math.random()*.21:0;
+    if(run.powder&&!impact){
+      p.height*=.46+.54*w.lift;
+      p.density*=.46+.54*w.lift;
+      p.vy*=.62+.31*w.lift;
+    }
     p.age=impact?p.life*.07:0;
     p.rise=fan?0:.09;
   }
@@ -407,7 +430,7 @@ function plumes(scene,light,evening,count,sunlit,wear){
       if(t>=1)continue;
       p.vx*=drag;p.vz*=drag;
       // Fine snow is caught by the same eastward wind as the spindrift.
-      if(!p.fan){p.vx+=(1-drag)*1.32;p.vz+=(1-drag)*.46;}
+      if(!p.fan){p.vx+=(1-drag)*windX;p.vz+=(1-drag)*windZ;}
       p.x+=p.vx*dt;p.z+=p.vz*dt;
       p.y+=(p.dx*p.vx+p.dz*p.vz)*dt;
       if(!p.fan){
@@ -521,6 +544,10 @@ function crystals(scene,evening,local,sunlit){
     p.vy=(.34+Math.random()*.66)*(.65+power*4.23);
     p.rise=.055;
     p.size=.0045+.023*Math.random()**3;
+    // The lightest dry crystals lose momentum to the air and drift
+    // with the billows while larger fragments settle ballistically.
+    p.fine=run.powder&&w.cloud>.22&&p.size<.0055;
+    p.wind=w.dx*windX+w.dz*windZ;
     // Larger fragments of packed snow tumble in a short arc under the
     // fine crystals. Encode the two profiles in one point batch.
     if(w.cloud>.22&&p.size>.023){
@@ -531,19 +558,27 @@ function crystals(scene,evening,local,sunlit){
     p.age=0;
   }
   function advance(dt,clear){
-    const drag=Math.exp(-1.9*dt);
+    const drag=Math.exp(-1.9*dt),fine=Math.exp(-4.2*dt);
     let active=0;
     for(const p of pool){
       if(clear)p.age=1;
-      if(p.age>.57||p.rise<=0)continue;
+      const life=p.fine?.92:.57;
+      if(p.age>life||p.rise<=0)continue;
       p.age+=dt;
-      p.vx*=drag;p.vz*=drag;p.slope*=drag;
-      p.vy=p.vy*drag-9.81*dt;
+      if(p.fine){
+        p.vx=p.vx*fine+windX*(1-fine);
+        p.vz=p.vz*fine+windZ*(1-fine);
+        p.slope=p.slope*fine+p.wind*(1-fine);
+        p.vy=p.vy*fine-.54*(1-fine);
+      }else{
+        p.vx*=drag;p.vz*=drag;p.slope*=drag;
+        p.vy=p.vy*drag-9.81*dt;
+      }
       p.x+=p.vx*dt;p.z+=p.vz*dt;
       p.y+=p.slope*dt;p.rise+=p.vy*dt;
       if(p.rise<=0)continue;
       flakes.setXYZ(active,p.x,p.y+p.rise,p.z);
-      grains.setXYZ(active,p.size,Math.max(0,1-p.age/.57),p.age*(p.size<0?15:39)+p.size*500);
+      grains.setXYZ(active,p.size,Math.max(0,1-p.age/life),p.age*(p.size<0?15:39)+p.size*500);
       motion.setXYZ(active,p.vx,p.slope+p.vy,p.vz);
       active++;
     }
@@ -555,10 +590,12 @@ function crystals(scene,evening,local,sunlit){
 }
 
 export function snowSpray(scene,sun,evening,small,sunlit={value:1},wear){
-  const mist=plumes(scene,sun.clone().normalize(),evening,small?100:208,sunlit,wear);
+  const focus=new T.Vector3();
+  const mist=plumes(scene,sun.clone().normalize(),evening,small?100:208,sunlit,wear,focus);
   const chips=crystals(scene,evening,small?360:800,sunlit);
   let puffs=0,sheets=0,flakes=0,airborne=0,crashed=false,time=0;
   const spray=(run,y,dt)=>{
+    focus.set(run.x,y+(run.air||0)+.78,run.free?run.z:-run.s);
     const clear=run.rewinding||run.time<time;
     time=run.time;
     if(clear){
