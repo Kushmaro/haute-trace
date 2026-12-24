@@ -1,12 +1,25 @@
 import * as T from './vendor/three.module.js';
 import { kit } from './kit.js';
+import { snowAt } from './snow-conditions.js';
+
+export const TRACK={segments:1600,step:.7,gap:3};
+export function tracks(scene,driftAt=()=>0,snowTopAt,sun=new T.Vector3(-64,42,-32),wear){
+  // Share one extra draw across the whole crowd. A busy slope should
+  // never shorten the player's own trail or change their rewind history.
+  const player=trackBuffer(scene,driftAt,snowTopAt,sun,wear,false);
+  let crowd;
+  return (run,spray)=>{
+    player(run);
+    if(run.riders?.length)crowd??=trackBuffer(scene,driftAt,snowTopAt,sun,wear,true);
+    crowd?.(run,spray);
+  };
+}
 
 // Each cut has a compressed floor, two raised shoulders and feathered edges.
 // Keep the floors first in the buffer, followed by both banks of every cut.
 // Oldest cuts make way for new ones without reallocating the geometry.
-export const TRACK={segments:1600,step:.7,gap:3};
-export function tracks(scene,driftAt=()=>0,snowTopAt,sun=new T.Vector3(-64,42,-32)){
-  const {segments}=TRACK, banks=segments*8;
+function trackBuffer(scene,driftAt,snowTopAt,sun,wear,crowd){
+  const segments=crowd?2048:TRACK.segments, banks=segments*8;
   const positions=new Float32Array(segments*24*3), profile=new Float32Array(positions.length);
   const index=new Uint16Array(segments*2*30);
   for(let q=0,i=0;q<segments*2;q++){
@@ -49,10 +62,13 @@ export function tracks(scene,driftAt=()=>0,snowTopAt,sun=new T.Vector3(-64,42,-3
       void main(){
         // Break up the outer crust into small clumps fixed in the snow.
         vec2 p=ground*29.;
-        float grain=fract(52.982*fract(dot(floor(p),vec2(.06711,.005837))))-.5;
+        // A ski groove is only a few pixels wide beyond the next turn.
+        // Average the fine corrugations there to avoid sparkling outlines.
+        float detail=1.-smoothstep(.06,.68,fwidth(cut.x));
+        float grain=(fract(52.982*fract(dot(floor(p),vec2(.06711,.005837))))-.5)*detail;
         float a=abs(cut.x)+grain*.23*smoothstep(.55,1.4,abs(cut.x));
         float comb=cos(28.*a+sin(11.*a))*.047+cos(57.*a)*.032;
-        float packed=.24+.76*smoothstep(.64,.99,a)+comb;
+        float packed=.30+.70*smoothstep(.64,.99,a)+comb*detail;
         float trough=packed*(1.-smoothstep(.97,1.4,a));
         float glint=smoothstep(1.23,1.51,a)*(1.-smoothstep(1.51,1.83,a));
         float flank=sign(cut.x)*cut.z*(smoothstep(1.04,1.87,a)*2.-1.);
@@ -66,10 +82,22 @@ export function tracks(scene,driftAt=()=>0,snowTopAt,sun=new T.Vector3(-64,42,-3
   mesh.renderOrder=1;
   scene.add(mesh);
   const light=sun.clone().normalize(), when=new Float64Array(segments);
-  let last=null, next=0;
-  return run=>{
-    const {x,z,course:c}=run;
-    contact.set(x,z);
+  let last=null,riders=new WeakMap(),next=0,time=0,session;
+  return (run,spray)=>{
+    contact.set(run.x,run.z);
+    const {position,profile}=geo.attributes;
+    position.clearUpdateRanges();
+    profile.clearUpdateRanges();
+    // Changing the weather also changes the height of every drift.
+    // Old cuts would hang above the new surface or sink out of sight.
+    if(session!==run.snowSession){
+      session=run.snowSession;
+      geo.setDrawRange(0,0);
+      when.fill(0);
+      next=0;
+      last=null;
+      if(crowd)riders=new WeakMap();
+    }
     let erased=0;
     while(when[(next+segments-1)%segments]>run.time){
       next=(next+segments-1)%segments;
@@ -79,35 +107,69 @@ export function tracks(scene,driftAt=()=>0,snowTopAt,sun=new T.Vector3(-64,42,-3
       erased++;
     }
     if(erased){
-      const pos=geo.attributes.position;
-      pos.clearUpdateRanges();
+      if(!when[(next+segments-1)%segments]){
+        next=0;
+        geo.setDrawRange(0,0);
+      }
       // Rewind typically removes just one or two pairs of grooves. Keep
       // both uploads local, splitting the ranges at the end of the ring.
       const eraseRange=(start,count)=>{
-        pos.addUpdateRange(start*24,count*24);
-        pos.addUpdateRange(banks*3+start*48,count*48);
+        position.addUpdateRange(start*24,count*24);
+        position.addUpdateRange(banks*3+start*48,count*48);
       };
       eraseRange(next,Math.min(erased,segments-next));
       if(next+erased>segments)eraseRange(0,next+erased-segments);
-      pos.needsUpdate=true;
-      last=null;
     }
-    if(run.rewinding||run.air||run.ride||run.rail||run.speed<1.5||run.crash){last=null;return;}
-    if(!last){last={x,z};return;}
+    if(time>run.time||run.rewinding){
+      last=null;
+      if(crowd)riders=new WeakMap();
+    }
+    time=run.time??0;
+    if(!run.rewinding){
+      if(crowd){
+        // Traffic is sorted and respawned dynamically. Key on the actual
+        // rider, never their index, to keep separate lines across a merge.
+        for(const rider of run.riders){
+          const d2=(rider.x-run.x)**2+(rider.z-run.z)**2;
+          if(d2>88**2||rider.speed<1.5||rider.crash||rider.stopped)riders.delete(rider);
+          else riders.set(rider,cut(run,rider,riders.get(rider),d2<42**2?spray:null));
+        }
+      }else last=run.air||run.ride||run.rail||run.speed<1.5||run.crash?null:cut(run,run,last);
+    }
+    if(position.updateRanges.length)position.needsUpdate=true;
+    if(profile.updateRanges.length)profile.needsUpdate=true;
+  };
+  function cut(state,rider,last,spray){
+    const {course:c}=state;
+    const {x,z,board}=rider;
+    if(!last)return {x,z};
     const d=Math.hypot(x-last.x,z-last.z);
-    if(d<TRACK.step)return;
-    if(d>TRACK.gap){last={x,z};return;}
+    if(d<TRACK.step)return last;
+    if(d>TRACK.gap)return {x,z};
     const nx=-(z-last.z)/d, nz=(x-last.x)/d;
     const lightAcross=nx*light.x+nz*light.z;
+    let run=state;
+    if(crowd){
+      // Body orientation anticipates the bend. Its angle to the actual
+      // travel vector indicates how far the tails slide out of the turn.
+      const {speed,yaw,turn}=rider, piste=rider.path.piste;
+      const slip=T.MathUtils.clamp(nx*Math.sin(yaw)-nz*Math.cos(yaw),-.34,.34);
+      run={course:c,x,z,board,piste,speed,yaw,turn,edge:turn,slip,heading:Math.atan2(nz,nx),
+        free:true,powder:piste.surface==='backcountry',snowSession:state.snowSession,
+        carving:Math.abs(slip)<.07&&Math.abs(turn)>.15};
+      run.snow=snowAt(run);
+    }
     const loose=run.powder?.7+.3*(run.snow?.loose||0):.55*(run.snow?.loose||0);
     const firm=run.snow?.firm||0, slip=run.slip||0;
     const skid=Math.min(1,Math.abs(slip)*2.7+Math.abs(run.butterSpin||0)*4);
     const load=Math.min(1,Math.abs(run.edge||0)+skid+(run.landing||0)*.62);
     const outside=-Math.sign(Math.abs(slip)>.045?slip:run.edge||0);
-    const half=run.board?(.14+.13*loose)*(run.carving?.48:1)+.32*skid:.044+.041*loose+.03*skid;
+    const deep=run.powder?loose:0;
+    const half=board?(.14+.13*loose)*(run.carving?.48+.3*deep:1)+.32*skid:.044+.041*loose+.03*skid;
     const base=snowTopAt&&!run.piste?.park&&!run.piste?.features?snowTopAt:
       (u,v)=>(c.surface||c.ground)(u,v)+driftAt(u,v);
-    const join=last.board===run.board&&last.slot!==undefined;
+    const join=last.board===run.board&&last.slot!==undefined&&when[last.slot]===last.time;
+    const lipWidth=(.033+.042*load+.094*loose+.088*deep)*(board?1:.51);
     for(let l=0;l<2;l++){
       const q=next*2+l, floor=q*4, lip=banks+q*8;
       if(l&&run.board){
@@ -130,32 +192,39 @@ export function tracks(scene,driftAt=()=>0,snowTopAt,sun=new T.Vector3(-64,42,-3
         for(let side=0;side<2;side++){
           const sign=side?1:-1;
           const pressure=1+sign*outside*load*.6;
-          const density=Math.min(1,.43+.28*load+.28*loose-.23*firm)*Math.sqrt(pressure);
-          const rough=.92+.18*Math.sin(point.x*15.3-point.z*8.2+sign);
-          const rise=(.007+.012*load+.063*loose)*(1-.59*firm)*pressure*rough;
-          const width=(.033+.042*load+.094*loose)*pressure*rough*(run.board?1:.51);
+          const density=Math.min(1,.43+.28*load+.28*loose-.23*firm)*Math.sqrt(pressure)*(crowd?.89:1);
+          // Powder breaks in blocks along the loaded rail. The two
+          // inside ridges between the skis only have half a gap each.
+          const inner=!board&&side!==l;
+          const rough=.95+(.16+.18*deep)*Math.sin(point.x*15.3-point.z*8.2+sign);
+          const rise=(.007+.012*load+.063*loose+.051*deep)*(1-.59*firm)*pressure*rough*(inner?.45:1);
+          const width=Math.min(lipWidth*pressure*rough,inner?.13-half:Infinity);
           const mark=(i,delta,height,across)=>{
             const offset=off+sign*(half+delta),u=point.x+nx*offset,v=point.z+nz*offset;
             positions.set([u,base(u,v)+height,v],i*3);
             profile.set([sign*across,density,lightAcross],i*3);
           };
           mark(floor+end*2+side,0,.03,1);
-          mark(lip+end*4+side*2,width*.42,.03+rise,1.5);
+          mark(lip+end*4+side*2,width*(.42-.14*deep),.03+rise,1.5);
           mark(lip+end*4+side*2+1,width,.008,2);
         }
       }
     }
+    wear?.stamp((last.x+x)*.5,(last.z+z)*.5,Math.max(.25,half+(board?0:.13)+lipWidth),load,time);
+    if(spray){
+      if(run.powder)run.altitude=(c.surface||c.ground)(x,z);
+      spray(run,base(x,z));
+    }
     for(const attr of Object.values(geo.attributes)){
-      attr.clearUpdateRanges();
       attr.addUpdateRange(next*24,24);
       attr.addUpdateRange(banks*3+next*48,48);
-      attr.needsUpdate=true;
     }
     geo.setDrawRange(0,Math.max(geo.drawRange.count,(next+1)*60));
-    last={x,z,board:run.board,slot:next};
-    when[next]=run.time;
+    const end={x,z,board,slot:next,time};
+    when[next]=time;
     next=(next+1)%segments;
-  };
+    return end;
+  }
 }
 
 // A skid drives a dense sheet of snow across the board. The loose wake
@@ -180,7 +249,7 @@ function wake(run,y){
 // Instanced sheets stay rooted at the loaded edge in world space, even
 // when viewed from the side. The finer suspended snow rolls into billows.
 // Quads avoid the GPU point-size ceiling on close, high-resolution views.
-function plumes(scene,light,evening,count){
+function plumes(scene,light,evening,count,sunlit){
   const geo=new T.InstancedBufferGeometry().copy(new T.PlaneGeometry(1,1));
   const attr=name=>{
     const a=new T.InstancedBufferAttribute(new Float32Array(count*4),4).setUsage(T.DynamicDrawUsage);
@@ -191,7 +260,7 @@ function plumes(scene,light,evening,count){
   const material=new T.ShaderMaterial({
     transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
     defines:kit.ready?{FLIPBOOK:1}:{},
-    uniforms:{sun:{value:light},fan:{value:kit.maps.spray_fan},fanAlpha:{value:kit.maps.spray_fan_alpha},
+    uniforms:{sunlit,sun:{value:light},fan:{value:kit.maps.spray_fan},fanAlpha:{value:kit.maps.spray_fan_alpha},
       puff:{value:kit.maps.spray_puff},puffAlpha:{value:kit.maps.spray_puff_alpha},
       tint:{value:new T.Color().setRGB(...(evening?[1.24,.84,.59]:[1.16,1.15,1.12]))}},
     vertexShader:`
@@ -224,6 +293,7 @@ function plumes(scene,light,evening,count){
       varying vec2 coord;
       varying float frame,fade,clearance,shimmer;
       uniform vec3 tint;
+      uniform float sunlit;
       #ifdef FLIPBOOK
       uniform sampler2D fan,fanAlpha,puff,puffAlpha;
       vec4 sampleFrame(float f){
@@ -246,8 +316,9 @@ function plumes(scene,light,evening,count){
         opacity*=pow(max(0.,1.-dot(p,p)),2.);
         #endif
         // Cold, dense undersides and forward-scattered light at the rim.
-        float lit=brightness*(1.-.62*smoothstep(.31,.96,coord.y));
-        vec3 snow=mix(vec3(.19,.34,.57),tint,lit)+shimmer*tint*.33;
+        float lit=brightness*(1.-.62*smoothstep(.25,.96,coord.y))*(1.-.24*opacity);
+        vec3 snow=mix(vec3(.19,.34,.57),tint,lit)+sunlit*shimmer*tint*.29;
+        snow*=mix(vec3(.39,.55,.80),vec3(1.),sunlit);
         gl_FragColor=vec4(snow,opacity);
         #include <colorspace_fragment>
       }`
@@ -257,11 +328,14 @@ function plumes(scene,light,evening,count){
   mesh.renderOrder=2;
   scene.add(mesh);
   const pool=Array.from({length:count},()=>({age:1,life:0}));
-  let next=0;
-  function emit(run,w,fan,impact){
-    const p=pool[next];
-    next=(next+1)%count;
-    const side=(!impact&&w.side)||((next&1)?1:-1);
+  // Two cursors in one batch keep a busy piste from cutting short the
+  // player's spray. Draw the other riders' sheets behind the local wake.
+  const half=count/2;
+  let next=0,traffic=0;
+  function emit(run,w,fan,impact,opacity=1,other=false){
+    const index=other?traffic++%half:half+next++%half;
+    const p=pool[index];
+    const side=(!impact&&w.side)||((index&1)?-1:1);
     const power=impact||w.force;
     const back=.25+Math.random()*.42;
     const offset=side*((run.board?.12:.17)+(fan?0:Math.random()*(impact?.63:.26)));
@@ -277,7 +351,7 @@ function plumes(scene,light,evening,count){
     p.vz=p.v*out+w.fz*forward;
     p.vy=fan?.2:(.7+Math.random())*(.45+power*1.72);
     p.size=(.56+power*1.69+w.cloud*.44)*(.8+Math.random()*.4);
-    p.density=fan?.73+w.edge*.14:impact?.58:.32+w.cloud*.21;
+    p.density=(fan?.73+w.edge*.14:impact?.58:.32+w.cloud*.21)*opacity;
     p.life=fan?.31+Math.random()*.13:.56+Math.random()*.43+w.cloud*.36;
     p.curl=(.08+Math.random()*.34)*side;
     p.age=0;
@@ -287,7 +361,7 @@ function plumes(scene,light,evening,count){
     const drag=Math.exp(-2.2*dt);
     let active=0;
     for(let i=0;i<count;i++){
-      const p=pool[(next+i)%count];
+      const p=pool[i<half?(traffic+i)%half:half+(next+i)%half];
       if(clear)p.life=0;
       if(p.age>=p.life)continue;
       p.age+=dt;
@@ -316,35 +390,46 @@ function plumes(scene,light,evening,count){
 
 // The larger fragments fly on ballistic arcs. Retire them at the tangent
 // plane of the slope and vary their glint as the crystals tumble.
-function crystals(scene,evening,count){
+function crystals(scene,evening,local,sunlit){
+  const count=local+local/4;
   const geo=new T.BufferGeometry();
   const flakes=new T.BufferAttribute(new Float32Array(count*3),3).setUsage(T.DynamicDrawUsage);
   const grains=new T.BufferAttribute(new Float32Array(count*3),3).setUsage(T.DynamicDrawUsage);
   geo.setAttribute('position',flakes);
   geo.setAttribute('grain',grains);
   const material=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{
-    height:{value:1},tint:{value:evening?new T.Color(0xffc692):new T.Color(0xfffaf0)}
+    sunlit,height:{value:1},tint:{value:evening?new T.Color(0xffc692):new T.Color(0xfffaf0)}
   },
     vertexShader:`
       attribute vec3 grain;
       uniform float height;
-      varying float opacity,glint;
+      varying float opacity,glint,clump,angle;
       void main(){
         vec4 mv=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*mv;
-        float px=grain.x*.5*height*projectionMatrix[1][1]/max(.1,-mv.z);
+        float px=abs(grain.x)*.5*height*projectionMatrix[1][1]/max(.1,-mv.z);
         opacity=grain.y*smoothstep(.55,1.9,-mv.z)*min(1.,px);
-        glint=pow(.5+.5*cos(grain.z),14.);
-        gl_PointSize=clamp(px+glint*2.,1.,9.);
+        clump=step(grain.x,0.);
+        angle=grain.z;
+        glint=pow(.5+.5*cos(angle),14.)*(1.-.86*clump);
+        gl_PointSize=clamp(px+glint*2.,1.,9.+9.*clump);
       }`,
     fragmentShader:`
       uniform vec3 tint;
-      varying float opacity,glint;
+      uniform float sunlit;
+      varying float opacity,glint,clump,angle;
       void main(){
         vec2 p=gl_PointCoord*2.-1.;
-        float a=1.-smoothstep(.15,1.,dot(p,p));
+        float radius=dot(p,p);
+        if(clump>.5){
+          float s=sin(angle),c=cos(angle);
+          vec2 q=mat2(c,s,-s,c)*p;
+          radius+=.42*q.x*q.x+.15*sin(q.y*8.)+.16*cos(q.x*13.+q.y*5.);
+        }
+        float a=1.-smoothstep(.15+.40*clump,1.,radius);
         vec3 snow=mix(1.16*tint,vec3(.23,.41,.69),smoothstep(-.13,.53,p.y));
-        gl_FragColor=vec4(snow+glint*1.25*tint,opacity*a);
+        snow*=mix(vec3(.39,.55,.80),vec3(1.),sunlit);
+        gl_FragColor=vec4(snow+sunlit*glint*1.25*tint,opacity*a);
         #include <colorspace_fragment>
       }`
   });
@@ -354,12 +439,12 @@ function crystals(scene,evening,count){
   points.renderOrder=3;
   scene.add(points);
   const pool=Array.from({length:count},()=>({age:1}));
-  let next=0;
-  function emit(run,w,impact){
-    const p=pool[next];
-    next=(next+1)%count;
+  let next=0,traffic=0;
+  function emit(run,w,impact,other=false){
+    const index=other?local+traffic++%(count-local):next++%local;
+    const p=pool[index];
     const power=impact||w.force;
-    const side=(!impact&&w.side)||((next&1)?1:-1);
+    const side=(!impact&&w.side)||((index&1)?-1:1);
     const offset=side*((run.board?.09:.17)+Math.random()*.06);
     const back=.22+Math.random()*.52;
     p.x=w.x+offset*w.v-back*w.u;
@@ -373,6 +458,13 @@ function crystals(scene,evening,count){
     p.vy=(.25+Math.random()*.75)*(.55+power*4.55);
     p.rise=.055;
     p.size=.007+.029*Math.random()**3;
+    // Larger fragments of packed snow tumble in a short arc under the
+    // fine crystals. Encode the two profiles in one point batch.
+    if(w.cloud>.22&&p.size>.028){
+      p.size=-(.033+3.4*(p.size-.028));
+      p.vy*=.48;
+      p.vx*=.68;p.vz*=.68;p.slope*=.68;
+    }
     p.age=0;
   }
   function advance(dt,clear){
@@ -388,7 +480,7 @@ function crystals(scene,evening,count){
       p.y+=p.slope*dt;p.rise+=p.vy*dt;
       if(p.rise<=0)continue;
       flakes.setXYZ(active,p.x,p.y+p.rise,p.z);
-      grains.setXYZ(active,p.size,Math.max(0,1-p.age/.57),p.age*39+p.size*500);
+      grains.setXYZ(active,p.size,Math.max(0,1-p.age/.57),p.age*(p.size<0?15:39)+p.size*500);
       active++;
     }
     points.visible=!!active;
@@ -398,11 +490,11 @@ function crystals(scene,evening,count){
   return {emit,advance};
 }
 
-export function snowSpray(scene,sun,evening,small){
-  const mist=plumes(scene,sun.clone().normalize(),evening,small?68:128);
-  const chips=crystals(scene,evening,small?360:800);
+export function snowSpray(scene,sun,evening,small,sunlit={value:1}){
+  const mist=plumes(scene,sun.clone().normalize(),evening,small?100:208,sunlit);
+  const chips=crystals(scene,evening,small?360:800,sunlit);
   let puffs=0,sheets=0,flakes=0,airborne=0,crashed=false,time=0;
-  return (run,y,dt)=>{
+  const spray=(run,y,dt)=>{
     const clear=run.rewinding||run.time<time;
     time=run.time;
     if(clear){
@@ -430,4 +522,17 @@ export function snowSpray(scene,sun,evening,small){
     mist.advance(dt,clear);
     chips.advance(dt,clear);
   };
+  // Emit on each new length of cut. Slower traffic leaves a fine veil
+  // while a quick, loaded turn drives a sheet off the outside edge.
+  spray.crossing=(rider,y)=>{
+    const w=wake(rider,y);
+    // Even on a flat base the tails shed a few crystals as speed builds.
+    const wakeStrength=Math.max(w.force,.13*Math.min(1,rider.speed/11)*(1-rider.snow.firm));
+    if(wakeStrength<.065)return;
+    const fan=kit.ready&&w.edge>.21;
+    mist.emit(rider,w,fan,0,Math.min(.83,wakeStrength*1.65),true);
+    if(fan&&w.force>.42&&!small)mist.emit(rider,w,false,0,.68,true);
+    for(let i=0;i<wakeStrength*(small?4:9);i++)chips.emit(rider,w,0,true);
+  };
+  return spray;
 }
