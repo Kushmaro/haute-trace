@@ -44,6 +44,15 @@ test('powder uniforms preserve a custom outfit and leave shared materials untouc
   assert.equal(shader.uniforms.sunlit,local.sunlit);
   assert.equal(shader.uniforms.tint.value,7);
   assert.notEqual(m.customProgramCacheKey(),base.customProgramCacheKey());
+  const sky={skySun:{},sundown:{}},range={dem:{},ref:{}};
+  const glass=coatedMaterial(base,{...local,noise:{userData:{sky,range}}});
+  const reflected={...ShaderLib.standard,uniforms:{}};
+  glass.onBeforeCompile(reflected);
+  assert.notEqual(m.customProgramCacheKey(),glass.customProgramCacheKey());
+  assert.equal(reflected.uniforms.dem,range.dem);
+  assert.equal(reflected.uniforms.skySun,sky.skySun);
+  assert.equal(shader.uniforms.dem,undefined);
+  glass.dispose();
   assert.ok(base.userData.kit&&!m.userData.kit&&m.userData.shared);
   base.dispose();m.dispose();
 });

@@ -1,3 +1,4 @@
+import { glassView } from './horizon.js';
 import { MathUtils } from './vendor/three.module.js';
 
 // Loose snow catches along cuffs and binding straps. Impacts, air and
@@ -20,9 +21,14 @@ export function snowPickup(run,dt){
 export function coatedMaterial(source,weather){
   const material=source.clone();
   material.userData={shared:true};
-  material.customProgramCacheKey=()=>source.customProgramCacheKey()+'-powder';
+  material.customProgramCacheKey=()=>source.customProgramCacheKey()+
+    (weather.noise?.userData.range?'-powder-glass':'-powder');
   material.onBeforeCompile=(shader,renderer)=>{
     source.onBeforeCompile(shader,renderer);
+    if(weather.noise){
+      Object.assign(shader.uniforms,weather.noise.userData.sky);
+      glassView(shader,weather.noise);
+    }
     shader.uniforms.coating=weather.coating;
     shader.uniforms.sunlit=weather.sunlit;
     shader.uniforms.snowGrain={value:weather.noise};
@@ -36,7 +42,8 @@ export function coatedMaterial(source,weather){
         #define SHADOWMAP_TYPE_PCF_SOFT
       #endif
       varying vec4 cloth;
-      uniform float coating,sunlit;
+      uniform float coating,sunlit,sundown;
+      uniform vec3 skySun;
       uniform sampler2D snowGrain;
     `+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
       vec2 thread=vec2(cloth.x+.51*cloth.z,cloth.y+.71*cloth.z-.23*cloth.x);
@@ -62,6 +69,32 @@ export function coatedMaterial(source,weather){
       vec3 bounce=vec3(.091,.134,.192)*(.55+.45*sunlit)*(1.-.7*upNormal.y);
       outgoingLight-=(reflectedLight.directDiffuse+reflectedLight.directSpecular)*(1.-sunlit);
       outgoingLight+=bounce*(diffuseColor.rgb+.055);
+      // The soft shell catches skylight along the ridges of the cloth.
+      // Let the roughness atlas distinguish it from buckles and plastics.
+      vec3 eyeRay=normalize(vViewPosition);
+      float rim=pow(1.-clamp(dot(eyeRay,normal),0.,1.),3.);
+      float fibre=smoothstep(.46,.72,roughnessFactor)*(1.-metalnessFactor)*(1.-dust);
+      float upper=smoothstep(-.35,.86,upNormal.y);
+      vec3 sky=mix(vec3(.26,.55,.92),vec3(.31,.36,.78),sundown);
+      vec3 snowLight=mix(vec3(.81,.88,.99),vec3(1.,.61,.39),sundown);
+      vec3 surround=mix(snowLight,sky,upper);
+      outgoingLight*=1.-fibre*(.10-.12*upper);
+      outgoingLight+=rim*surround*(.029+fibre*.106)*(.54+.46*sunlit);
+      #if NUM_DIR_LIGHTS > 0
+        float glancing=pow(max(0.,dot(-eyeRay,directionalLights[0].direction)),2.);
+        vec3 sunset=directionalLights[0].color*sunlit;
+        float warmth=smoothstep(-.21,.36,dot(normal,directionalLights[0].direction));
+        outgoingLight+=rim*sunset*glancing*(.022+.109*fibre)*warmth;
+      #endif
+      #ifdef REFLECT_RANGE
+        // Mirror the same ridges as the chalet windows in the copper lens.
+        if(roughnessFactor<.26 && metalnessFactor>.24){
+          vec3 point=cameraPosition-vViewPosition*mat3(viewMatrix);
+          vec3 reflected=reflect(-eyeRay,normal)*mat3(viewMatrix);
+          vec3 slope=mountainReflection(point,reflected,skySun,sundown);
+          outgoingLight+=slope*(.31+diffuseColor.rgb)*.64;
+        }
+      #endif
       #include <opaque_fragment>
       // Tag the wearer for speedPass. Fixed-point targets clamp to opaque.
       gl_FragColor.a=2.;`);
