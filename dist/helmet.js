@@ -66,10 +66,10 @@ export function poseArms(group,run,eye,lean,aspect,reduced,rig){
   const narrow=clamp((1.1-aspect)/.65,0,1);
   group.position.set(eye.x,eye.y,eye.z);
   group.rotation.set(eye.seated?0:eye.pitch,-eye.yaw,-lean,'YXZ');
-  group.chest.visible=!eye.seated;
-  const offset=(board?.281:.265)+.035*tuck;
+  const offset=eye.seated?.212:(board?.281:.265)+.035*tuck;
   group.chest.rotation.x=-eye.pitch;
   group.chest.position.set(0,offset*sin(eye.pitch),offset*Math.cos(eye.pitch));
+  group.chest.updateMatrix();
   for(let i=0;i<2;i++){
     const arm=group.children[i],s=i?1:-1;
     if(eye.seated){

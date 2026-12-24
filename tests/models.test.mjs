@@ -89,16 +89,20 @@ for(const board of [false,true])test((board?'Board':'Skis')+' · helmet grips st
   const look=outfit(board),rider=createRider(board,look.jacket,look);
   const arms=forearms(board);
   jacketSleeves(arms,look.jacket);
+  const bind=createRider(false,0,{simple:true}).rig.limbs;
+  const {chest}=arms;
+  const at=(p,name)=>p.clone().applyMatrix4(chest.skeleton.getBoneByName(name).matrixWorld).applyMatrix4(chest.matrix);
   const run={board,edge:.82,speed:14,air:0,time:.2,stance:0,tuck:.6,grind:0,chargePose:0,landing:.4,brake:false};
   for(const aspect of [.46,1.65]){
     poseArms(arms,run,{x:2,y:2001,z:5,pitch:-.5,yaw:1.6},.12,aspect,false);
     arms.updateMatrixWorld();
     arms.traverse(o=>assert.ok(o.matrixWorld.elements.every(Number.isFinite)));
     for(let i=0;i<2;i++){
-      const grip=arms.children[i],fore=arms.children[2+i*2],upper=arms.children[3+i*2];
+      const grip=arms.children[i],s=i?'R':'L',elbow=bind[i].sleeve.position;
+      const cuff=bind[i].glove.position.clone().addScaledVector(grip.wrist,.135);
       assert.ok(grip.children[0].geometry.index.count>300);
-      assert.ok(Math.abs(grip.position.distanceTo(fore.position)-.135)<1e-6);
-      assert.ok(fore.localToWorld(new Vector3(0,1,0)).distanceTo(upper.getWorldPosition(new Vector3()))<1e-6);
+      assert.ok(Math.abs(grip.position.distanceTo(at(cuff,'fore'+s))-.135)<1e-6);
+      assert.ok(at(elbow,'fore'+s).distanceTo(at(elbow,'arm'+s))<1e-6);
     }
   }
   poseArms(arms,run,{x:2,y:2001,z:5,pitch:-.19,yaw:1.6,seated:true},0,1.65,false);

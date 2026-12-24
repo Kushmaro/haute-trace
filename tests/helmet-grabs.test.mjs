@@ -50,25 +50,20 @@ const onScreen=(arm,camera)=>{
   assert.ok(Math.max(Math.abs(p.x),Math.abs(p.y),Math.abs(p.z))<1,JSON.stringify(p));
 };
 
-test('the first-person sleeve keeps the sculpted cuff and jacket UVs for both sports',()=>{
+test('the helmet shell shares the Blender cuffs, untinted inserts and harness in both sports',()=>{
   for(const board of [false,true]){
     const {arms,frame}=setup(board);
     frame({grabDir:'up',grip:1,air:1.2});
-    for(const i of [2,4]){
-      const {geometry,material}=arms.children[i];
-      const {position:p,normal,uv}=geometry.attributes;
-      assert.equal(material.color.getHex(),0x33ccee);
-      assert.ok(p.count>600&&uv.count===p.count&&normal.count===p.count);
-      assert.ok(uv.array.every(v=>Number.isFinite(v)&&v>=0&&v<=1));
-      let cuff=false,elbow=false;
-      for(let j=0;j<p.count;j++){
-        const radius=Math.hypot(p.getX(j),p.getZ(j));
-        assert.ok(radius<.12);
-        if(p.getY(j)<.04&&radius>.05)cuff=true;
-        if(p.getY(j)>.9&&radius>.04)elbow=true;
-      }
-      assert.ok(cuff&&elbow);
-    }
+    const {geometry:g,material,skeleton}=arms.chest;
+    const source=kit.meshes[board?'rider_board':'rider_ski'].geometry;
+    assert.equal(material[0].color.getHex(),0x33ccee);
+    assert.equal(material[1],arms.children[0].children[0].material);
+    for(const k of ['position','normal','uv','skinWeight'])assert.equal(g.attributes[k],source.attributes[k]);
+    assert.equal(g.groups[0].count,source.groups[0].count);
+    const [shell,details]=g.groups.map(({start,count})=>new Set(Array.from(
+      g.index.array.subarray(start,start+count),v=>skeleton.bones[g.attributes.skinIndex.getX(v)].name)));
+    for(const s of ['L','R'])assert.ok(shell.has('fore'+s)&&details.has('arm'+s));
+    assert.ok(details.has('torso')&&!details.has('head')&&!details.has('shinL'));
   }
 });
 
@@ -92,19 +87,36 @@ test('helmet gloves follow all eight board holds through switch, mirror, spin an
 
 test('the reaching wrist stays connected to the helmet shoulder and releases smoothly',()=>{
   const {arms,frame}=setup();
-  const [hand,,fore,upper]=arms.children;
+  const hand=arms.children[0],bind=createRider(false,0,{simple:true}).rig;
+  const {sleeve,glove}=bind.limbs[0],cuff=glove.position.clone().addScaledVector(hand.wrist,.135);
+  bind.torso.updateMatrix();
+  const shoulder=new Vector3(-.218,.437,0).applyMatrix4(bind.torso.matrix);
+  const {chest}=arms;
+  const at=(p,name)=>p.clone().applyMatrix4(chest.skeleton.getBoneByName(name).matrixWorld).applyMatrix4(chest.matrix);
   for(const grabDir of ['up','up-left','up-right']){
     let last;
     for(let i=0;i<=60;i++){
       frame({grabDir,grip:Math.min(i,60-i)/30});
       if(last)assert.ok(last.distanceTo(hand.position)<.07,grabDir);
       last=hand.position.clone();
-      assert.ok(Math.abs(hand.position.distanceTo(fore.position)-.135)<1e-6);
-      assert.ok(fore.localToWorld(new Vector3(0,1,0)).distanceTo(world(upper))<1e-6);
-      assert.ok(arms.worldToLocal(upper.localToWorld(new Vector3(0,1,0))).z>0);
+      assert.ok(Math.abs(hand.position.distanceTo(at(cuff,'foreL'))-.135)<1e-6);
+      assert.ok(at(sleeve.position,'foreL').distanceTo(at(sleeve.position,'armL'))<1e-6);
+      assert.ok(at(shoulder,'armL').distanceTo(at(shoulder,'torso'))<1e-6);
+      assert.ok(at(shoulder,'armL').z>0);
     }
     frame({grip:0});
     assert.ok(last.distanceTo(hand.position)<1e-6);
+  }
+});
+
+test('the reaching sleeve keeps its roll through a cross-body grab on a phone',()=>{
+  const {arms,frame}=setup(),fore=arms.chest.skeleton.getBoneByName('foreL').matrixWorld;
+  let previous;
+  for(let n=0;n<=90;n++){
+    frame({grabDir:'up-left',spin:-.38,tweak:-.9,grip:n/90},.46);
+    const edge=new Vector3(0,1,1).transformDirection(fore);
+    if(previous)assert.ok(edge.angleTo(previous)<.18);
+    previous=edge;
   }
 });
 

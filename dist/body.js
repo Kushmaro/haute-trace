@@ -326,65 +326,59 @@ function limbs(kind,geometry,joints,partName){
   const key=kind+partName;
   if(firstPerson[key])return firstPerson[key];
   const {skinIndex,skinWeight,position}=geometry.attributes;
-  const keep=new Uint8Array(position.count),board=kind==='rider_board',sleeve=partName.startsWith('fore');
+  const keep=new Uint8Array(position.count),board=kind==='rider_board',jacket=partName==='jacket';
   const visible=joints.map(joint=>{
     if(partName==='legs')return /^(gear|shin|thigh)/.test(joint)||board&&joint.startsWith('pole');
-    if(sleeve)return joint===partName||joint===partName+'Fold';
+    if(jacket)return /^(torso|arm|fore|hood|hem|pack|pelvis)/.test(joint);
     return joint==='hand'+partName||(!board?joint==='pole'+partName:
       joint==='palm'+partName||joint==='digits'+partName||joint==='thumb'+partName);
   });
   for(let v=0;v<keep.length;v++){
     let weight=0;
     for(let i=4*v;i<4*v+4;i++)if(visible[skinIndex.array[i]])weight+=skinWeight.array[i];
-    keep[v]=weight>(sleeve?.16:.015);
+    keep[v]=weight>(jacket?.99:.015);
   }
-  const part=new T.BufferGeometry(), indices=[], {array}=geometry.index;
+  // The shell and hood use material zero. From the second material,
+  // keep the sewn arm inserts and harness, excluding the pants.
+  const part=new T.BufferGeometry(),{array}=geometry.index;
   Object.assign(part.attributes,geometry.attributes);
-  const g=geometry.groups[sleeve?0:1];
+  const g=geometry.groups[1],count=jacket?geometry.groups[0].count:0;
+  const indices=Array.from(array.subarray(0,count));
   for(let i=g.start;i<g.start+g.count;i+=3){
     if(keep[array[i]]&&keep[array[i+1]]&&keep[array[i+2]])indices.push(array[i],array[i+1],array[i+2]);
   }
-  part.setIndex(indices);
-  if(sleeve){
-    // Fit the sculpted folds and original fabric UVs into the helmet rig's
-    // wrist-to-elbow span. The first 13.5 cm are covered by the glove.
-    const {hand,elbow}=rest[partName.at(-1)];
-    const axis=a.subVectors(elbow,hand), length=axis.length();
-    const align=q.setFromUnitVectors(axis.normalize(),b.set(0,1,0));
-    const cloth=part.toNonIndexed();
-    cloth.deleteAttribute('skinIndex');
-    cloth.deleteAttribute('skinWeight');
-    cloth.translate(-hand.x,-hand.y,-hand.z).applyQuaternion(align);
-    cloth.translate(0,-.135,0).scale(1,1/(length-.135),1);
-    // The exported sleeve is bent around the elbow. Ease that bend out
-    // before stretching it and tuck the cut edge into the upper arm.
-    const p=cloth.attributes.position;
-    for(let i=0;i<p.count;i++){
-      const y=p.getY(i), roll=T.MathUtils.smoothstep(y,-.05,1);
-      const x=p.getX(i)-(partName==='foreL'?1:-1)*.014*roll;
-      const z=p.getZ(i)-.039*roll;
-      const r=Math.hypot(x,z);
-      const radius=.068+.024*roll+.25*(r-.06-.022*roll);
-      const cuff=T.MathUtils.smoothstep(y,-.11,.04);
-      const scale=radius*cuff*(1-T.MathUtils.smoothstep(y,.86,1.17))/Math.max(.01,r);
-      p.setXYZ(i,x*scale,Math.max(-.11,y),z*scale);
-    }
-    cloth.userData.kit=true;
-    return firstPerson[key]=cloth;
+  if(jacket){
+    part.addGroup(0,count,0);
+    part.addGroup(count,indices.length-count,1);
   }
+  part.setIndex(indices);
   part.userData.kit=true;
   return firstPerson[key]=part;
 }
 
-// The helmet rig shares the exact mitten vertices, weights and UVs.
+// One continuous skinned shell from cuff to cuff, sharing the Blender
+// fabric, wrist and harness data with the main rider.
 const localDeck=new T.Matrix4();
 export function forearms(board,weather){
   const kind=board?'rider_board':'rider_ski';
   const arms=new T.Group(),joints=riderJoints(kind,board),bones={};
-  const skeleton=board?makeSkeleton(joints,bones):null;
+  const skeleton=makeSkeleton(joints,bones);
   weightRider(kit.meshes[kind].geometry,joints,board);
   const glove=kit.materials[kind];
   const material=weather?coatedMaterial(glove,weather):glove;
+  arms.jacket=color=>{
+    const cloth=limbs(kind,kit.meshes[kind].geometry,joints,'jacket');
+    const shell=jacketMaterial(kind,color);
+    const mesh=new T.SkinnedMesh(cloth,[weather?coatedMaterial(shell,weather):shell,material]);
+    mesh.bindMode=T.DetachedBindMode;
+    mesh.bind(skeleton,identity);
+    mesh.boundingSphere=bounds;
+    mesh.receiveShadow=true;
+    // Seat the collar below the eye and anchor the pack and waist to the torso.
+    bones.torso.makeTranslation(0,-.73,0).multiply(rest.torsoInverse);
+    for(const name of ['hood','pack','hem','pelvis','thighL','thighR'])bones[name]?.copy(bones.torso);
+    return mesh;
+  };
   for(const s of sides){
     const geometry=limbs(kind,kit.meshes[kind].geometry,joints,s);
     const arm=new T.Group(),mesh=board?new T.SkinnedMesh(geometry,material):new T.Mesh(geometry,material);
@@ -400,12 +394,24 @@ export function forearms(board,weather){
         mitten(bones,s,q2.identity(),rest[s].hand,grip,state,localDeck,deck);
       };
     }
-    mesh.position.copy(rest[s].hand).negate();
-    arm.wrist=rest[s].elbow.clone().sub(rest[s].hand).normalize();
-    arm.sleeve=color=>{
-      const cloth=limbs(kind,kit.meshes[kind].geometry,joints,'fore'+s);
-      const shell=jacketMaterial(kind,color);
-      return new T.Mesh(cloth,weather?coatedMaterial(shell,weather):shell);
+    const o=rest[s],shoulder=o.shoulder.clone();
+    mesh.position.copy(o.hand).negate();
+    arm.wrist=o.elbow.clone().sub(o.hand).normalize();
+    const seam=o.hand.clone().addScaledVector(arm.wrist,.135);
+    arm.drape=(wrist,elbow,grip)=>{
+      const chest=arms.chest;
+      shoulder.copy(o.shoulder).applyMatrix4(bones.torso).applyMatrix4(chest.matrix);
+      // The wrist rolls inside its gauntlet on a hold. Carry the
+      // remaining twist up the sleeve without spinning the shoulder.
+      q.copy(arm.quaternion).multiply(q2.setFromAxisAngle(arm.wrist,-.84*o.side*grip));
+      aim(rot,q,o.elbow,o.shoulder,elbow,shoulder);
+      const high=bones['arm'+s],low=bones['fore'+s];
+      span(high,rot,o.elbow,elbow,o.shoulder,shoulder);
+      span(low,q,seam,wrist,o.elbow,elbow);
+      m.copy(chest.matrix).invert();
+      high.premultiply(m);
+      low.premultiply(m);
+      bones['fore'+s+'Fold'].copy(low);
     };
     mesh.receiveShadow=true;
     arm.add(mesh);

@@ -1,7 +1,6 @@
 import * as THREE from './vendor/three.module.js';
 import { kit } from './kit.js';
 import { createBody, setRest, hasRest, shapeDeck, deckPoint } from './body.js';
-import { smoothRiderShadows } from './snow-coat.js';
 import * as clips from './models/rider-motion.js';
 
 const navy = 0x12223c, ink = 0x071323, slate = 0x253c5b, white = 0xfffcf1;
@@ -734,42 +733,20 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
 // In close-up a folded cuff needs to overlap the glove even with the elbow
 // held wide. Join the wrist to the elbow, then run back to the shoulder.
 export function jacketSleeves(group,jacket){
-  const shell=new THREE.Color(jacket),fold=shell.clone().multiplyScalar(.69);
-  const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.83});
-  material.onBeforeCompile=smoothRiderShadows;
   const wrist=new THREE.Vector3(),elbow=new THREE.Vector3();
-  for(const [i,arm] of group.children.slice().entries()){
+  group.chest=group.jacket(jacket);
+  for(const [i,arm] of group.children.entries()){
     const side=i?1:-1,shoulder=new THREE.Vector3(.2*side,-.26,.24);
-    const fore=arm.sleeve(jacket);
-    group.add(fore);
-    const bind=new THREE.Quaternion().setFromUnitVectors(up,arm.wrist);
-    const upper=part(group,material,loft=>loft([
-      [-.10,.07,.07,shell],[0,.091,.092,shell],[.12,.094,.097,fold],
-      [.16,.101,.1,shell],[.6,.105,.106,shell],[1,.094,.097,shell]
-    ],20));
-    fore.receiveShadow=upper.receiveShadow=true;
     arm.fit=(grip=0)=>{
       wrist.copy(arm.wrist).applyQuaternion(arm.quaternion);
       // Share a long helmet reach between the upper arm and forearm.
       const reach=grip?Math.max(.37,.5*arm.position.distanceTo(shoulder)):.37;
       elbow.copy(wrist).multiplyScalar(.37+(reach-.37)*grip).add(arm.position);
       wrist.multiplyScalar(.135).add(arm.position);
-      span(fore,wrist,elbow);
-      fore.quaternion.multiplyQuaternions(arm.quaternion,bind);
-      span(upper,elbow,shoulder);
+      arm.drape(wrist,elbow,grip);
     };
   }
-  // The collar sits behind the eye, covering the waist when looking down.
-  group.chest=part(group,material,loft=>{
-    loft([[-.62,.21,.17,navy],[-.59,.219,.182,shell],[-.48,.204,.171,fold],
-      [-.46,.209,.179,shell],[-.30,.242,.19,shell],[-.27,.236,.188,fold],
-      [-.26,.227,.183,navy],[-.25,.216,.175,navy],[-.225,.17,.162,shell],
-      [-.20,.154,.15,fold],[-.19,.15,.148,ink],[-.18,.145,.143,ink]],28);
-    loft([[-.59,.012,.008,ink,0,-.18],[-.30,.012,.008,navy,0,-.19],
-      [-.25,.012,.008,ink,0,-.175],[-.22,.012,.008,slate,0,-.16],
-      [-.20,.012,.008,ink,0,-.15]],10);
-  });
-  group.chest.receiveShadow=true;
+  group.add(group.chest);
 }
 
 // Both sports were sculpted around the skier's resting stance.
