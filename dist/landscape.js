@@ -416,6 +416,8 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) 
       const surface=material===kit.materials.Buildings?buildings:house?silhouettes:slopeMaterial(material);
       const mesh=new T.InstancedMesh(geometry,surface,budgets[kind][lod]);
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      // Compile the coloured instance variant even if this LOD starts empty.
+      mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(3*mesh.count),3).setUsage(T.DynamicDrawUsage);
       mesh.frustumCulled=false;
       mesh.castShadow=mesh.receiveShadow=lod===0;
       mesh.count=0;
@@ -603,11 +605,9 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) 
         mesh.instanceMatrix.clearUpdateRanges();
         mesh.instanceMatrix.addUpdateRange(0,mesh.count*16);
         mesh.instanceMatrix.needsUpdate=true;
-        if(mesh.instanceColor){
-          mesh.instanceColor.clearUpdateRanges();
-          mesh.instanceColor.addUpdateRange(0,mesh.count*3);
-          mesh.instanceColor.needsUpdate=true;
-        }
+        mesh.instanceColor.clearUpdateRanges();
+        mesh.instanceColor.addUpdateRange(0,mesh.count*3);
+        mesh.instanceColor.needsUpdate=true;
       }
     }
   };

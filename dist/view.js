@@ -271,9 +271,15 @@ export class View {
     this.pass.compile();
     if(!await step(.55))return false;
     const textures=new Set();
+    function queue(map){
+      if(map?.isTexture && map.image && !map.isRenderTargetTexture)textures.add(map);
+    }
     scene.traverse(o=>{
-      for(const m of [o.material].flat())for(const map of Object.values(m||{}))
-        if(map?.isTexture && map.image && !map.isRenderTargetTexture)textures.add(map);
+      for(const m of [o.material].flat()){
+        for(const map of Object.values(m||{}))queue(map);
+        // Spray atlases and other shader textures live in uniforms.
+        if(m?.isShaderMaterial)for(const uniform of Object.values(m.uniforms))queue(uniform.value);
+      }
     });
     let n=0, last=performance.now();
     for(const map of textures){
