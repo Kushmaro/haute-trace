@@ -10,13 +10,13 @@ defs={
     'rock_a':(3,.34,.22,(1320,300,90),[
         (-.11,-.16,.95,.77,1.04,-.23,-.32),(.67,.0,.41,.69,.66,-.16,-.58),
         (.14,.57,.72,.43,.48,.28,-.43),(-.78,.41,.36,.36,.28,.09,.64)]),
-    'rock_b':(11,-.54,.18,(1340,310,90),[
+    'rock_b':(11,-.541,.187,(1340,310,90),[
         (-.27,-.15,.59,.78,1.18,.27,.68),(.47,-.19,.47,.63,.94,.18,-.63),
         (-.73,.18,.38,.55,.72,.33,.31),(.28,.55,.68,.44,.49,-.35,.27),
         (-.44,.68,.32,.28,.27,.23,.47),(.85,.46,.25,.35,.28,.23,-.51)]),
-    'rock_c':(21,.21,.25,(1180,290,90),[
+    'rock_c':(21,.21,.226,(1180,290,90),[
         (-.08,-.14,1.09,.7,.76,-.22,-.19),(-.56,.36,.59,.5,.5,.23,.37),
-        (.57,.56,.52,.33,.3,-.17,-.35),(-.74,-.21,.45,.57,.94,-.48,-.41),
+        (.57,.56,.52,.33,.3,-.17,-.35),(-.71,-.21,.48,.56,.967,-.47,-.425),
         (-.16,.83,.3,.2,.17,.15,.17)]),
     'crag_a':(31,.48,.145,(2640,615,130),[
         (-.43,-.11,.82,.73,1.59,.18,-.55),(.63,-.26,.78,.62,1.14,-.27,-.48),
@@ -68,11 +68,15 @@ def stone(p,seed,dip,blocks):
     bed,joint=strata(p,seed,dip)
     # Discontinuous dipping layers with intercepts cut on steep faces.
     layer=bed/.31
-    d+=.052*np.sin(np.floor(layer)*7.31+seed)+.066*sst(.14,.015,fracture(layer))
+    split=.052*np.sin(np.floor(layer)*7.31+seed)+.066*sst(.14,.015,fracture(layer))
     seam=sst(-.4,.74,np.sin(5.1*bed+seed)+.66*np.cos(7.7*joint))
-    d+=(.074+.15*seam)*sst(.14,.008,fracture(joint/.59))
-    d+=.068*sst(.10,0,fracture((z+.42*x-.22*y)/.47))
-    return d+.048*fbm(p*4.3,3,seed+5)
+    split+=(.074+.15*seam)*sst(.14,.008,fracture(joint/.59))
+    fault=z+.42*x-.22*y+.027*np.sin(8.7*bed+seed)
+    split+=(.041+.045*seam)*sst(.13,0,fracture(fault/.47))
+    # Smooth the buried plinth so the simplifier can preserve the ledges
+    # and overhangs that remain visible on the downhill side.
+    flank=sst(-.63,-.03,y+(.52 if wide else .34)*z)
+    return d+flank*(split+.048*fbm(p*4.3,3,seed+5))
 
 def high(name):
     seed,dip,depth,_,blocks=defs[name]
@@ -101,7 +105,7 @@ def high(name):
     g.copyFromArray(np.clip(field,-4*step,4*step))
     v,f=g.convertToQuads(0.)
     v=v*step+lo
-    np.savez(out('blend','hi_'+name+'.npz'),v=v,f=f,lo=lo,step=step,snow=rock-cap)
+    np.savez(out('blend','hi_'+name+'.npz'),v=v,f=f,lo=lo,step=step,snow=(rock-cap).astype('f'))
     print('ROCK',name,len(v),v.min(0),v.max(0),flush=True)
 
 if sys.argv[-1] in defs:
@@ -123,27 +127,81 @@ def paint(i,p):
     grid,lo,step=fields[name]
     bed,joint=strata(p,seed,dip)
     grit=fbm(p*24,3,seed+7)
-    stains=fbm(p*np.array([3.,1.3,3.]),3,seed+2)
-    # Broken mica, quartz-rich seams and rusty mineral staining follow the
-    # tilted bed, while fissures cut through it from the opposite direction.
-    foliation=np.column_stack([p[:,0]*3,bed*25,p[:,2]*4])
-    mineral=fbm(foliation,3,seed)
-    low=srgb(0x303844); high=srgb(0x89857e)
-    tone=sst(-.84,1.,mineral+.42*stains+.28*np.cos(np.floor(bed/.31)*3.9))
+    stains=fbm(p*[3.,1.3,3.],3,seed+2)
+    # Narrow mica plates break into short flakes. Broader quartz ribbons
+    # cross several plates, dulled by the same joints as the stone.
+    mineral=fbm(np.column_stack([p[:,0]*3,bed*23,p[:,2]*4]),3,seed)
+    grain=vnoise(p*[72,63,71],seed+32)
+    low=srgb(0x282f38);high=srgb(0x7d7e7b)
+    tone=sst(-1.,1.,.79*mineral+.53*stains+.32*np.cos(np.floor(bed/.31)*3.9))
     c=low+(high-low)*tone[:,None]
-    oxide=sst(.14,1.,stains+grit*.28)*.45
-    c+=oxide[:,None]*(srgb(0x935633)-c)
-    vein=fracture((bed+.014*grit)/.21)
-    c+=sst(.093,.008,vein)[:,None]*srgb(0x8e887e)*sst(-.6,.47,mineral)[:,None]
-    cuts=sst(.141,.018,fracture(joint/.59))+.72*sst(.147,.015,fracture(bed/.31))
-    c*=np.clip((1+.42*grit+.18*stains)*(1-.66*cuts),.12,1.58)[:,None]
-    # The snow cap is measured above the carved rock before decimation.
-    # A thin, blue contact rim ties isolated pockets to their ledges.
-    weight=sample(grid,(p-lo)/step)+.014*grit
-    cover=sst(-.003,.028,weight)
-    snow=srgb(0xf4f8fc)*(1+.025*grit+.024*stains)[:,None]
-    snow+=(srgb(0x9baec8)-snow)*sst(.057,.012,weight)[:,None]
+    oxide=sst(.27,.96,stains+grit*.28)*.34
+    c+=oxide[:,None]*(srgb(0x83573c)-c)
+    plates=fracture((bed+.008*grit)/.088)
+    vein=fracture((bed+.044*stains+.009*grit)/.29)
+    quartz=sst(.071,.006,vein)*sst(-.38,.49,mineral+.5*grit)
+    c+=quartz[:,None]*srgb(0x707a7a)
+    cuts=sst(.137,.024,fracture(joint/.59))+.71*sst(.147,.015,fracture(bed/.31))
+    tone=(1+.37*grit+.18*stains+.23*grain)*(1-.68*cuts)
+    tone*=1.-.32*sst(.18,.012,plates)*sst(-.44,.28,stains)
+    c*=np.clip(tone,.12,1.66)[:,None]
+    # The cap follows the original sculpt. Draw a narrow occluded seam
+    # just below its softer, pale blue lip.
+    weight=sample(grid,(p-lo)/step)+.009*grit+.003*grain
+    cover=sst(-.001,.023,weight)
+    c*=1.-.29*sst(-.015,.002,weight)[:,None]
+    snow=srgb(0xf4f8fc)*(1+.025*grit+.028*stains+.015*grain)[:,None]
+    snow+=(srgb(0x9baec8)-snow)*sst(.054,.011,weight)[:,None]
     return c+(snow-c)*cover[:,None],np.full(len(p),.9)
+
+def seal(o):
+    # A thin chip can collapse to a single loose triangle. Drop it
+    # before unwrapping so the seam graph follows the solid shell.
+    o.data.validate()
+    bm=bmesh.new();bm.from_mesh(o.data)
+    loose=[f for f in bm.faces if all(e.is_boundary for e in f.edges)]
+    if loose:
+        bmesh.ops.delete(bm,geom=loose,context='FACES')
+        bm.to_mesh(o.data)
+    assert all(e.is_manifold for e in bm.edges),o.name
+    bm.free()
+    return o
+
+def unwrap(obs):
+    # Cut a crown and four continuous flanks. Keep fissures together on
+    # each side rather than isolating every chip in its own patch.
+    def side(f,wide):
+        x,y,z=f.calc_center_median()
+        if max(v.co.z-(.51 if wide else .34)*v.co.y for v in f.verts)<-.31:return -3
+        x*=.52 if wide else .89
+        z=(z-.11)*(.84 if wide else 1.26)
+        if z>max(abs(x),abs(y)):return 3
+        if abs(x)>abs(y):return 1 if x>0 else -1
+        return 2 if y>0 else -2
+    roots={}
+    for o in obs:
+        bm=bmesh.new();bm.from_mesh(o.data)
+        region={f:side(f,o.name.startswith('crag')) for f in bm.faces}
+        for e in bm.edges:
+            e.seam=region[e.link_faces[0]]!=region[e.link_faces[1]]
+        roots[o]=[f.index for f,r in region.items() if r==-3]
+        bm.to_mesh(o.data);bm.free()
+    active(*obs)
+    bpy.ops.object.mode_set(mode='EDIT');bpy.ops.mesh.select_all(action='SELECT')
+    bpy.ops.uv.unwrap(method='MINIMUM_STRETCH',iterations=20,no_flip=True,margin=0.)
+    bpy.ops.uv.select_all(action='SELECT');bpy.ops.uv.average_islands_scale()
+    bpy.ops.object.mode_set(mode='OBJECT')
+    # Preserve the resolution of the upper faces nearest the board.
+    # The underside and second level need only a fraction of that area.
+    for o in obs:
+        uv=o.data.uv_layers.active.data
+        if o.name.endswith('_lod1'):
+            for l in uv:l.uv*=.38
+        for i in roots[o]:
+            for j in o.data.polygons[i].loop_indices:uv[j].uv*=.27
+    bpy.ops.object.mode_set(mode='EDIT');bpy.ops.uv.select_all(action='SELECT')
+    bpy.ops.uv.pack_islands(margin=.002,rotate=True,shape_method='CONCAVE')
+    bpy.ops.object.mode_set(mode='OBJECT')
 
 def lod(h,name,target,size):
     # Seal crevices narrower than a pixel at this viewing distance. The
@@ -153,7 +211,7 @@ def lod(h,name,target,size):
     o.data.remesh_voxel_size=size
     bpy.ops.object.voxel_remesh()
     apply(o,'SMOOTH',factor=.45,iterations=2)
-    return decimate(o,target)
+    return seal(decimate(o,target))
 
 pairs=[]; fields={}
 for name,(_,_,_,targets,_) in defs.items():
@@ -177,7 +235,7 @@ for name,(_,_,_,targets,_) in defs.items():
 for (h,l),(_,_,_,targets,_) in zip(list(pairs),defs.values()):
     pairs.append((h,lod(h,l.name+'_lod1',targets[1],.083)))
 
-bake_set('rocks',pairs,paint,2048,ex=.11,ao_dist=.56,ao_mix=.77,smooth_ao=24,angle=78,margin=.0029)
+bake_set('rocks',pairs,paint,2048,ex=.11,ao_dist=.56,ao_mix=.77,smooth_ao=24,unwrap=unwrap)
 obs=[l for h,l in pairs]
 vm=pbr('RockFar',rough=.9,vcol=True)
 for i,(h,l) in enumerate(pairs[:len(defs)]):
@@ -200,8 +258,5 @@ for i,(h,l) in enumerate(pairs[:len(defs)]):
     a.data.foreach_set('color',cc.ravel())
     me.polygons.foreach_set('use_smooth',[False]*len(me.polygons))
     obs.append(o)
-# Voxel decimation can leave coincident faces in very narrow seams.
-# Clean them in the source meshes as well as in the glTF exporter.
-for ob in obs:ob.data.validate()
 save('rocks')
 export('rocks',obs)

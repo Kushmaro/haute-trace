@@ -189,12 +189,14 @@ def vnoise(p,seed=0):
     return l(l(l(h(x,y,z),h(x+1,y,z),u),l(h(x,y+1,z),h(x+1,y+1,z),u),v),l(l(h(x,y,z+1),h(x+1,y,z+1),u),l(h(x,y+1,z+1),h(x+1,y+1,z+1),u),v),w)
 def fbm(p,o=4,seed=0): return sum(vnoise(p*2**k,seed+k)*.5**k for k in range(o))
 
-def bake_set(name,pairs,paint,R=1024,ex=.05,ao_dist=.5,angle=66,ao_mix=.6,smooth_ao=24,margin=.004):
+def bake_set(name,pairs,paint,R=1024,ex=.05,ao_dist=.5,angle=66,ao_mix=.6,smooth_ao=24,margin=.004,unwrap=None):
     """pairs: [(high, low)]. Bakes folds/cracks to a normal map and AO, paints albedo by position. Returns material."""
     sc=bpy.context.scene; L=[l for _,l in pairs]; t0=time.time()
-    active(*L); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
-    bpy.ops.uv.smart_project(angle_limit=math.radians(angle),island_margin=0,area_weight=.3); bpy.ops.uv.select_all(action='SELECT')
-    bpy.ops.uv.average_islands_scale(); bpy.ops.uv.pack_islands(margin=margin,rotate=True); bpy.ops.object.mode_set(mode='OBJECT')
+    if unwrap:unwrap(L)
+    else:
+        active(*L); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
+        bpy.ops.uv.smart_project(angle_limit=math.radians(angle),island_margin=0,area_weight=.3); bpy.ops.uv.select_all(action='SELECT')
+        bpy.ops.uv.average_islands_scale(); bpy.ops.uv.pack_islands(margin=margin,rotate=True); bpy.ops.object.mode_set(mode='OBJECT')
     ids,P=uvraster(L,R)
     mt=bpy.data.materials.new('bake'); mt.use_nodes=True; tn=mt.node_tree.nodes.new('ShaderNodeTexImage'); mt.node_tree.nodes.active=tn
     for l in L: l.data.materials.clear(); l.data.materials.append(mt)
@@ -210,7 +212,10 @@ def bake_set(name,pairs,paint,R=1024,ex=.05,ao_dist=.5,angle=66,ao_mix=.6,smooth
     for l in L:                      # one at a time: the models overlap at the origin
         l.hide_render=False; active(l); bpy.ops.object.bake(type='AO'); l.hide_render=True
     for o,h in hid.items(): o.hide_render=h
-    arr=lambda i:np.array(i.pixels[:],np.float32).reshape(R,R,4)
+    def arr(i):
+        a=np.empty((R,R,4),np.float32)
+        i.pixels.foreach_get(a.ravel())
+        return a
     n=arr(im['n'])[...,:3]*2-1; bad=(np.abs(n).sum(-1)<.1)|(ids<0)|(n[...,2]<.05); n[bad]=(0,0,1); ao=arr(im['a'])[...,0]
     col=np.full((R,R,3),.5,np.float32); ro=np.full((R,R),.85,np.float32)
     for i,l in enumerate(L):

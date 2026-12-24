@@ -81,3 +81,40 @@ test('each rock level has solid ledges, a common summit and a buried root',()=>{
     assert.ok(Math.max(...heights)-Math.min(...heights)<.18,name);
   }
 });
+
+test('the packed stone shells close over the cap and roots at every distance',()=>{
+  for(const [name,{geometry:g}] of Object.entries(scenery('rocks'))){
+    const p=g.attributes.position,edges=new Map();
+    const points=Array.from({length:p.count},(_,i)=>[p.getX(i),p.getY(i),p.getZ(i)].join(','));
+    for(let i=0;i<g.index.count;i+=3)for(let j=0;j<3;j++){
+      const a=points[g.index.getX(i+j)],b=points[g.index.getX(i+(j+1)%3)];
+      const key=a<b?a+':'+b:b+':'+a;
+      edges.set(key,(edges.get(key)||0)+1);
+    }
+    for(const n of edges.values())assert.equal(n,2,name);
+  }
+});
+
+test('exposed rock faces keep fine detail on the shared 2048-pixel atlas',()=>{
+  const models=scenery('rocks');
+  function density(g){
+    const {position:p,uv}=g.attributes;
+    const a=new Vector3(),b=new Vector3(),c=new Vector3();
+    let surface=0,texture=0;
+    for(let i=0;i<g.index.count;i+=3){
+      const x=g.index.getX(i),y=g.index.getX(i+1),z=g.index.getX(i+2);
+      const area=(uv.getX(y)-uv.getX(x))*(uv.getY(z)-uv.getY(x))
+                -(uv.getX(z)-uv.getX(x))*(uv.getY(y)-uv.getY(x));
+      assert.ok(area<0,'folded or collapsed rock UV');
+      if(p.getY(x)+p.getY(y)+p.getY(z)<-.69)continue;
+      a.fromBufferAttribute(p,x);b.fromBufferAttribute(p,y);c.fromBufferAttribute(p,z);
+      surface+=b.sub(a).cross(c.sub(a)).length();
+      texture-=area;
+    }
+    return 2048*Math.sqrt(texture/surface);
+  }
+  for(const name of ['crag_a','crag_b','rock_a','rock_b','rock_c']){
+    const near=density(models[name].geometry),mid=density(models[name+'_lod1'].geometry);
+    assert.ok(near>108&&mid>34&&near>mid*1.8,name);
+  }
+});
