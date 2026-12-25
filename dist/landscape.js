@@ -3,13 +3,18 @@ import { landscapeModels, footprintGeometry } from './scenery.js';
 import { randomSeed } from './course.js';
 import { kit, model } from './kit.js';
 import { facadeGeometry, facadeSite, villageMaterial } from './facade.js';
-import { addLandmarks, forecourt } from './landmarks.js';
-import { woodland } from './woodland.js';
+import { addLandmarks } from './landmarks.js';
+import { glade, protectedSnow, woodland } from './woodland.js';
 import { applyMountainAir } from './atmosphere.js';
 
 // Phones and tablets keep the shorter view; desktops see about a third further.
 export const phone=!!globalThis.matchMedia?.('(pointer:coarse)').matches;
 const tile=144, horizon=phone?2200:3000, local=740;
+
+function blockedEdge(test,x,z,angle,w,d){
+  const u=Math.cos(angle),v=Math.sin(angle);
+  return test(x+w*u,z-w*v)||test(x-w*u,z+w*v)||test(x+d*v,z+d*u)||test(x-d*v,z-d*u);
+}
 
 // A sparse set of tall trees, exposed ridges and villages remains visible in
 // the valley. The denser understory is only generated close to the rider.
@@ -25,10 +30,10 @@ function populate(world,i,j,distant,sun) {
     const grove=.49+.29*Math.cos(x*.033+z*.019)+.26*Math.sin(z*.049-x*.015)
       +.15*Math.sin(x*.117+z*.081);
     const cover=world.treeCover?.(x,z);
-    const below=y<(world.forest?2270:2170)+grove*114-random()*181 || cover>.08;
-    // Keep scattered trees in openings and above the edge of a mapped
-    // forest. With no survey use the procedural tree line on its own.
-    const density=cover==null?grove*(world.forest?1.12:.84):.84*cover+.20*grove;
+    const below=y<(world.forest?2270:2170)+grove*114-random()*181 || cover>.08&&y<2410;
+    // Let measured openings stay open. Only use the procedural tree line
+    // by itself when the canopy survey didn't load.
+    const density=cover==null?grove*(world.forest?1.12:.84):cover*(.84+.47*grove);
     const forest=below && random()<density;
     if(!forest && below && random()>.06) continue;
     const dx=world.ground(x+6,z)-world.ground(x-6,z);
@@ -59,35 +64,40 @@ function populate(world,i,j,distant,sun) {
       }
       points.push(point);
     }
-    function clear(w,d) {
-      const u=Math.cos(angle),v=Math.sin(angle);
-      return !world.cleared(x+w*u,z-w*v) && !world.cleared(x-w*u,z+w*v)
-        && !world.cleared(x+d*v,z+d*u) && !world.cleared(x-d*v,z-d*u);
-    }
-    if(forecourt(world,x,z))continue;
-    if(forest && slope<1.04 && !world.cleared(x,z)) {
-      const scale=(distant?1.28:.72)+random()*.94+.31*(cover||0);
-      add(random()<.54?'pine':'fir',x,y,z,scale,random()*6.28,range);
-      // A mature tree shelters one or two younger ones. Hilltop trees
-      // stand alone, with more understory on the forested valley floor.
-      if(cover==null?grove>.58:density>.44) {
-        const bearing=random()*6.28;
-        const pair=!distant&&density>.83&&cover!=null;
-        for(let n=0;n<(pair?2:1);n++){
-          const a=bearing+n*2.4;
-          const u=x+4.4*Math.cos(a),v=z+4.4*Math.sin(a);
-          if(!forecourt(world,u,v)&&!world.cleared(u,v))
-            add('fir',u,world.ground(u,v),v,scale*(n?.43:.73),a,range*(n?.56:.72));
-        }
+    if(forest && slope<1.04) {
+      // Warp the centres of family groups across the slope. Keep their
+      // radii small enough that neighbouring trunks can't coincide.
+      const a=i*tile+col*12+6,b=j*tile+row*12+6;
+      const cx=cover==null?x:a+5.5*Math.sin(b*.049)+.15*(x-a);
+      const cz=cover==null?z:b+6.5*Math.cos(a*.037)+.15*(z-b);
+      const scale=(distant?1.28:.88)+random()*.94+.31*(cover||0);
+      function plant(u,v,size,reach){
+        const kind=size<.8||random()<.48?'fir':'pine',rotation=random()*6.28;
+        if(cover!=null&&(glade(u,v)||!world.treeCover(u,v))||protectedSnow(world,u,v))return;
+        const height=world.ground(u,v);
+        if(height<2410)add(kind,u,height,v,size,rotation,reach);
+      }
+      plant(cx,cz,scale,range);
+      // In mapped woods, mix second-growth firs with the tall canopy.
+      // Only the parent needs to survive to the longest draw distances.
+      if(distant&&cover!=null)continue;
+      const count=cover==null?(grove>.58?1:0):Math.floor(3+2*cover+random());
+      const bearing=random()*6.28;
+      for(let n=0;n<count;n++){
+        const angle=bearing+(n+.24*random())*6.28/count,r=3.45+.8*random();
+        const size=n%2?.43+.39*random():.85+.69*random();
+        const reach=Math.min(range,137+100*size+random()*64);
+        plant(cx+r*Math.cos(angle),cz+r*Math.sin(angle),size,reach);
       }
     } else {
       // Strata form long broken bands on steep faces and taper into scree.
       const seam=.34*Math.sin(.056*y+.035*x)+.22*Math.cos(.029*z-.023*x);
       const exposure=.7*Math.min(slope,1.08)+seam-(below?.43:0);
-      if(exposure<.61 || world.cleared(x,z)) continue;
+      if(exposure<.61 || protectedSnow(world,x,z) || cover>0&&glade(x,z)) continue;
       if(exposure>.75 && slope>.39) {
         const size=(distant?3.7:2)+3.6*(exposure-.75)+random()*1.9;
-        if(clear(2.2*size,1.3*size)) add('crag',x,y,z,size,angle+.6*(random()-.5),range);
+        if(!blockedEdge(world.cleared,x,z,angle,2.2*size,1.3*size))
+          add('crag',x,y,z,size,angle+.6*(random()-.5),range);
       } else if(!distant) {
         add('rock',x,y,z,.53+random()*1.7,angle+random()-.5,Math.min(range,490));
       }
@@ -99,11 +109,12 @@ function populate(world,i,j,distant,sun) {
 // Footprints (in model units) and heights of what you can hit. Rocks and
 // crags are domes: lower toward their edge, so a small hop clears a low one.
 const tops={rock:1.2,crag:1.41,pine:7,fir:7};
+const trunkRadius=.46,rockRadius=2.1;
 export function obstacleTop(p,x,z) {
   const dx=(x-p.x)/p.scale, dz=(z-p.z)/p.scale;
   if(p.kind==='pine'||p.kind==='fir')
-    return dx*dx+dz*dz<.46**2?p.y-.08+tops[p.kind]*p.scale:-Infinity;
-  if(dx*dx+dz*dz>2.1**2)return -Infinity;
+    return dx*dx+dz*dz<trunkRadius**2?p.y-.08+tops[p.kind]*p.scale:-Infinity;
+  if(dx*dx+dz*dz>rockRadius**2)return -Infinity;
   // A tilted dome projects to an ellipse. Solve its upper surface at
   // (x,z) in the same cross-slope and fall-line axes the mesh uses.
   const crag=p.kind==='crag', xRadius=crag?2.1:1.04, zRadius=crag?.91:1.04;
@@ -408,19 +419,34 @@ export function snowShade(light){
 
 // The resort stays cached after the player changes mountains. Keep the
 // collision list independent of the scene and its terrain buffers.
-function installObstacles(world,nearby){
+function installObstacles(world){
+  // The rider and passing skiers check contacts every physics step. Index
+  // the full footprint so trunks at cell edges are hittable from either side.
+  const cells=new Map(),cell=x=>Math.floor(x/16);
   // What you would hit at (x,z) flying at height y: its top and kind, or null.
   // What stops you at a point, if you are lower than its top. obstacle(x,z)
   // is the same test for anyone on the snow, whatever their height.
   world.obstacleAt=(x,z,y=-Infinity)=>{
     if(world.houseAt(x,z))return {top:Infinity,kind:'house'};
-    for(const p of nearby){
+    const nearby=cells.get(cell(x)+2048*cell(z));
+    if(nearby)for(const p of nearby){
       const top=obstacleTop(p,x,z);
       if(y<top)return {top,kind:p.kind};
     }
     return null;
   };
   world.obstacle=(x,z)=>world.obstacleAt(x,z);
+  return {
+    clear:()=>cells.clear(),
+    add(p){
+      const r=p.scale*(p.kind==='pine'||p.kind==='fir'?trunkRadius:rockRadius);
+      for(let i=cell(p.x-r);i<=cell(p.x+r);i++)for(let j=cell(p.z-r);j<=cell(p.z+r);j++){
+        const key=i+2048*j;
+        if(!cells.has(key))cells.set(key,[]);
+        cells.get(key).push(p);
+      }
+    }
+  };
 }
 
 export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) {
@@ -446,7 +472,7 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) 
     crag:[96,420,3400],chalet:[110,640,3400],residence:[60,420,2600]};
   // Sculpted trees switch to cards sooner, so the cards need room for more.
   if(kit.ready){budgets.pine[2]+=1700;budgets.fir[2]+=2000;}
-  const shrink=kit.ready?{pine:.3,fir:.3}:{};
+  const shrink=kit.ready?{pine:.22,fir:.22}:{};
   for(const [kind,looks] of Object.entries(makeLooks(models,material,rock))) {
     const house=kind==='chalet'||kind==='residence';
     batches[kind]=looks.map(levels=>levels.map(({geometry,material},lod)=>{
@@ -540,7 +566,20 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) 
   // Give distant foliage and outcrops the same cool ridge shadows as
   // the ground below. Treetops can extend past a shadow boundary.
   const tint=new T.Color();
-  const nearby=[];
+  const nearby=installObstacles(world);
+  // Query detailed snow only as the rider approaches. Doing this for the
+  // distant canopy would generate several kilometres of jump tiles at boot.
+  function settle(p){
+    const {x,z,scale,angle,kind}=p,clear=world.powderClearance;
+    if(clear?.(x,z))return false;
+    if(clear&&(kind==='crag'||kind==='rock')){
+      const w=kind==='crag'?2.2:1.04;
+      if(blockedEdge(clear,x,z,angle,w*scale,1.3*scale))return false;
+    }
+    const rise=world.relief?.(x,z);
+    if(rise){p.y+=rise;p.look=null;}
+    return true;
+  }
   // The chosen asset and mountain lighting are fixed for a point's lifetime.
   function appearance(p){
     // The small understory reaches the same pixel size sooner.
@@ -552,7 +591,6 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) 
     const dim=shadeAt(p.x,p.z,p.y+.6*tops[p.kind]*p.scale*height);
     return {near,variant:variant%looks.length,c,s,height,up,out,dim};
   }
-  installObstacles(world,nearby);
   let lastX=Infinity,lastZ=Infinity,patches=new Map();
   return ({x,z})=>{
     keepBuilding();
@@ -561,7 +599,7 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) 
     const jumped=(lastX-x)**2+(lastZ-z)**2>60**2;
     lastX=x;
     lastZ=z;
-    nearby.length=0;
+    nearby.clear();
     shade.clear(x,z);
     for(const mesh of meshes) mesh.count=0;
     dress(x,z,jumped);
@@ -607,10 +645,14 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) 
       for(const p of points) {
         const d=(x-p.x)**2+(z-p.z)**2;
         if(d>p.range) continue;
+        if(d<300**2 && !(p.planted??=settle(p)))continue;
         const {near,variant,c,s,height,up,out,dim}=p.look ||= appearance(p);
-        const lod=d<p.close*near?0:d<p.middle*near?1:2;
-        const mesh=batches[p.kind][variant][lod];
-        if(mesh.count===mesh.instanceMatrix.count) continue;
+        const levels=batches[p.kind][variant];
+        let lod=d<p.close*near?0:d<p.middle*near?1:2;
+        // Never lose a collidable trunk just because the detailed batch filled.
+        while(lod<3 && levels[lod].count===levels[lod].instanceMatrix.count)lod++;
+        if(lod===3)continue;
+        const mesh=levels[lod];
         matrix.set(c,s*out*height,s*up,p.x,
                    0,p.scale*up*height,-p.scale*out,p.y-.08,
                    -s,c*out*height,c*up,p.z, 0,0,0,1);
@@ -621,7 +663,7 @@ export function createLandscape(world,scene,models,shade,shadeAt,noise,capture) 
         mesh.setColorAt(mesh.count,tint);
         mesh.setMatrixAt(mesh.count++,matrix);
         if(d<254**2)shade.stamp(p);
-        if(d<p.close) nearby.push(p);
+        if(d<p.close) nearby.add(p);
       }
     }
     for(const mesh of meshes) {

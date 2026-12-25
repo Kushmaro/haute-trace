@@ -75,9 +75,22 @@ function drawLandmarks(ctx,world){
       box.rect(-width/2,-depth/2,width,depth);
       town.addPath(box,new DOMMatrix().translate(x,z).rotate(-angle*180/Math.PI));
     }
-    landmarks.set(world,{water,town});
+    // Both maps use the same measured canopy that places trees on the hill.
+    let woods;
+    if(world.treeCover?.pixels){
+      woods=document.createElement('canvas');
+      woods.width=world.columns-1;woods.height=900;
+      const brush=woods.getContext('2d'),image=brush.createImageData(woods.width,woods.height);
+      const cover=world.treeCover.pixels;
+      for(let i=0,k=0;i<cover.length;i++){
+        image.data[k++]=37;image.data[k++]=123;image.data[k++]=92;image.data[k++]=cover[i]*.42;
+      }
+      brush.putImageData(image,0,0);
+    }
+    landmarks.set(world,{water,town,woods});
   }
-  const {water,town}=landmarks.get(world);
+  const {water,town,woods}=landmarks.get(world);
+  if(woods)ctx.drawImage(woods,-9000,-9000,woods.width*20,woods.height*20);
   ctx.fillStyle='#82c7df';ctx.fill(water,'evenodd');
   ctx.fillStyle='#42597055';ctx.fill(town);
 }
@@ -187,7 +200,11 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
   const stops=viewpoints(world).map(feature=>({
     feature,name:feature.name,key:'place:'+feature.name,color:feature.kind==='Après-ski'?'#ad2059':'#075152'
   }));
-  for(const r of stops)named.set(r.key,r);
+  const drops=world.powderStarts.map(feature=>({
+    feature,name:feature.name,key:'powder:'+feature.name,color:'#056763',
+    area:areaAt(world.id,...feature.points[0])
+  }));
+  for(const r of [...stops,...drops])named.set(r.key,r);
   const place=residence=>([name,lift,at=0])=>{
     const route=labels.find(r=>r.lift && r.name===lift);
     return route && {name,route,residence,point:Array.isArray(at)?at:route.feature.points.at(at)};
@@ -198,7 +215,7 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
   const levels=Object.keys(colors).filter(level=>level==='lift'||level!=='expert'&&level!=='extreme'&&world.pistes.some(p=>p.level===level));
   element.innerHTML=`
     <div class="terrain">
-      <canvas role="img" aria-label="Pistes, lifts, landmarks and après-ski. Choose a start point from the list or tap the map."></canvas>
+      <canvas role="img" aria-label="Pistes, lifts, places and powder starts. Green shading shows forest cover. Choose from the list or tap the map."></canvas>
       <div class="map-name"></div>
       <div class="map-tools">
         <button aria-label="Zoom in" title="Zoom in">+</button>
@@ -208,9 +225,9 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
       </div>
     </div>
     <div class="map-options">
-      <div class="map-key">${levels.map(l=>'<span style="--key:'+colors[l]+'">'+l+'</span>').join('')}</div>
+      <div class="map-key">${levels.map(l=>'<span class="'+l+'" style="--key:'+colors[l]+'">'+l+'</span>').join('')}${world.treeCover?'<span class="woods">Forest</span>':''}</div>
       <div class="switcher" role="group" aria-label="Choose start type">
-        <button>Pistes</button><button>Lifts</button><button>Places</button>
+        <button>Pistes</button><button>Lifts</button><button>Places</button><button>Powder</button>
       </div>
       <label>Start point<select></select></label>
       <div class="map-friends" hidden></div>
@@ -231,10 +248,10 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
   const canvas=find('canvas'), ctx=canvas.getContext('2d');
   const select=find('select'), start=find('.action');
   const switches=element.querySelectorAll('.switcher button');
-  const tab=r=>r.feature.view?2:r.lift?1:0;
+  const tab=r=>drops.includes(r)?3:r.feature.view?2:r.lift?1:0;
   function showType(category) {
     const lift=category===1;
-    const list=category===2?stops:labels.filter(r=>r.lift===lift).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+    const list=category===3?drops:category===2?stops:labels.filter(r=>r.lift===lift).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
     const option=r=>{
       const duplicate=list.some(s=>s!==r && s.name===r.name);
       const suffix=duplicate?' · '+(lift?Math.round(world.ground(...r.feature.points[0]))+' m':resorts[r.area].name):'';
@@ -323,14 +340,14 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
         break;
       }
     }
-    for(const r of stops){
+    for(const r of tab(selected)===3?drops:stops){
       if(r===selected)continue;
       const point=project(r.feature.points[0]),[a,b]=point,party=r.feature.kind==='Après-ski';
-      if(!party&&tab(selected)!==2)continue;
+      if(!party&&tab(selected)<2)continue;
       dot(ctx,point,9,r.color,'white',1.8);
-      ctx.fillStyle='white';ctx.font='bold 14px sans-serif';ctx.fillText(party?'♫':'◆',a,b);
+      ctx.fillStyle='white';ctx.font='bold 14px sans-serif';ctx.fillText(party?'♫':tab(r)===3?'❄':'◆',a,b);
       boxes.unshift([a-10,b-10,a+10,b+10,r]);
-      if(tab(selected)===2)label(r,point,false,{name:r.name,residence:true});
+      if(tab(selected)>=2)label(r,point,false,{name:r.name,residence:true});
     }
     // Reserve room for the markers before placing the selected label.
     ctx.font='800 14px Barlow, sans-serif';
@@ -395,16 +412,16 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
     const info=find('.map-info');
     const surface=route.feature.surface;
     const kind=route.name==='Olympique'?'3S cable car':route.lift?route.feature.type.replaceAll('_',' '):surface==='mogul'?'Moguls':surface==='backcountry'?'Ungroomed':level;
-    info.textContent=(route.feature.kind||kind)+' · '+Math.round(world.ground(a,b))+' m';
+    info.textContent=(tab(route)===3?'Simulated drop':route.feature.kind||kind)+' · '+Math.round(world.ground(a,b))+' m';
     info.style.setProperty('--key',route.color);
-    start.textContent=route.feature.view?'Visit':route.lift?'Go to lift':'Start here';
+    start.textContent=tab(route)===3?'Drop in':route.feature.view?'Visit':route.lift?'Go to lift':'Start here';
     if(via)frame([route,via]);
     else if(focus) { x=a; z=b; zoom=Math.max(2,zoom); }
     if(terrain) draw();
   }
   const current=run?.ride?.lift || run?.station || run?.piste || run?.start;
   const local=run&&areaAt(world.id,run.x,run.z)===area;
-  const here=local&&routes.find(r=>r.feature===current);
+  const here=local&&[...routes,...drops].find(r=>r.feature===current);
   const first=areaStart(world,area);
   choose(named.get(here?.key)||labels.find(r=>r.feature===first)||labels[0]);
   if(link)link.onclick=()=>{
@@ -416,12 +433,13 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
   // When on the hill, one tap on Lifts should find the nearest base.
   switches.forEach((button,i)=>button.onclick=()=>{
     if(i===tab(selected))return;
-    if(i===2){
-      const xs=stops.map(r=>r.feature.points[0][0]),zs=stops.map(r=>r.feature.points[0][1]);
+    if(i>=2){
+      const pins=i===3?drops.filter(r=>r.area===area):stops;
+      const xs=pins.map(r=>r.feature.points[0][0]),zs=pins.map(r=>r.feature.points[0][1]);
       const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...zs),bottom=Math.max(...zs);
       x=(left+right)/2;z=(top+bottom)/2;
       zoom=clamp(Math.min((width-130)/(right-left),(height-112)/(bottom-top))/base,1,16);
-      return choose(stops.find(r=>local&&r.name===run.start.name)||stops.find(r=>r.feature.area===resorts[area].name)||stops[0]);
+      return choose(pins.find(r=>local&&r.name===run.start.name)||pins.find(r=>r.feature.area===resorts[area].name)||pins[0]);
     }
     if(!i)return choose(named.get(area+':'+(val?'Face de Bellevarde':world.start.name)),true);
     const [a,b]=local?[run.x,run.z]:val?first.points[0]:world.start.points.at(-1);

@@ -4,7 +4,7 @@ import { spindrift } from './weather.js';
 import { makeScenery } from './scenery.js';
 import { alpineSnow, reliefShadows, mountainMaps } from './alpine.js';
 import { snowWear } from './snow-wear.js';
-import { snowRelief } from './snow-relief.js';
+import { snowGrid, snowRelief } from './snow-relief.js';
 import { instanceSelection } from './instance-selection.js';
 import { createLandscape, phone, snowShade } from './landscape.js';
 import { buildLifts } from './lifts.js';
@@ -53,11 +53,11 @@ function drift(x,z,loose){
 }
 
 // Sample the same diagonal as the terrain triangles under the skis.
-function triangleHeight(field,u,v,n,stride,channel){
-  const i=floor(u),j=floor(v),k=(i+n*j)*stride+channel;
-  const a=u-i,b=v-j,x=field[k+stride],z=field[k+n*stride];
-  return a+b<=1?field[k]*(1-a-b)+x*a+z*b:
-    field[k+(n+1)*stride]*(a+b-1)+z*(1-a)+x*(1-b);
+function triangleHeight(field,u,v,n,stride,channel,grid){
+  const i=floor(u),j=floor(v),k=i+n*j;
+  const y=p=>field[(grid?grid[p]:p)*stride+channel];
+  const a=u-i,b=v-j,x=y(k+1),z=y(k+n);
+  return a+b<=1?y(k)*(1-a-b)+x*a+z*b:y(k+n+1)*(a+b-1)+z*(1-a)+x*(1-b);
 }
 
 export function driftHeight(field,u,v,n=Math.sqrt(field.length)){
@@ -67,12 +67,18 @@ export function driftHeight(field,u,v,n=Math.sqrt(field.length)){
 // Refine only the cells beneath snow formations, down to 1 m. Midpoints
 // inherit the same drift, lighting and texture coordinates as their original
 // triangle. Keep the regular vertices first for driftHeight under the rider.
-function shapeTerrain(geo,world,left,top,n,forms){
+function* shapeTerrain(geo,world,left,top,n,forms){
   const cells=new Uint8Array((n-1)**2);
   for(const p of forms){
-    const r=p.radius;
+    // Broad pillows need 2 m faces. Narrow spines and takeoffs need 1 m.
+    const r=p.radius,depth=p.kind==='pillow'?1:2;
     for(let j=floor((p.z-top-r)/nearStep);j<=(p.z-top+r)/nearStep;j++)
-      for(let i=floor((p.x-left-r)/nearStep);i<=(p.x-left+r)/nearStep;i++)cells[i+j*(n-1)]=1;
+      for(let i=floor((p.x-left-r)/nearStep);i<=(p.x-left+r)/nearStep;i++){
+        const x=left+(i+.5)*nearStep-p.x,z=top+(j+.5)*nearStep-p.z;
+        if(p.powder&&(Math.abs(x*p.dx+z*p.dz)>p.length+3||Math.abs(z*p.dx-x*p.dz)>p.width+3))continue;
+        const k=i+j*(n-1);
+        cells[k]=Math.max(cells[k],depth);
+      }
   }
   const edges=new Map(), pairs=[], faces=[], base=geo.index.array;
   function midpoint(a,b){
@@ -89,8 +95,14 @@ function shapeTerrain(geo,world,left,top,n,forms){
     split(a,u,w,depth-1);split(u,b,v,depth-1);
     split(w,v,c,depth-1);split(u,v,w,depth-1);
   }
-  for(let i=0;i<base.length;i+=3)split(base[i],base[i+1],base[i+2],cells[floor(i/6)]*2);
+  const offsets=geo.userData.faceOffsets=new Uint32Array(cells.length+1);
+  for(let k=0,i=0;k<cells.length;k++,i+=6){
+    split(base[i],base[i+1],base[i+2],cells[k]);
+    split(base[i+3],base[i+4],base[i+5],cells[k]);
+    offsets[k+1]=faces.length;
+  }
   geo.setIndex(faces);
+  yield;
   for(const [name,{array,itemSize:w}] of Object.entries(geo.attributes)){
     const values=new Float32Array(array.length+w*pairs.length/2);
     values.set(array);
@@ -101,6 +113,7 @@ function shapeTerrain(geo,world,left,top,n,forms){
   }
   const {position,normal,color,piste}=geo.attributes,relief=world.relief;
   for(let k=0;k<position.count;k++){
+    if(k%4096===4095)yield;
     const x=position.getX(k),z=position.getZ(k),height=relief(x,z);
     if(!height)continue;
     const y=position.getY(k)+height;
@@ -258,7 +271,7 @@ function* buildTile(world,shadeAt,left,top,step,edge){
   geo.setAttribute('grooming',new T.BufferAttribute(near?groomingMask(piste,faces,step):new Float32Array(n*rows),1));
   geo.setIndex(new T.BufferAttribute(faces,1));
   const forms=near&&step===nearStep&&world.landforms?.(left,top);
-  if(forms)shapeTerrain(geo,world,left,top,n,forms);
+  if(forms?.length)yield* shapeTerrain(geo,world,left,top,n,forms);
   return geo;
 }
 
@@ -471,7 +484,10 @@ export function buildTerrain(world,scene,noise,light){
     const u=(x-a*size)/nearStep,v=(z-b*size)/nearStep,n=size/nearStep+1;
     const bank=driftScale(shade.session.value)*driftHeight(drift.array,u,v,n);
     if(!top)return bank;
-    return bank+(world.relief(x,z)?world.surface(x,z):triangleHeight(position.array,u,v,n,3,1));
+    const grid=snowGrid(tile.geometry,floor(u)+floor(v)*(n-1));
+    if(!grid)return bank+triangleHeight(position.array,u,v,n,3,1);
+    const div=Math.sqrt(grid.length)-1;
+    return bank+triangleHeight(position.array,(u-floor(u))*div,(v-floor(v))*div,div+1,3,1,grid);
   }
   update.select=draw;
   update.wear=shade.wear;

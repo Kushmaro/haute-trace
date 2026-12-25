@@ -5,19 +5,24 @@ import { tileSize } from './terrain-features.js';
 const {abs,min,max,floor,round,sin,cos}=Math;
 const {smoothstep}=T.MathUtils;
 const cell=4, side=tileSize/cell, reach=3.96, footprint=1.54;
-const layouts=new WeakMap();
 
-// Each near tile normally has two triangles every four metres. Wind lips
-// and moguls have 32. Find the original faces once, before covering them.
-function layout(geo){
-  if(layouts.has(geo))return layouts.get(geo);
-  const faces=new Uint32Array(side*side+1);
-  for(let k=0;k<side*side;k++){
-    const split=geo.index.array[faces[k]+1]>=(side+1)**2;
-    faces[k+1]=faces[k]+(split?96:6);
+// Build a small lookup only when a track actually reaches a subdivided
+// cell. Keep its original vertex indices while the inset hides those faces.
+export function snowGrid(tile,slot){
+  const offsets=tile.userData.faceOffsets;
+  if(!offsets||offsets[slot+1]-offsets[slot]===6)return;
+  const grids=tile.userData.snowGrids??=new Map();
+  if(grids.has(slot))return grids.get(slot);
+  const {position}=tile.attributes,indices=tile.index.array;
+  const div=Math.sqrt((offsets[slot+1]-offsets[slot])/6),width=div+1;
+  const grid=new Uint32Array(width**2);
+  const x=position.getX(0)+slot%side*cell,z=position.getZ(0)+floor(slot/side)*cell;
+  for(let i=offsets[slot];i<offsets[slot+1];i++){
+    const k=indices[i],u=(position.getX(k)-x)*div/cell,v=(position.getZ(k)-z)*div/cell;
+    grid[u+width*v]=k;
   }
-  layouts.set(geo,faces);
-  return faces;
+  grids.set(slot,grid);
+  return grid;
 }
 
 // Replace a touched cell with finer triangles. Inherit all attributes
@@ -53,15 +58,12 @@ function inset(scene,material,n){
       displaced.fill(0);
       const {position}=tile.attributes;
       const slot=(x-position.getX(0))/cell+(z-position.getZ(0))/cell*side;
-      const offsets=layout(tile);
-      start=offsets[slot];
-      faces=tile.index.array.slice(start,offsets[slot+1]);
-      const div=faces.length===6?1:4, width=div+1;
-      const grid=new Uint32Array(width**2);
-      for(const k of faces){
-        const i=(position.getX(k)-x)*div/cell,j=(position.getZ(k)-z)*div/cell;
-        grid[i+width*j]=k;
-      }
+      // Landforms split a four-metre cell into either 2 m or 1 m faces.
+      const offsets=tile.userData.faceOffsets;
+      start=offsets?offsets[slot]:slot*6;
+      faces=tile.index.array.slice(start,offsets?offsets[slot+1]:start+6);
+      const grid=snowGrid(tile,slot)||[faces[0],faces[2],faces[1],faces[5]];
+      const width=Math.sqrt(grid.length),div=width-1;
       for(const [name,attr] of Object.entries(tile.attributes)){
         const w=attr.itemSize, src=attr.array;
         if(!geo.attributes[name]){
@@ -118,7 +120,7 @@ export function snowRelief(scene,material,tileAt,small){
   const n=small?32:64, density=n/cell, row=n*3+3;
   const before=new Float32Array(2*n*n), depth=new Float32Array(row*row), touched=new Uint8Array(9);
   const active=new Map(), spare=[], history=[], cells=new Map();
-  let ride,session,last,left,top,lastX,lastZ,cut=0;
+  let ride,session,last,left,top,lastX,lastZ,lastWave,cut=0;
 
   // Store signed displacement only in cut cells. Save the previous values
   // at changed samples so undoing a tight turn never replays earlier laps.
@@ -135,14 +137,14 @@ export function snowRelief(scene,material,tileAt,small){
       if(abs(along)>.8)continue;
       const cross=p.fx*dz-p.fz*dx+p.shift;
       const gap=p.board?abs(cross):abs(abs(cross)-.13);
-      const edge=p.outside*cross>0;
-      const shoulder=p.width*(edge?1+p.load*.48:1-p.load*.26);
+      const edge=p.outside*cross>0||(!p.outside&&p.powder>0);
+      const shoulder=min(.63,p.width*(edge?1+p.load*.48:1-p.load*.26));
       if(gap>p.half+shoulder*1.35)continue;
       const weight=p.depth*(1-smoothstep(abs(along),.39,.8));
       const k=i+j*n,old=c?c.height[k]:0;
       let value;
       if(gap<p.half){
-        value=-weight*(1-smoothstep(gap/p.half,.34,1));
+        value=-weight*(1-smoothstep(gap/p.half,.34+.14*p.powder,1));
         if(value>=old)continue;
       }else{
         if(old<0)continue;
@@ -155,7 +157,8 @@ export function snowRelief(scene,material,tileAt,small){
         const bulk=smoothstep(a,0,crest)*(1-smoothstep(a,crest,.92+.42*slab));
         const spill=smoothstep(a,.47,.8)*(1-smoothstep(a,.8,1.35))*smoothstep(lumps,.025,.4);
         const block=bulk*(1+.97*slab+.41*lumps)+.46*spill;
-        value=min(weight,.26)*block*(.26+(edge?.29:-.14)*p.load);
+        const pile=.26+(edge?.29:-.14)*p.load+p.powder*(.11+(edge?.16:0)*p.load);
+        value=min(weight,.26)*block*pile;
         if(value<=old)continue;
       }
       if(!c){
@@ -185,7 +188,7 @@ export function snowRelief(scene,material,tileAt,small){
   }
   // Taper only the displayed height at the transition to distant,
   // lighter track strips, retaining the pressure under the moving lens.
-  function taper(x,z){
+  function taper(x,z,bow){
     touched.fill(0);depth.fill(0);
     for(let v=0;v<3;v++)for(let u=0;u<3;u++){
       const a=left+u*cell,b=top+v*cell,c=cells.get(a+','+b);
@@ -196,6 +199,13 @@ export function snowRelief(scene,material,tileAt,small){
         const dx=a+i/density-x,dz=b+j/density-z;
         const k=1+u*n+i+(1+v*n+j)*row;
         depth[k]=d*(1-smoothstep(dx*dx+dz*dz,7,reach*reach));
+        // A travelling swell builds beside the shovel, then falls back
+        // into the deposited banks. It never writes into the cut history.
+        if(bow&&d>0&&dx*dx+dz*dz<1.6){
+          const along=dx*bow.fx+dz*bow.fz;
+          const crest=.37-.62*abs(bow.fx*dz-bow.fz*dx);
+          depth[k]+=min(.13,d)*bow.wave*(1-smoothstep(abs(along-crest),.03,.56));
+        }
         if(!depth[k])continue;
         touched[u+3*v]=1;
         // Both cells use each displaced boundary point.
@@ -218,6 +228,7 @@ export function snowRelief(scene,material,tileAt,small){
         release(history.pop(),true);last=null;
       }
       const loose=run.snow?.loose||0;
+      let bow;
       if(!run.rewinding&&!run.air&&!run.ride&&!run.rail&&!run.crash&&!run.piste?.park&&
         (run.speed>1.5||run.powder||loose>.4)){
         const slip=run.slip||0,edge=run.edge||0;
@@ -226,15 +237,21 @@ export function snowRelief(scene,material,tileAt,small){
         // A tipped board leaves a narrow incision on the packed run.
         // As cover deepens, its whole base ploughs a wider trough.
         const packed=(.006+load*.019)*(1-.77*firm)+loose*(.019+.039*load);
-        const squash=min(.38,max((run.sink||0)*.86,run.powder?0:packed));
+        const squash=min(.38,max((run.sink||0)*(run.powder?.94:.86),run.powder?0:packed));
+        const powder=run.powder?smoothstep(squash,.015,.14):0;
         const soft=smoothstep(squash,.018,.087);
         const narrow=(1-soft)*min(1,abs(edge))*(1-smoothstep(abs(slip),.06,.53));
         const yaw=run.yaw+Math.PI*2*(run.butterSpin||0);
         const outside=-Math.sign(abs(slip)>.045?slip:edge);
-        const head={x,z,time,board,load,fx:sin(yaw),fz:-cos(yaw),depth:squash,outside,
+        const scour=powder*min(1,abs(slip)*2.7+.66*(run.landing||0));
+        const head={x,z,time,board,load,fx:sin(yaw),fz:-cos(yaw),depth:squash,outside,powder,
           shift:board?outside*(load*.041+.062*narrow):0,
-          half:(board?.154+.024*soft-(small?.04:.066)*narrow:.067+.035*soft)+squash*(board?.3:.13),
-          width:(board?.13+.085*soft:.079+.043*soft)+squash*(board?.78:.4)};
+          half:(board?.154+.024*soft+.085*scour-(small?.04:.066)*narrow:.067+.035*soft)+squash*(board?.3:.13),
+          width:(board?.13+.085*soft:.079+.043*soft)+squash*(board?.78:.4)+.06*scour};
+        if(powder&&run.speed>2){
+          head.wave=powder*smoothstep(run.speed,2,12)*(.45+.5*load);
+          bow=head;
+        }
         const distance=last?Math.hypot(x-last.x,z-last.z):0;
         if(!last||distance>.15||abs(head.depth-last.depth)>.015){
           // Full-pressure cells cover the 15 s practice window. The
@@ -252,11 +269,11 @@ export function snowRelief(scene,material,tileAt,small){
         }
       }else last=null;
       if(!history.length&&!active.size)return 0;
-      if(start===history.at(-1)&&lastX===x&&lastZ===z)return cut;
-      lastX=x;lastZ=z;
+      if(start===history.at(-1)&&lastX===x&&lastZ===z&&lastWave===bow?.wave)return cut;
+      lastX=x;lastZ=z;lastWave=bow?.wave;
       left=floor(x/cell)*cell-cell;
       top=floor(z/cell)*cell-cell;
-      taper(x,z);
+      taper(x,z,bow);
       for(const [key,patch] of active){
         const i=(patch.x-left)/cell,j=(patch.z-top)/cell;
         if(i>=0&&i<3&&j>=0&&j<3&&touched[i+j*3])continue;

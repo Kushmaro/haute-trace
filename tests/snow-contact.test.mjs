@@ -29,6 +29,14 @@ test('outside edge pushes up a bank, powder moves more snow and a skid opens out
   assert.ok(drift.width>arc.width*2);
 });
 
+test('a powder carve leaves a broader groove and higher bank where the deck sinks deeper',()=>{
+  const line={...run,edge:1,carving:true,powder:true,snow:{loose:.8}};
+  const skim=cut({...line,sink:.05}),drift=cut({...line,sink:.22});
+  assert.ok(drift.width>skim.width+.06);
+  assert.ok(drift.left>skim.left+.06);
+  assert.ok(drift.left>drift.right);
+});
+
 test('both shoulders join exactly across turns and rewind removes abandoned floors and banks',()=>{
   const {trail,p}=cut({...run,board:false,powder:true});
   trail({...run,board:false,x:.4,z:-2,time:2,edge:-1});

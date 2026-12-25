@@ -8,7 +8,8 @@ function mountain({small=false,shaped=false}={}){
   const ground=(x,z)=>2000+.0625*x-.125*z;
   const world={ground,snow:()=>.625,water:()=>false,nearest:()=>null,area:()=>null};
   if(shaped){
-    world.landforms=()=>[{x:22,z:22,radius:5}];
+    world.landforms=()=>[{x:22,z:22,radius:5,dx:1,dz:0,width:4,length:4,powder:shaped==='powder',
+      kind:shaped==='powder'?'pillow':'lip'}];
     world.relief=(x,z)=>Math.max(0,1.3-.16*((x-22)**2+(z-22)**2));
     world.surface=(x,z)=>ground(x,z)+.625+world.relief(x,z);
   }
@@ -63,6 +64,33 @@ test('a pair of skis cuts distinct troughs on either side of the centre ridge',(
   assert.ok(sample(21.875,22)[0][0]<-.13);
   assert.ok(sample(22.125,22)[0][0]<-.13);
   assert.ok(sample(22,22)[0][0]>-.03);
+});
+
+test('the moving bow wave falls away on takeoff, leaving the cut and banks in place',()=>{
+  for(const small of [true,false]){
+    const {draw,sample}=mountain({small});
+    draw();
+    const crest=()=>sample(21.625,21.875)[0][0];
+    const wave=crest(),floor=sample(22,22)[0][0];
+    draw({time:2,air:.1});
+    assert.ok(crest()>.04&&crest()<wave-.04);
+    assert.equal(sample(22,22)[0][0],floor);
+    draw({time:3,air:0,snowSession:3,edge:0,landing:1});
+    assert.ok(sample(21.5,22)[0][0]>.05&&sample(22.5,22)[0][0]>.05);
+  }
+});
+
+test('two-metre powder mounds retain the original triangles under a cut and across rewind',()=>{
+  const {draw,tileAt,sample}=mountain({shaped:'powder'});
+  const tile=tileAt(22,22),before=tile.index.array.slice();
+  const cut=draw();
+  const changed=tile.index.array.reduce((count,k,i)=>count+(before[i]!==k),0);
+  assert.ok(changed>6&&changed<=24);
+  assert.ok(Math.abs(sample(22,22)[0][0]+cut-1.3)<.001);
+  // Halfway down a 2 m facet the inset interpolates the drawn endpoints.
+  assert.ok(Math.abs(sample(23,22)[0][0]-.98)<.001);
+  draw({time:0,rewinding:true});
+  assert.deepEqual(tile.index.array,before);
 });
 
 test('packed corduroy takes a narrow edge, ice scratches lightly and fresh snow compresses further',()=>{
