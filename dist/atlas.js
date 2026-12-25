@@ -136,7 +136,7 @@ function dot(ctx,[a,b],radius,fill,stroke='#fff',weight=1.6) {
   ctx.beginPath(); ctx.arc(a,b,radius,0,Math.PI*2); ctx.fill(); ctx.stroke();
 }
 
-function rider(ctx,x,z,yaw,fill='#eb3714',size=12) {
+function rider(ctx,x,z,yaw,fill='#1677ff',size=12) {
   dot(ctx,[x,z],size,fill,'white',2.5);
   ctx.save(); ctx.translate(x,z); ctx.rotate(yaw);
   ctx.fillStyle='white'; ctx.beginPath(); ctx.moveTo(0,-8);
