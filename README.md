@@ -4,9 +4,11 @@ Explore Tignes, Val d’Isère and Les Arcs on skis or a snowboard. Free ride st
 
 ## Free ride
 
-Push off, steer through intersections and take any line across the snow. The small map turns with the rider. Coloured lines follow pistes, dashed lines show lifts and yellow dots mark lift bases. When the lift prompt appears within 45 m of a base, press R or tap Ride. Lifts run at an accelerated speed and unload automatically. Press R again to go straight to the top.
+Push off, steer through intersections and take any line across the snow. The small map turns with the rider. Solid lines follow pistes, dark dashes show lifts and yellow dots mark lift bases. When the lift prompt appears within 45 m of a base, press R or tap Ride. Lifts run at an accelerated speed and unload automatically. Press R again to go straight to the top.
 
 Open the map with M or tap the small map. Zoom, pan or choose a route by name. Tap a village label to select a nearby lift. In Arc 1950, tap the pink Le Hameau des Oursons marker to select the Marmottes chairlift. Look for the hotel name above the building when skiing nearby. During a run, the Lifts tab highlights the nearest base. Choose Go to lift to relocate there, or Resume to keep skiing from your current position.
+
+Purple dashes show [off-piste tracks](MAPS.md#off-piste-tracks) on both maps. Choose **Off-piste** to see the local options. Tap a line or pick its name to see the whole track, distance and vertical drop. **Drop in** starts a simulated ride. These approximate tracks are for learning the terrain in the game only. Never use them for real-world navigation. The game has no live avalanche or closure information.
 
 Choose **Places** on the map, then **Visit** to arrive on snow facing a landmark or an après-ski terrace. Look for Saint-Jacques in Tignes 1800, La Transfiguration in Le Lac or Saint-Bernard in Val d’Isère. In Les Arcs, look for the clock tower in Arc 1950 and the dormer windows of Le Hameau des Oursons. The [Blender models](BUILDINGS.md) use the existing mapped building footprints.
 

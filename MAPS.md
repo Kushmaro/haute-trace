@@ -21,6 +21,20 @@ Village labels are anchored to nearby lift terminals. Arc 1950 is labelled at it
 
 The source's `operating` flag describes a facility's general status. The game has no live opening, snow or hazard feed. Coverage, grooming and difficulty tags can be incomplete. Use the resort maps for real-world trip planning.
 
+## Off-piste tracks
+
+The [nine purple tracks](dist/data/off-piste.json) use individual OpenStreetMap ways from the 23 December OpenSkiData export, under the same ODbL and credits as the networks above. The game draws them separately from the six simulated Powder starts. A `backcountry` grooming tag alone does not qualify a run for this layer. For example, [Les Arcs Natur’ pistes](https://www.lesarcs.com/fr/piste-natur) are marked runs.
+
+| Area | Mapped sections and references |
+| --- | --- |
+| Tignes | [Vallons de la Sache](https://www.ucpa.com/blog/les-5-meilleurs-spots-de-horspiste-de-tignes) and the community-mapped [Anciens téléskis de Grande Balme](https://www.openstreetmap.org/way/245660040) |
+| Val d’Isère | [Les Grands Vallons, Envers de Cugnaï, Vallée Perdue and Pays Désert](https://www.valdisere.com/en/experiences/off-piste-skiing-doing-it-the-right-way/) and [Couloir de la Table d’orientation](https://www.esfvaldisere.com/blog/meilleurs-itineraires-hors-piste/) |
+| Les Arcs | [Col de la Chal](https://www.lesarcs.com/fr/sortie-hors-piste-en-famille-paradiski-haute-tarentaise) uses only the [ski-touring descent](https://www.openstreetmap.org/way/1101226944). [Vers Crêtes](https://www.openstreetmap.org/way/220869851) is a short community-mapped link. |
+
+These references identify the areas. The game traces are approximate and may cover only part of an itinerary. The starts for Vallons de la Sache, Les Grands Vallons and Vers Crêtes skip the first 1, 8 and 2 source vertices respectively to clear simulated rocks or uphill terrain. Distance measures the displayed line in plan view. Vertical drop measures the difference between its endpoints on the 20 m height grid.
+
+Use the tracks for game practice only. They cannot establish real-world access, snow cover or safety. Consult a local professional and the current avalanche bulletin before venturing off piste. See the guidance from [Tignes](https://en.tignes.net/skiing/ski-for-all/freeride-in-tignes/freeride-security), [Val d’Isère](https://www.valdisere.com/en/experiences/off-piste-skiing-doing-it-the-right-way/) and [Les Arcs](https://www.lesarcs.com/fr/decouvrir-les-arcs/les-actualites/securite-en-hors-piste).
+
 ## Signs and junctions
 
 The [signs](dist/signposts.js) follow the marking conventions described by the [French Ministry of Sports](https://www.sports.gouv.fr/pratiquer-l-hiver-balisage-et-signalisation-697), [Tignes](https://en.tignes.net/skiing/safety/preventive-action) and [Les Arcs – Peisey-Vallandry](https://www.lesarcs-peiseyvallandry.com/fr/securite-des-pistes). The game infers locations from the piste network. It has no inventory of individual signs, nets or emergency markers.
@@ -54,6 +68,7 @@ curl --fail --location --compressed https://tiles.openskimap.org/metadata.json -
 curl --fail --location --compressed https://tiles.openskimap.org/geojson/runs.geojson --output "$export_dir/runs.geojson"
 curl --fail --location --compressed https://tiles.openskimap.org/geojson/lifts.geojson --output "$export_dir/lifts.geojson"
 python3 tools/trails.py "$export_dir"
+python3 tools/off_piste.py "$export_dir"
 ```
 
 [The extractor](tools/trails.py) uses the Python standard library. It expects one complete feature per line in the original GeoJSON layout. It uses endpoint elevations to orient pistes downhill and lifts uphill, keeps polygon exteriors, defaults missing difficulties to `easy`, shortens lift names and preserves upstream source IDs. Coordinates are local metres east and south of each file's `origin` longitude and latitude, rounded to two decimals. Check the printed counts against the table and review the network changes before replacing a snapshot.

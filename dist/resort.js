@@ -52,12 +52,12 @@ export async function loadResort(id) {
     };
     loaded.set(id, Promise.all([read(id+'.json'),read(id+'-elevation.bin','arrayBuffer'),
       read(id+'-buildings.json'),read('lakes.json'),read(id+'-venues.json').catch(()=>[]),read(id+'-lift-details.json').catch(()=>({})),
-      read(id+'-woodland.bin','arrayBuffer').catch(()=>null),
+      read(id+'-woodland.bin','arrayBuffer').catch(()=>null),read('off-piste.json').catch(()=>({})),
       lightMap(id).catch(()=>null)])
-      .then(([data,grid,buildings,lakes,venues,details,cover,hillLight])=>{
+      .then(([data,grid,buildings,lakes,venues,details,cover,tracks,hillLight])=>{
         const heights=new Int16Array(grid);
         const treeCover=treeSurvey(cover,heights.length/901-1);
-        return makeResort(id,{...data,lifts:withDetails(data.lifts,details),buildings,lakes:lakes[id],venues,treeCover,hillLight},heights);
+        return makeResort(id,{...data,lifts:withDetails(data.lifts,details),buildings,lakes:lakes[id],venues,treeCover,hillLight,offPiste:tracks[id]},heights);
       })
       .catch(error=>{loaded.delete(id);throw error;}));
   }
@@ -72,6 +72,7 @@ export function withDetails(lifts,details){
 const {sin,cos,hypot,floor,atan2,abs,exp,min,PI}=Math;
 const wrap=a=>atan2(sin(a),cos(a));
 const cell=(x,z)=>floor(x/80)+512*floor(z/80);
+const outside=(world,x,z)=>x< -8900||x>world.east-100||abs(z)>8900;
 // Riders join a lift a few metres behind and beside its base.
 function queue({points:[[x,z],[a,b]]}){
   const yaw=atan2(a-x,z-b);
@@ -105,6 +106,11 @@ export function makeResort(id,data,heights) {
   const world={id,buildings:[],lakes:[],...resorts[id],...data,venues:[],free:true};
   world.water=waterMask(world.lakes);
   world.start=data.pistes.find(p=>p.name===world.first);
+  // A map trace gives a starting view without creating a groomed corridor or traffic.
+  for(const route of world.offPiste||[]){
+    const [[x,z],[a,b]]=route.points;
+    route.view={x,z,yaw:atan2(a-x,z-b)};
+  }
   // Grid origin is 9 km northwest of the projection centre. Rows point south.
   const columns=world.columns=heights.length/901;
   world.east=(columns-1)*20-9000;
@@ -417,7 +423,7 @@ export class FreeRide extends RiderMotion {
         // A caught edge throws the legs across the line. Slide to rest,
         // stopping at the first wall or obstacle instead of passing through it.
         const u=x+sin(this.heading)*dt*this.speed,v=z-cos(this.heading)*dt*this.speed;
-        if(c.obstacleAt?.(u,v,this.altitude)||c.houseAt(u,v))this.speed=0;
+        if(outside(c,u,v)||c.obstacleAt?.(u,v,this.altitude)||c.houseAt(u,v))this.speed=0;
         else{
           this.x=u;this.z=v;
           this.yaw+=this.crashSide*this.slam*this.crash*dt*3.4;
@@ -425,7 +431,7 @@ export class FreeRide extends RiderMotion {
           this.locate();
         }
       }
-      if(!this.crash)this.recover();
+      if(!this.crash)this.place(this.x,this.z,this.yaw);
       return;
     }
     if(this.rail)return rideRail(this,keys,dt);
@@ -559,7 +565,7 @@ export class FreeRide extends RiderMotion {
     const ds=flying?this.flightSpeed*dt:this.speed*dt/hypot(1,relief?lipGrade:grade);
     this.x+=sin(this.heading)*ds;
     this.z-=cos(this.heading)*ds;
-    if(this.x< -8900||this.x>c.east-100||abs(this.z)>8900){
+    if(outside(c,this.x,this.z)){
       this.recover();this.signal('click','Map edge','Back on piste');return;
     }
     this.locate();
@@ -587,7 +593,12 @@ export class FreeRide extends RiderMotion {
     if(hit){
       if(hit.kind==='rock'&&!this.air&&this.speed>7&&hit.top-this.altitude<1.1)
         this.launch(Math.min(6.5,1.5+this.speed*.2),hit.top-this.altitude,grade);
-      else this.fall();
+      else{
+        // The collision sample is inside the obstacle. Stand up on the last clear step.
+        this.fall();
+        this.x=x;this.z=z;this.speed=0;
+        this.locate();
+      }
     }
   }
   // While on the snow, follow a ballistic rider alongside the ground. Over a
