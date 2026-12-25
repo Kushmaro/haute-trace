@@ -292,8 +292,52 @@ const hill = makeResort('tignes', {
   pistes: [{name:'Double M',points:[[0,-400],[0,400]]}], lifts:[], areas:[]
 }, rising);
 
+test('a wipeout stops at the map edge and manual recovery still works mid-slide',()=>{
+  const run=new FreeRide(flat,true);
+  run.place(80,-8899,0);
+  run.speed=28;
+  run.fall();
+  advance(run,1.25);
+  assert.ok(run.z>=-8900&&run.z< -8899);
+  assert.equal(run.x,80);
+  run.fall();
+  run.recover();
+  assert.equal(run.crash,0);
+  assert.equal(run.piste.name,'East');
+});
+
 for(const board of [false,true]) {
   const sport = board ? 'Snowboard' : 'Skis';
+
+  test(sport+' · stand up where the fall ends and return to a piste only on request',()=>{
+    const run=new FreeRide(flat,board);
+    run.place(80,-150,0);
+    run.speed=20;
+    run.fall();
+    advance(run,.75);
+    const {x,z,yaw}=run;
+    assert.ok(run.crash&&x===80&&(board?z< -150:z===-150));
+    advance(run,.5);
+    assert.deepEqual([run.x,run.z,run.yaw,run.speed,run.crash],[x,z,yaw,0,0]);
+    assert.ok(run.powder&&!run.piste);
+    advance(run,.5,{tuck:true});
+    assert.ok(run.speed>0);
+    run.recover();
+    assert.equal(run.piste.name,'East');
+    assert.equal(run.x,120);
+  });
+
+  test(sport+' · a tree collision leaves the rider on the near side of the trunk',()=>{
+    const obstacleAt=(x,z)=>z<=-151?{kind:'tree',top:2110}:null;
+    const run=new FreeRide({...flat,obstacleAt},board);
+    run.place(80,-150,0);
+    run.immune=0;
+    run.speed=20;
+    advance(run,1.5);
+    assert.equal(run.falls,1);
+    assert.equal(run.crash,0);
+    assert.ok(run.x===80&&run.z< -150&&!obstacleAt(run.x,run.z));
+  });
 
   test(sport+' · turn freely, push across open snow, brake and recover to the closest piste', () => {
     const run = new FreeRide(flat,board);

@@ -149,7 +149,7 @@ function mapCredits(id){
     Terrain © <a href="https://www.data.gouv.fr/datasets/rge-alti-r" target="_blank" rel="noopener">IGN RGE ALTI®</a> ·
     <a href="./data/alps.txt" target="_blank" rel="noopener">Copernicus terrain and ESA WorldCover credits</a> ·
     Buildings and lakes © <a href="https://www.data.gouv.fr/datasets/bd-topo-r" target="_blank" rel="noopener">IGN BD TOPO®</a> ·
-    Download <a href="./data/tignes.json" download>Tignes – Val d’Isère</a> / <a href="./data/les-arcs.json" download>Les Arcs</a> data.
+    Download <a href="./data/tignes.json" download>Tignes – Val d’Isère</a> / <a href="./data/les-arcs.json" download>Les Arcs</a> / <a href="./data/off-piste.json" download>off-piste</a> data.
     For gameplay only. Routes, signs and elevation are approximate. SIM numbers are game markers only.</div>`;
 }
 
@@ -239,7 +239,7 @@ function hints(standing,available){
     available?k('R')+' Ride the lift'+k('←','→')+' Carve':
     run.piste?.features&&!$('grind').hidden?k('↑')+' Push'+k('E')+' + arrows Grind'+k('←','→')+' Balance'+k('Space')+' Pop off':
     run.piste?.features?k('↑')+' Tuck'+k('Space')+' Jump'+k('Q')+' + arrows Trick'+k('W')+' + arrows Grab':
-    standing?k('↑')+' Push off'+k('Shift')+' '+shiftName()+k('←','→')+' Turn'+k('M')+' Map':
+    standing?k('↑')+' Push off'+k('Shift')+' '+shiftName()+k('←','→')+' Turn'+(run.piste?k('M')+' Map':k('R')+' Back to piste'):
     !run.piste?k('←','→')+' Carve'+k('Space')+' Jump'+k('R')+' Back to piste':
     run.board&&run.time>14?k('Q')+' Trick'+k('W')+' Grab'+k('E')+' Press'+k('Space')+' Pop'+k('⌫')+' Rewind':
     run.time<40?k('←','→')+' Turn'+k('V')+' Hold to carve'+k('Shift')+' '+shiftName()+k('↓')+' Brake':

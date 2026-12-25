@@ -2,6 +2,12 @@ import { viewpoints } from './places.js';
 import { areaAt, areaStart, resorts } from './resort.js';
 
 const ink = '#08264b';
+const offPisteColor = '#7b21b8';
+const safety={
+  tignes:'https://en.tignes.net/skiing/ski-for-all/freeride-in-tignes/freeride-security',
+  'val-disere':'https://www.valdisere.com/en/experiences/off-piste-skiing-doing-it-the-right-way/',
+  'les-arcs':'https://www.lesarcs.com/fr/decouvrir-les-arcs/les-actualites/securite-en-hors-piste'
+};
 // French pistes are green, blue, red or black. OpenStreetMap's expert and
 // extreme runs here are blacks too (Pâquerettes, Robert Blanc, Génépi).
 export const colors = { novice:'#14835c', easy:'#056bd9', intermediate:'#df331e',
@@ -97,13 +103,17 @@ function drawLandmarks(ctx,world){
 function network(world) {
   if(paths.has(world)) return paths.get(world);
   const routes = [];
-  for(const [features,lift] of [[world.pistes.concat(world.parkLines||[]),false],[world.lifts,true]]) {
+  // Some freeride ways also belong to a resort's network. Draw and pick each only once.
+  const tracks=world.offPiste||[], mapped=new Set(tracks.map(r=>r.sources[0]));
+  for(const [features,lift] of [[world.pistes.concat(world.parkLines||[]),false],[world.lifts,true],[tracks,false]]) {
+    const offPiste=features===tracks;
     for(const [index,feature] of features.entries()) {
+      if(!offPiste&&!lift&&mapped.has(feature.sources?.[0]))continue;
       const {points}=feature;
       const name=feature.name || (lift?'Lift '+(index+1):'');
       // Glacier, Face and Signal each name different runs on the two sides.
       const area=areaAt(world.id,...points[lift?0:Math.floor(points.length/2)]);
-      const key = lift?'lift:'+index:area+':'+name;
+      const key = offPiste?'off:'+feature.sources[0]:lift?'lift:'+index:area+':'+name;
       const path = new Path2D();
       let length=0, west=Infinity, north=Infinity, east=-Infinity, south=-Infinity;
       points.forEach(([x,z],i)=>{
@@ -113,20 +123,22 @@ function network(world) {
         path.lineTo(x,z);
         length+=Math.hypot(x-points[i-1][0],z-points[i-1][1]);
       });
-      routes.push({feature,name,key,area,path,lift,length,west,north,east,south,color:colors[lift?'lift':feature.level]||ink});
+      const color=offPiste?offPisteColor:colors[lift?'lift':feature.level]||ink;
+      routes.push({feature,name,key,area,path,lift,offPiste,length,west,north,east,south,color});
     }
   }
   paths.set(world,routes);
   return routes;
 }
 
-function line(ctx,{path,color,lift},scale,detail,active=false) {
-  ctx.lineWidth=(active?9:(lift?3:4)*detail)/scale;
+function line(ctx,{path,color,lift,offPiste},scale,detail,active=false) {
+  ctx.lineWidth=(active?9:offPiste?5.5:(lift?3:4)*detail)/scale;
   ctx.strokeStyle=active?'#ffbf30':'#fffefaee';
   ctx.stroke(path);
-  ctx.lineWidth=(active?4:(lift?1.4:2.4)*detail)/scale;
+  ctx.lineWidth=(active?4:offPiste?3:(lift?1.4:2.4)*detail)/scale;
   ctx.strokeStyle=color;
   if(lift) ctx.setLineDash([4/scale,4/scale]);
+  if(offPiste) ctx.setLineDash([8/scale,7/scale]);
   ctx.stroke(path);
   ctx.setLineDash([]);
 }
@@ -159,7 +171,7 @@ export function drawRadar(canvas,world,run,friends=[]) {
   ctx.lineJoin=ctx.lineCap='round';
   for(const r of network(world)) {
     if(r.west>x+280 || r.east<x-280 || r.north>z+280 || r.south<z-280) continue;
-    line(ctx,r,scale,1.4);
+    line(ctx,r,scale,1.4,r.offPiste&&r.feature===run.start);
     if(r.lift) {
       dot(ctx,r.feature.points[0],5/scale,'#ffc635',ink,2/scale);
       if(r.feature.bidirectional)dot(ctx,r.feature.points.at(-1),5/scale,'#ffc635',ink,2/scale);
@@ -196,7 +208,8 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
     north=Math.min(north,r.north); south=Math.max(south,r.south);
     if(r.name && (!named.has(r.key)||r.area==='val-disere'&&r.length>named.get(r.key).length)) named.set(r.key,r);
   }
-  const labels = [...named.values()].sort((a,b)=>b.length-a.length);
+  const tracks=routes.filter(r=>r.offPiste), localTracks=tracks.filter(r=>r.area===area);
+  const labels = [...named.values()].filter(r=>!r.offPiste).sort((a,b)=>b.length-a.length);
   const stops=viewpoints(world).map(feature=>({
     feature,name:feature.name,key:'place:'+feature.name,color:feature.kind==='Après-ski'?'#ad2059':'#075152'
   }));
@@ -212,10 +225,10 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
   const places=[...villages[world.id].map(place(false)),...(residences[world.id]||[]).map(place(true))]
     .filter(Boolean);
   const cx=(west+east)/2, cz=(north+south)/2;
-  const levels=Object.keys(colors).filter(level=>level==='lift'||level!=='expert'&&level!=='extreme'&&world.pistes.some(p=>p.level===level));
+  const levels=Object.keys(colors).filter(level=>level==='lift'||level!=='expert'&&level!=='extreme'&&routes.some(r=>!r.offPiste&&r.feature.level===level));
   element.innerHTML=`
     <div class="terrain">
-      <canvas role="img" aria-label="Pistes, lifts, places and powder starts. Green shading shows forest cover. Choose from the list or tap the map."></canvas>
+      <canvas role="img" aria-label="Pistes, lifts, places and powder starts. Purple dashes show off-piste routes. Green shading shows forest cover. Choose from the list or tap the map."></canvas>
       <div class="map-name"></div>
       <div class="map-tools">
         <button aria-label="Zoom in" title="Zoom in">+</button>
@@ -225,13 +238,17 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
       </div>
     </div>
     <div class="map-options">
-      <div class="map-key">${levels.map(l=>'<span class="'+l+'" style="--key:'+colors[l]+'">'+l+'</span>').join('')}${world.treeCover?'<span class="woods">Forest</span>':''}</div>
+      <div class="map-key">${levels.map(l=>'<span class="'+l+'" style="--key:'+colors[l]+'">'+l+'</span>').join('')}${world.treeCover?'<span class="woods">Forest</span>':''}
+        ${tracks.length?'<span class="off-piste" style="--key:'+offPisteColor+'">Off-piste</span>':''}
+      </div>
       <div class="switcher" role="group" aria-label="Choose start type">
         <button>Pistes</button><button>Lifts</button><button>Places</button><button>Powder</button>
+        ${tracks.length?'<button>Off-piste</button>':''}
       </div>
       <label>Start point<select></select></label>
       <div class="map-friends" hidden></div>
       <div class="map-info"></div>
+      <div class="track-note" hidden>Approximate community track for gameplay only. No live closures or avalanche data. <a target="_blank" rel="noopener">Resort safety advice ↗</a></div>
       <div class="map-actions">
         <button class="slant action"></button>
         ${run?'<button class="secondary">Resume</button>':''}
@@ -248,10 +265,10 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
   const canvas=find('canvas'), ctx=canvas.getContext('2d');
   const select=find('select'), start=find('.action');
   const switches=element.querySelectorAll('.switcher button');
-  const tab=r=>drops.includes(r)?3:r.feature.view?2:r.lift?1:0;
+  const tab=r=>r.offPiste?4:drops.includes(r)?3:r.feature.view?2:r.lift?1:0;
   function showType(category) {
     const lift=category===1;
-    const list=category===3?drops:category===2?stops:labels.filter(r=>r.lift===lift).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+    const list=category===4?tracks:category===3?drops:category===2?stops:labels.filter(r=>r.lift===lift).sort((a,b)=>a.name.localeCompare(b.name,'fr'));
     const option=r=>{
       const duplicate=list.some(s=>s!==r && s.name===r.name);
       const suffix=duplicate?' · '+(lift?Math.round(world.ground(...r.feature.points[0]))+' m':resorts[r.area].name):'';
@@ -270,12 +287,12 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
 
   let width,height,scale,base,terrain,zoom=1,x=cx,z=cz,selected,friend=null,crowd=[];
   const link=find('.map-link');
-  let connection;
+  let connection,trackFrame;
   function frame(lines){
     const left=Math.min(...lines.map(r=>r.west)), right=Math.max(...lines.map(r=>r.east));
     const top=Math.min(...lines.map(r=>r.north)), bottom=Math.max(...lines.map(r=>r.south));
     x=(left+right)/2;z=(top+bottom)/2;
-    const padding=width<480?(connection?132:32):108;
+    const padding=lines[0].offPiste?116:width<480?(connection?132:32):108;
     zoom=clamp(Math.min((width-padding)/(right-left),(height-76)/(bottom-top))/base,1,16);
   }
   const project=([a,b])=>[(a-x)*scale+width/2,(b-z)*scale+height/2];
@@ -293,7 +310,10 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
     ctx.lineJoin=ctx.lineCap='round';
     const detail=clamp(scale*16,.65,1.3);
     const active=r=>r.key===selected.key||r===connection;
-    for(const r of routes) if(!active(r)) line(ctx,r,scale,detail);
+    if(selected.offPiste)ctx.globalAlpha=.55;
+    for(const r of routes) if(!r.offPiste&&!active(r)) line(ctx,r,scale,detail);
+    ctx.globalAlpha=1;
+    for(const r of tracks) if(!active(r)) line(ctx,r,scale,detail);
     for(const r of routes) if(active(r)) line(ctx,r,scale,detail,true);
     ctx.restore();
 
@@ -302,6 +322,7 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
       dot(ctx,project(points.at(-1)),3*detail,ink);
     }
     const startPoint=project(selected.feature.points[0]);
+    if(selected.offPiste)dot(ctx,project(selected.feature.points.at(-1)),5,'white',offPisteColor,3);
     dot(ctx,startPoint,7,ink,'#ffbf30');
     dot(ctx,startPoint,2,'white');
 
@@ -321,8 +342,8 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
       // A residence marker sits among village and lift labels, so its label packs
       // more tightly and may also sit beside the marker.
       const residence=place?.residence, gap=residence?12:19;
-      const spots=(active?[b-21,b+21,b-42,b+42]:residence?[b+18,b-18,b+30,b-30]:[b-13,b+13]).map(y=>[a,y]);
-      if(active)spots.push([a-pad-14,b-21],[a+pad+14,b-21]);
+      const spots=(active||route.offPiste?[b-21,b+21,b-42,b+42]:residence?[b+18,b-18,b+30,b-30]:[b-13,b+13]).map(y=>[a,y]);
+      if(active||route.offPiste)spots.push([a-pad-14,b-21],[a+pad+14,b-21]);
       if(residence) spots.push([a+pad+16,b],[a-pad-16,b]);
       for(let [x,y] of spots) {
         x=clamp(x,pad+4,width-pad-4);
@@ -330,17 +351,17 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
         a=x;
         boxes.push([a-pad,y-12,a+pad,y+12,route]);
         if(active||place) {
-          ctx.fillStyle=place?(place.residence?'white':'#fff5d5'):ink; ctx.fillRect(a-pad,y-11,pad*2,22);
+          ctx.fillStyle=route.offPiste?offPisteColor:place?(place.residence?'white':'#fff5d5'):ink; ctx.fillRect(a-pad,y-11,pad*2,22);
           if(place){ctx.strokeStyle=ink;ctx.lineWidth=1.3;ctx.strokeRect(a-pad,y-11,pad*2,22);}
         } else {
           ctx.strokeStyle='#fffffc'; ctx.lineWidth=4; ctx.strokeText(text,a,y);
         }
-        ctx.fillStyle=active?'white':ink;
+        ctx.fillStyle=active?'white':route.offPiste?offPisteColor:ink;
         ctx.fillText(text,a,y,2*pad-12);
         break;
       }
     }
-    for(const r of tab(selected)===3?drops:stops){
+    for(const r of selected.offPiste?[]:tab(selected)===3?drops:stops){
       if(r===selected)continue;
       const point=project(r.feature.points[0]),[a,b]=point,party=r.feature.kind==='Après-ski';
       if(!party&&tab(selected)<2)continue;
@@ -352,6 +373,15 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
     // Reserve room for the markers before placing the selected label.
     ctx.font='800 14px Barlow, sans-serif';
     label(selected,startPoint,true);
+    for(const r of tracks){
+      if(r===selected)continue;
+      const point=project(r.feature.points[0]);
+      if(selected.offPiste||r.length*scale>140)label(r,point,false);
+      if(selected.offPiste){
+        dot(ctx,point,5,offPisteColor);
+        boxes.unshift([point[0]-8,point[1]-8,point[0]+8,point[1]+8,r]);
+      }
+    }
     if(connection){
       label(connection,project(connection.feature.points[0]),true);
       if(!val){
@@ -412,16 +442,28 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
     const info=find('.map-info');
     const surface=route.feature.surface;
     const kind=route.name==='Olympique'?'3S cable car':route.lift?route.feature.type.replaceAll('_',' '):surface==='mogul'?'Moguls':surface==='backcountry'?'Ungroomed':level;
-    info.textContent=(tab(route)===3?'Simulated drop':route.feature.kind||kind)+' · '+Math.round(world.ground(a,b))+' m';
+    find('.track-note').hidden=!route.offPiste;
+    if(route.offPiste){
+      const drop=Math.round(world.ground(a,b)-world.ground(...points.at(-1)));
+      info.textContent=route.feature.kind+' · '+(route.length/1000).toFixed(1)+' km · ↓ '+drop+' m';
+      find('.track-note a').href=safety[route.area];
+      // Fitting the bounds again after a resize keeps both ends clear of the mobile controls.
+      trackFrame=focus?[route]:localTracks;
+      if(!terrain&&local)trackFrame=[route,{west:run.x,east:run.x,north:run.z,south:run.z}];
+    }else info.textContent=(tab(route)===3?'Simulated drop':route.feature.kind||kind)+' · '+Math.round(world.ground(a,b))+' m';
     info.style.setProperty('--key',route.color);
-    start.textContent=tab(route)===3?'Drop in':route.feature.view?'Visit':route.lift?'Go to lift':'Start here';
+    start.textContent=tab(route)===3||route.offPiste?'Drop in':route.feature.view?'Visit':route.lift?'Go to lift':'Start here';
     if(via)frame([route,via]);
+    else if(route.offPiste&&terrain)frame(trackFrame);
     else if(focus) { x=a; z=b; zoom=Math.max(2,zoom); }
     if(terrain) draw();
   }
-  const current=run?.ride?.lift || run?.station || run?.piste || run?.start;
   const local=run&&areaAt(world.id,run.x,run.z)===area;
-  const here=local&&[...routes,...drops].find(r=>r.feature===current);
+  // Several entries share snow with a marked piste. Keep the chosen track through the crossing.
+  const ridingTrack=localTracks.find(r=>r.feature===run?.start);
+  const current=run?.ride?.lift || run?.station || ridingTrack?.feature || run?.piste || run?.start;
+  const here=local&&([...routes,...drops].find(r=>r.feature===current)
+    ||tracks.find(r=>r.feature.sources[0]===current?.sources?.[0]));
   const first=areaStart(world,area);
   choose(named.get(here?.key)||labels.find(r=>r.feature===first)||labels[0]);
   if(link)link.onclick=()=>{
@@ -433,6 +475,7 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
   // When on the hill, one tap on Lifts should find the nearest base.
   switches.forEach((button,i)=>button.onclick=()=>{
     if(i===tab(selected))return;
+    if(i===4)return choose(ridingTrack||localTracks[0]);
     if(i>=2){
       const pins=i===3?drops.filter(r=>r.area===area):stops;
       const xs=pins.map(r=>r.feature.points[0][0]),zs=pins.map(r=>r.feature.points[0][1]);
@@ -494,7 +537,8 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
     ctx.setTransform(dpr,0,0,dpr,0,0);
     base=Math.min((width-108)/(east-west),(height-66)/(south-north));
     if(connection)frame([selected,connection]);
-    if(!terrain&&linked)frame(routes.filter(r=>r.area===area));
+    else if(selected.offPiste)frame(trackFrame);
+    else if(!terrain&&linked)frame(routes.filter(r=>r.area===area));
     terrain=relief(world,cx,cz,2*width/base,2*height/base);
     draw();
   });
@@ -520,17 +564,17 @@ export function mountAtlas(element,world,run,go,close,mates=null,area=world.id) 
     const mate=boxes.findLast(([l,t,r,d,,id])=>id && a>=l && a<=r && b>=t && b<=d);
     if(mate) return follow(mate[5]);
     const box=boxes.find(([l,t,r,d,route])=>route && a>=l && a<=r && b>=t && b<=d);
-    if(box) return choose(box[4]);
+    if(box) return choose(box[4],box[4].offPiste);
     ctx.save(); ctx.resetTransform();
     let route;
     for(const size of [4,10,20]) {
       ctx.lineWidth=size/scale;
       const hit=r=>r.name && ctx.isPointInStroke(r.path,x+(a-width/2)/scale,z+(b-height/2)/scale);
-      route=routes.find(r=>r.lift===selected.lift && hit(r))||routes.find(hit);
+      route=tracks.find(hit)||routes.find(r=>r.lift===selected.lift && hit(r))||routes.find(hit);
       if(route) break;
     }
     ctx.restore();
-    if(route) choose(named.get(route.key));
+    if(route) choose(named.get(route.key),route.offPiste);
   }
   const fingers=new Map();
   let tap;
