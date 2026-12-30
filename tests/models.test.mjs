@@ -13,18 +13,18 @@ import { moves } from '../dist/freestyle.js';
 import { snowShade } from '../dist/landscape.js';
 
 // Load the packed models as the browser does, with plain materials.
-for (const name of ['rider_ski','rider_board','trees','rocks','buildings','lifts','park']) {
+for (const name of ['rider_ski','rider_board','rider_wear','trees','rocks','buildings','lifts','park']) {
   const file = readFileSync(new URL('../dist/models/'+name+'.glb',import.meta.url));
   const {meshes,joints} = readGLB(file.buffer.slice(file.byteOffset,file.byteOffset+file.length));
   Object.assign(kit.meshes,meshes);
   if (joints) kit.joints[name] = joints;
 }
 for (const {materials} of Object.values(kit.meshes)) for (const m of materials) kit.materials[m] ||= new MeshLambertMaterial();
-for (const m of ['rider_ski','rider_ski_jacket','rider_board','rider_board_jacket']) kit.materials[m] = new MeshLambertMaterial();
+for (const m of ['rider_ski','rider_ski_jacket','rider_board','rider_board_jacket','rider_wear']) kit.materials[m] = new MeshLambertMaterial();
 kit.ready = true;
 
 test('every model the game asks for is packed and intact', () => {
-  for (const name of ['pine','fir','sapling','rock_a','rock_b','rock_c','crag_a','crag_b','chalet','residence','hotel','station','gondola',...[1,2,3,4,5,6,7,8].map(n=>'chair_'+n),'pylon','rider_ski','rider_board'])
+  for (const name of ['pine','fir','sapling','rock_a','rock_b','rock_c','crag_a','crag_b','chalet','residence','hotel','station','gondola',...[1,2,3,4,5,6,7,8].map(n=>'chair_'+n),'pylon','rider_ski','rider_board','rider_wear'])
     for (const level of ['','_lod1']) assert.ok(kit.meshes[name+level], name+level);
   for (const [name,{geometry}] of Object.entries(kit.meshes)) {
     const {position,normal} = geometry.attributes;
@@ -112,7 +112,7 @@ for(const board of [false,true])test((board?'Board':'Skis')+' · helmet grips st
   }
   const visible=()=>{
     const meshes=[];
-    rider.group.traverseVisible(o=>{if(o.isSkinnedMesh&&o.material.colorWrite!==false)meshes.push(o.geometry.index.count);});
+    rider.group.traverseVisible(o=>{if(o.isSkinnedMesh&&o.material.colorWrite!==false&&!o.skeleton.getBoneByName('pom'))meshes.push(o.geometry.index.count);});
     assert.equal(meshes.length,1);
     return meshes[0];
   };
@@ -141,7 +141,7 @@ test('picked pants, helmet and board colours reach the sculpted rider, and defau
     assert.equal(wear({})[1],plain);
     assert.equal(wear({jacket:3})[1],plain);
     for (const part of ['pants','helmet','deck']) {
-      const material = wear({[part]:2})[1], shader = {uniforms:{},fragmentShader:'#include <map_fragment>'};
+      const material = wear({[part]:2})[1], shader = {uniforms:{},vertexShader:'',fragmentShader:'#include <map_fragment>'};
       assert.notEqual(material,plain,part);
       assert.equal(wear({[part]:2})[1],material);
       material.onBeforeCompile(shader);
@@ -189,14 +189,17 @@ test('a glazed cabin samples the light on its lane and keeps the rider and equip
     scene.updateMatrixWorld(true);
     const occupants=[];
     scene.traverseVisible(o=>{if(o.isSkinnedMesh)occupants.push(o);});
-    assert.equal(occupants.length,1);
-    const mesh=occupants[0],v=new Vector3();
-    mesh.skeleton.update();
+    // The rider, and the beanie and scarf on the same body.
+    assert.equal(occupants.length,2);
+    const v=new Vector3();
     let bottom=Infinity;
-    for(let i=0;i<mesh.geometry.attributes.position.count;i++){
-      mesh.getVertexPosition(i,v).applyMatrix4(mesh.matrixWorld);
-      assert.ok(Math.abs(v.x-p.x)<1.07&&Math.abs(v.z-p.z)<.93);
-      bottom=Math.min(bottom,v.y-p.y-2.9);
+    for(const mesh of occupants){
+      mesh.skeleton.update();
+      for(let i=0;i<mesh.geometry.attributes.position.count;i++){
+        mesh.getVertexPosition(i,v).applyMatrix4(mesh.matrixWorld);
+        assert.ok(Math.abs(v.x-p.x)<1.07&&Math.abs(v.z-p.z)<.93);
+        bottom=Math.min(bottom,v.y-p.y-2.9);
+      }
     }
     assert.ok(bottom>=-3.796&&bottom< -3.786);
     draw(run,true);
@@ -218,7 +221,7 @@ test('seated riders sit still at the height of the seat', () => {
 test('crowds reuse a body per rider and switching them off hides every one', () => {
   const world = {pistes:[],ground:()=>0}, scene = new Scene(), draw = createTraffic(world,scene);
   const riders = Array.from({length:6},(_,i)=>({x:i*9,z:0,yaw:0,speed:5,turn:0,size:1,phase:0,crash:0,board:i%2===1,jacket:[0xff0000,0x0000ff][i%2]}));
-  const bodies = () => { const s=new Set(); scene.traverseVisible(o=>{ if(o.isSkinnedMesh)s.add(o); }); return s; };
+  const bodies = () => { const s=new Set(); scene.traverseVisible(o=>{ if(o.isSkinnedMesh&&!o.skeleton.getBoneByName('pom'))s.add(o); }); return s; };
   const run = {riders,x:0,z:0,time:0};
   draw(run);
   const first = bodies();

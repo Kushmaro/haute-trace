@@ -2,6 +2,7 @@
 import * as T from './vendor/three.module.js';
 import { kit } from './kit.js';
 import { coatedMaterial } from './snow-coat.js';
+import { airflow, billow, clothShadow, hangScarf, nodPom, wearMaterial, windPace, windy } from './clothes.js';
 
 const V=()=>new T.Vector3(), Q=()=>new T.Quaternion();
 const sides=['L','R'];
@@ -86,8 +87,49 @@ const now=blank(), k0=V(), k1=V(), axis=V();
 // bend independently of the sewn cuffs. Ski gloves stay on the poles.
 const mount=.40, tipWeight=z=>Math.min(1,(Math.abs(z)-mount)/.42);
 const beltLine=.035;
+// The exported vertex colours say how the wind moves each point. Add the part
+// and the joint that carries the wind, and keep three.js from tinting with them.
+function setDrape(geometry,joints,parts){
+  const {color,position}=geometry.attributes, drape=new T.BufferAttribute(new Float32Array(position.count*4),4);
+  for(let i=0;i<position.count;i++)drape.setXYZW(i,color.getX(i),color.getY(i),color.getZ(i),joints.indexOf('wind'));
+  geometry.groups.forEach(({start,count},g)=>{
+    if(parts?.[g])for(let i=start;i<start+count;i++)drape.setZ(geometry.index.getX(i),parts[g]);
+  });
+  geometry.setAttribute('drape',drape);
+  geometry.deleteAttribute('color');
+  billow(geometry);
+}
+// Helmet first, then the jacket and the rest, then the pack and buff that a
+// scarf replaces. Any outfit is then one run of the index.
+function sortParts(geometry){
+  const {index,groups}=geometry, [jacket,rider,helmet,buff,pack]=groups, from=index.array.slice();
+  let at=0;
+  for(const g of [helmet,jacket,rider,pack,buff]){
+    index.array.set(from.subarray(g.start,g.start+g.count),at);
+    g.start=at;at+=g.count;
+  }
+  geometry.groups=[jacket,{start:rider.start,count:rider.count+pack.count+buff.count,materialIndex:1},{...helmet,materialIndex:1}];
+  geometry.userData.bare=rider.count;
+}
+function wearing(geometry,hat,scarf){
+  if(!hat&&!scarf)return geometry;
+  const {variants={}}=geometry.userData, key=+!!hat+2*!!scarf;
+  geometry.userData.variants=variants;
+  if(!variants[key]){
+    const [jacket,rest,helmet]=geometry.groups, g=variants[key]=new T.BufferGeometry();
+    Object.assign(g.attributes,geometry.attributes);
+    g.index=geometry.index;
+    g.groups=[jacket,{...rest,count:scarf?geometry.userData.bare:rest.count},...(hat?[]:[helmet])];
+    const start=hat?jacket.start:0;
+    g.setDrawRange(start,g.groups[1].start+g.groups[1].count-start);
+    g.userData.kit=true;
+  }
+  return variants[key];
+}
 function weightRider(geometry,joints,board){
   if(geometry.userData.flex)return;
+  setDrape(geometry,joints);
+  sortParts(geometry);
   const {position,skinIndex,skinWeight}=geometry.attributes;
   const deck=joints.indexOf('gearL'), nose=joints.indexOf('poleL'), tail=joints.indexOf('poleR');
   const torso=joints.indexOf('torso'), pelvis=joints.indexOf('pelvis');
@@ -249,7 +291,8 @@ function shiftFold(matrix,base,from,to,amount){
   matrix.copy(base).setPosition(a.add(b.setFromMatrixPosition(base)));
 }
 
-function skin(rig,bones,board,state){
+const breeze={flow:V(),down:V()};
+function skin(rig,bones,board,state,wear){
   const B=frame(rig,now), A=rest;
   bones.torso.multiplyMatrices(B.torso,A.torsoInverse);
   // On contact the pack carries on down, then recoils against the straps.
@@ -257,10 +300,10 @@ function skin(rig,bones,board,state){
   const {touchdownAge:t,impact=0,time=0,speed=0,turn=0,pop=0,wind=0,reduced=false}=state;
   const hit=t>=0&&t<.62?impact*Math.sin(t*29)*Math.exp(-t*7):0;
   const pace=reduced?0:T.MathUtils.smoothstep(speed,3,26);
-  const air=pace*(.011+.005*Math.sin(time*12.3)+.003*Math.sin(time*19.7));
+  const puff=pace*(.011+.005*Math.sin(time*12.3)+.003*Math.sin(time*19.7));
   const sway=(board&&state.goofy?-1:1)*(.012*turn*pace+.017*wind);
   bones.pack.multiplyMatrices(B.torso,m.makeTranslation(sway,-.041*hit-.012*pop,.01*pop)).multiply(A.torsoInverse);
-  bones.hood.multiplyMatrices(B.torso,m.makeTranslation(-.45*sway,air-.035*hit,.54*air+.012*pop)).multiply(A.torsoInverse);
+  bones.hood.multiplyMatrices(B.torso,m.makeTranslation(-.45*sway,puff-.035*hit,.54*puff+.012*pop)).multiply(A.torsoInverse);
   bones.head.multiplyMatrices(B.head,A.headInverse);
   rot.multiplyQuaternions(B.turn,A.turnInverse);
   for(const s of sides){
@@ -313,17 +356,27 @@ function skin(rig,bones,board,state){
   // Hinge the drop tail along the lumbar belt. This shear is exactly
   // zero on the sewn edge and strongest at the bottom of the jacket.
   const gust=pace*(.58+.28*Math.sin(time*15.1)+.14*Math.sin(time*23.4));
-  const lift=reduced?0:.082*gust-.094*hit+.058*pop;
-  const drag=reduced?0:.059*pace+.041*gust+.034*pop;
+  airflow(breeze,state,board&&state.goofy?-1:1);
+  const pull=windPace(speed);
+  const lift=reduced?0:.020*gust-.058*hit+.058*pop;
+  const drag=reduced?0:.034*pop;
   const lean=reduced?0:2.6*sway;
   m.set(1,-lean,0,beltLine*lean, 0,1-lift,0,beltLine*lift, 0,-drag,1,beltLine*drag, 0,0,0,1);
   bones.hem.copy(board?bones.pelvis:bones.torso).multiply(A.torso).multiply(m).multiply(A.torsoInverse);
+  const {flow}=breeze;
+  bones.wind.set(0,0,0,flow.x*pull, 0,0,0,flow.y*pull, 0,0,0,flow.z*pull, reduced?0:time,0,0,1);
+  if(!wear)return;
+  wear.torso.copy(bones.torso);
+  wear.head.copy(bones.head);
+  wear.wind.copy(bones.wind);
+  nodPom(wear.pom,B.head,A.headInverse,breeze,state);
+  hangScarf(wear,B.torso,breeze,state);
 }
 
 // Extract first-person pieces using their original Blender bone weights.
 const firstPerson={};
 function limbs(kind,geometry,joints,partName){
-  const key=kind+partName;
+  const key=kind+partName+geometry.groups[1].count;
   if(firstPerson[key])return firstPerson[key];
   const {skinIndex,skinWeight,position}=geometry.attributes;
   const keep=new Uint8Array(position.count),board=kind==='rider_board',jacket=partName==='jacket';
@@ -343,7 +396,7 @@ function limbs(kind,geometry,joints,partName){
   const part=new T.BufferGeometry(),{array}=geometry.index;
   Object.assign(part.attributes,geometry.attributes);
   const g=geometry.groups[1],count=jacket?geometry.groups[0].count:0;
-  const indices=Array.from(array.subarray(0,count));
+  const indices=jacket?Array.from(array.subarray(geometry.groups[0].start,geometry.groups[0].start+count)):[];
   for(let i=g.start;i<g.start+g.count;i+=3){
     if(keep[array[i]]&&keep[array[i+1]]&&keep[array[i+2]])indices.push(array[i],array[i+1],array[i+2]);
   }
@@ -359,15 +412,17 @@ function limbs(kind,geometry,joints,partName){
 // One continuous skinned shell from cuff to cuff, sharing the Blender
 // fabric, wrist and harness data with the main rider.
 const localDeck=new T.Matrix4();
-export function forearms(board,weather){
+export function forearms(board,weather,look={}){
   const kind=board?'rider_board':'rider_ski';
   const arms=new T.Group(),joints=riderJoints(kind,board),bones={};
   const skeleton=makeSkeleton(joints,bones);
   weightRider(kit.meshes[kind].geometry,joints,board);
+  bones.wind.makeTranslation(0,0,0);
+  const worn=wearing(kit.meshes[kind].geometry,false,look.scarf>=0);
   const glove=kit.materials[kind];
   const material=weather?coatedMaterial(glove,weather):glove;
   arms.jacket=color=>{
-    const cloth=limbs(kind,kit.meshes[kind].geometry,joints,'jacket');
+    const cloth=limbs(kind,worn,joints,'jacket');
     const shell=jacketMaterial(kind,color);
     const mesh=new T.SkinnedMesh(cloth,[weather?coatedMaterial(shell,weather):shell,material]);
     mesh.bindMode=T.DetachedBindMode;
@@ -427,7 +482,7 @@ const jackets=new Map();
 function jacketMaterial(kind,color){
   const key=kind+color;
   if(!jackets.has(key)){
-    const material=kit.materials[kind+'_jacket'].clone();
+    const material=windy(kit.materials[kind+'_jacket'].clone());
     material.color.set(color);
     material.userData.kit=true;
     jackets.set(key,material);
@@ -448,13 +503,12 @@ function outfitMaterial(kind,look){
       const from=new T.Color(sculpted[p]), to=new T.Color(look[p]??sculpted[p]);
       return new T.Vector3(to.r-from.r,to.g-from.g,to.b-from.b);
     })};
-    material.onBeforeCompile=shader=>{
+    windy(material,'-outfit',shader=>{
       Object.assign(shader.uniforms,{tint,change});
       shader.fragmentShader='uniform sampler2D tint;uniform vec3 change[3];\n'+shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
         { vec3 part=texture2D(tint,vMapUv).rgb;
           diffuseColor.rgb=max(vec3(0.),diffuseColor.rgb+part.r*change[0]+part.g*change[1]+part.b*change[2]); }`);
-    };
-    material.customProgramCacheKey=()=>'outfit';
+    });
     material.userData.kit=true;
     outfits.set(key,material);
   }
@@ -462,11 +516,25 @@ function outfitMaterial(kind,look){
 }
 
 const frozen=new Map();
+// Hat and hair come first in the index and the scarf last.
+function wearables(geometry,joints,hat,scarf){
+  const {parts={}}=geometry.userData, key=+hat+2*scarf;
+  if(!geometry.attributes.drape)setDrape(geometry,joints,[2,0,3]);
+  geometry.userData.parts=parts;
+  if(!parts[key]){
+    const g=parts[key]=new T.BufferGeometry(), split=geometry.groups[2].start;
+    Object.assign(g.attributes,geometry.attributes);
+    g.index=geometry.index;
+    g.setDrawRange(hat?0:split,scarf&&hat?Infinity:hat?split:geometry.index.count-split);
+    g.userData.kit=true;
+  }
+  return parts[key];
+}
 const identity=new T.Matrix4(), bounds=new T.Sphere(new T.Vector3(0,.8,0),2.3);
 function riderJoints(kind,board){
   const joints=[...kit.joints[kind]];
   if(board)joints.push('pelvis','palmL','digitsL','thumbL','palmR','digitsR','thumbR');
-  joints.push('hem','foreLFold','foreRFold','shinLFold','shinRFold','pack','hood');
+  joints.push('wind','hem','foreLFold','foreRFold','shinLFold','shinRFold','pack','hood');
   return joints;
 }
 function makeSkeleton(joints,bones){
@@ -478,42 +546,79 @@ function makeSkeleton(joints,bones){
   }),joints.map(()=>identity));
 }
 export function createBody(board,look,weather){
-  const kind=board?'rider_board':'rider_ski', bones={};
+  const kind=board?'rider_board':'rider_ski', bones={}, wear={};
   const joints=riderJoints(kind,board),skeleton=makeSkeleton(joints,bones);
   const group=new T.Group();
-  const materials=[jacketMaterial(kind,look.jacket),outfitMaterial(kind,look)];
-  if(weather)for(let i=0;i<materials.length;i++)materials[i]=coatedMaterial(materials[i],weather);
+  const coat=m=>weather?coatedMaterial(m,weather):m;
+  const materials=[jacketMaterial(kind,look.jacket),outfitMaterial(kind,look)].map(coat);
   const rest=materials[1];
-  const add=(geometry,material)=>{
+  const add=(geometry,material,skeleton)=>{
     const mesh=new T.SkinnedMesh(geometry,material);
     mesh.bindMode=T.DetachedBindMode;
     mesh.bind(skeleton,identity);
     mesh.boundingSphere=bounds;
+    mesh.customDepthMaterial=clothShadow;
     mesh.visible=false;
     group.add(mesh);
     return mesh;
   };
-  const levels=['','_lod1','_lod2'].map(l=>{
+  const steps=['','_lod1','_lod2'];
+  const levels=steps.map(l=>{
     const {geometry}=kit.meshes[kind+l];
     weightRider(geometry,joints,board);
-    return add(geometry,materials);
+    return add(geometry,materials,skeleton);
   });
-  const gear=add(limbs(kind,levels[0].geometry,joints,'legs'),rest);
-  let level=0;
-  levels[0].visible=true;
+  const gear=add(limbs(kind,levels[0].geometry,joints,'legs'),rest,skeleton);
+  // The hat and scarf, on their own joints. Made once somebody wears them.
+  const extras=[];
+  let wearJoints, wearSkeleton;
+  let level=0, hat=-1, scarf=-1, seen=true, dye=null;
+  const dressed=()=>hat>=0||scarf>=0;
+  const show=()=>{
+    levels.forEach((mesh,i)=>{mesh.visible=i===level&&(seen||mesh.castShadow);});
+    extras.forEach((mesh,i)=>{
+      mesh.visible=i===level&&dressed()&&(seen||mesh.castShadow);
+      mesh.material=seen?dye:shadowOnly;
+    });
+  };
+  const put=look=>{
+    const next=[look.hat??-1,look.scarf??-1];
+    if(next[0]===hat&&next[1]===scarf)return;
+    [hat,scarf]=next;
+    steps.forEach((l,i)=>{levels[i].geometry=wearing(kit.meshes[kind+l].geometry,hat>=0,scarf>=0);});
+    if(dressed()){
+      wearJoints ||= [...kit.joints.rider_wear,'wind'];
+      wearSkeleton ||= makeSkeleton(wearJoints,wear);
+      dye=coat(wearMaterial(kit.materials.rider_wear,hat,scarf));
+      steps.forEach((l,i)=>{
+        const geometry=wearables(kit.meshes['rider_wear'+l].geometry,wearJoints,hat>=0,scarf>=0);
+        if(extras[i])extras[i].geometry=geometry;
+        else{
+          extras[i]=add(geometry,dye,wearSkeleton);
+          extras[i].castShadow=levels[i].castShadow;
+          extras[i].receiveShadow=levels[i].receiveShadow;
+        }
+      });
+    }
+    show();
+  };
+  put(look);
+  show();
   return {
     group,
-    update:(rig,state={})=>skin(rig,bones,board,state),
+    wear:put,
+    update:(rig,state={})=>skin(rig,bones,board,state,dressed()&&wear),
     paint(color){const m=jacketMaterial(kind,color);for(const mesh of levels)mesh.material=[m,rest];},
     lod(distance){
       const next=distance<13?0:distance<42?1:2;
       if(next===level)return;
-      levels[level].visible=false;
-      levels[level=next].visible=true;
+      level=next;
+      show();
     },
     show(body,equipment){
+      seen=body;
       levels[level].material=body?materials:shadowOnly;
-      levels[level].visible=body||levels[level].castShadow;
+      show();
       gear.visible=!body&&equipment;
       gear.castShadow=false;
     },

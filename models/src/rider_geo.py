@@ -12,12 +12,14 @@ knee={s:pos('thigh'+s) for s in S}; ank={s:pos('shin'+s) for s in S}
 elb={s:pos('sleeve'+s) for s in S}; hand={s:pos('glove'+s) for s in S}
 fore={s:(hand[s]-elb[s])/np.linalg.norm(hand[s]-elb[s]) for s in S}
 wrist={s:hand[s]-fore[s]*.075 for s in S}
+HEM=-.262      # the jacket's bottom edge at the back, in the chest frame
 def jacket(p,off=0):
     q=xf(p,T)
-    d=loft(q,[(-.149,.204,.174,.024),(-.125,.212,.177,.024),(-.080,.214,.181,.020),
-              (-.015,.204,.168,.010),(.038,.180,.143,.001),(.10,.181,.145,.0),
-              (.20,.184,.146,-.004),(.32,.195,.151,-.002),(.42,.191,.136,.004),
-              (.49,.132,.110,.008),(.538,.092,.10,-.016)])
+    # A relaxed parka, straight through the waist, that flares to the hem.
+    d=loft(q,[(HEM,.262,.232,.040),(-.200,.250,.220,.034),(-.125,.234,.200,.028),
+              (-.080,.226,.190,.022),(-.015,.214,.176,.012),(.038,.204,.163,.004),(.10,.198,.157,.0),
+              (.20,.198,.155,-.004),(.32,.203,.157,-.002),(.42,.196,.141,.004),
+              (.49,.134,.112,.008),(.538,.092,.10,-.016)])
     for s in S:
         x=sg[s]
         d=smin(d,cone(q,(.05*x,.475,.01),(.205*x,.440,.005),.070,.080),.05)
@@ -25,8 +27,8 @@ def jacket(p,off=0):
         # A soft cap runs into a roomy sleeve. Stop the cuff inside the
         # gauntlet instead of ending in a sphere that pokes out of the palm.
         cap=(sho[s]+elb[s])/2
-        upper=cone(p,sho[s],cap,.081,.078)
-        sleeve=smin(cone(p,cap,elb[s],.078,.070),cone(p,elb[s],wrist[s],.070,.049),.038)
+        upper=cone(p,sho[s],cap,.086,.086)
+        sleeve=smin(cone(p,cap,elb[s],.086,.081),cone(p,elb[s],wrist[s],.081,.052),.038)
         sleeve=smax(sleeve,.103+(p-hand[s])@fore[s],.012)
         d=smin(d,smin(upper,sleeve,.012),.027)
     d=smin(d,cone(q,(0,.50,0),(0,.585,-.02),.082,.080),.03)
@@ -39,10 +41,10 @@ def pants(p,off=0):
     d=smin(d,ell(q,(0,-.029,.050),(.153,.078,.099)),.045)
     for s in S:
         m=(hip[s]+knee[s])/2
-        l=smin(cone(p,hip[s],m,.100,.105),cone(p,m,knee[s],.105,.091),.034)
+        l=smin(cone(p,hip[s],m,.103,.115),cone(p,m,knee[s],.115,.106),.034)
         a=ank[s]+(knee[s]-ank[s])*.24
-        l=smin(l,cone(p,knee[s],a,.091,.092),.03)
-        l=smin(l,cone(p,a,ank[s],.092,.099),.025)
+        l=smin(l,cone(p,knee[s],a,.106,.109),.03)
+        l=smin(l,cone(p,a,ank[s],.109,.117),.025)
         l=smax(l,.167-p[...,1],.011)
         d=smin(d,l,.041)
     return d+off
@@ -68,7 +70,7 @@ def cloth(name,f,lo,hi,vox,pin,grow,frames=38,seed=0):
     apply(ob,'SUBSURF',levels=1)
     return ob
 def pinJ(v):
-    q=xf(v,T); w=np.maximum(sst(-.065,-.10,q[:,1]),sst(.47,.52,q[:,1])*(np.abs(q[:,0])<.13))
+    q=xf(v,T); w=np.maximum(.7*sst(HEM+.035,HEM+.008,q[:,1]),sst(.47,.52,q[:,1])*(np.abs(q[:,0])<.13))
     for s in S:
         w=np.maximum(w,sst(.135,.076,np.linalg.norm(v-wrist[s],axis=1)))
         # Retain space between the taped chest seam and the compression straps.
@@ -83,8 +85,8 @@ def pinP(v):
     return w
 which=sys.argv[-1]
 if __name__!='__main__' or which not in('jacket','pants'): pass
-elif which=='jacket': cloth('jacket',jacket,(-.56,.66,-.42),(.56,1.66,.42),.0105,pinJ,.071)
-else: cloth('pants',pants,(-.36,.12,-.30),(.36,1.14,.34),.0105,pinP,.068,seed=5)
+elif which=='jacket': cloth('jacket',jacket,(-.56,.50,-.46),(.56,1.66,.46),.0105,pinJ,.090)
+else: cloth('pants',pants,(-.38,.12,-.32),(.38,1.14,.36),.0105,pinP,.098,seed=5)
 if __name__=='__main__':
     ob=bpy.data.objects[which]
     np.savez(out('blend','hi_'+which+'.npz'),v=coords(ob),f=np.array([list(p.vertices) for p in ob.data.polygons]))

@@ -24,6 +24,16 @@ const tau=2*Math.PI;
 const aerialLift=type=>/chair|gondola|cable_car|mixed_lift/.test(type||'');
 const ease=(a,b,speed,dt)=>a+(b-a)*(1-Math.exp(-speed*dt));
 
+// The oncoming air and gravity as the turned, tumbling rider feels them.
+const upright=new T.Quaternion(), feel={flow:new T.Vector3(),down:new T.Vector3()};
+function wind(pivot,s){
+  const heading=s.heading??s.yaw;
+  upright.copy(pivot.quaternion).invert();
+  feel.flow.set(-Math.sin(heading),0,Math.cos(heading)).applyQuaternion(upright);
+  feel.down.set(0,-1,0).applyQuaternion(upright);
+  return feel;
+}
+
 const flightWeight=air=>T.MathUtils.smoothstep(air,0,1.85);
 
 // Spin around the local slope normal. This keeps both edges on the snow
@@ -110,7 +120,8 @@ export function riderPreview(canvas){
   const sun=new T.DirectionalLight(0xfff1de,2.4);sun.position.set(-2,4,3);
   scene.add(sun,new T.HemisphereLight(0xc6deff,0xd3deff,1.7));
   camera.position.set(0,1.25,4.3);camera.lookAt(0,.78,0);
-  let rider=null, frame=0, alive=true, shown=null, shine;
+  const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let rider=null, stance=null, frame=0, alive=true, shown=null, shine;
   scene.environmentIntensity=.62;
   const draw=t=>{
     if(!alive)return;
@@ -118,7 +129,11 @@ export function riderPreview(canvas){
     if(canvas.width!==Math.floor(w*renderer.getPixelRatio())||canvas.height!==Math.floor(h*renderer.getPixelRatio())){
       renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
     }
-    if(rider)rider.group.rotation.y=Math.PI+.6*Math.sin(t/1400);
+    if(rider){
+      rider.group.rotation.y=Math.PI+.6*Math.sin(t/1400);
+      // Ride from a glide up to full speed and back, so the clothes show both.
+      if(!still)rider.pose({...stance,time:t/1000,speed:13-10*Math.cos(t/2600)});
+    }
     renderer.render(scene,camera);
     frame=requestAnimationFrame(draw);
   };
@@ -130,7 +145,8 @@ export function riderPreview(canvas){
       if(rider){scene.remove(rider.group);release(rider.group);}
       if(kit.ready)scene.environment=(shine ||= reflections(renderer)).texture;
       rider=createRider(board,look.jacket,look);
-      rider.pose({speed:8,time:.6,turn:.35,goofy,boardType});
+      stance={speed:8,time:.6,turn:.35,goofy,boardType};
+      rider.pose(stance);
       scene.add(rider.group);
     },
     stop(){if(!alive)return;alive=false;cancelAnimationFrame(frame);shine?.dispose();renderer.dispose();renderer.forceContextLoss?.();}
@@ -559,7 +575,7 @@ export class View {
     }
     this.rider=createRider(board,look.jacket,look,this.weather);
     if(kit.ready){
-      this.arms=forearms(board,this.weather);
+      this.arms=forearms(board,this.weather,look);
       jacketSleeves(this.arms,look.jacket);
       this.arms.visible=false;
       this.scene.add(this.arms);
@@ -636,7 +652,7 @@ export class View {
         // Friends sink into deep powder like you do (not the groomed edge berm), less when fast.
         const bank=s.air?0:this.mountain.driftAt(x,z);
         orientRider(pivot,s,pitch,s.grind>.1?0:roll,y+bank-immersion(bank,s.speed||0,o.board&&s.boardType));
-        rider.pose({...freestylePose(s),time:run.time,turn:s.edge,tuck:s.tuck,brake:s.brake,air:s.air,grab:s.grip,bank:roll,slip:s.yaw-s.heading,
+        rider.pose({...freestylePose(s),...wind(pivot,s),reduced:this.reduced,time:run.time,turn:s.edge,tuck:s.tuck,brake:s.brake,air:s.air,grab:s.grip,bank:roll,slip:s.yaw-s.heading,
           grabDir:s.gd,trickDir:s.td,crash:Math.min(1,s.crash*3),speed:s.speed,
           gait:s.ga,stride:s.stride,cadence:run.time*2*Math.PI*(s.ga==='walk'?1.1:o.board?1.5:1.25)});
       }
@@ -807,7 +823,7 @@ export class View {
   pose(run,mode){
     const {time,turn,brake,crash,speed,grip,grabDir,trickDir}=run;
     const air=run.hop?run.air*.25*T.MathUtils.smoothstep(run.airTime,0,.07):run.air;
-    this.rider.pose({...freestylePose(run),helmet:mode===1,reduced:this.reduced,time,turn:run.edge??turn,tuck:run.tuck,brake:run.brakeAmount??+brake,air,bank:this.tilt?.roll,
+    this.rider.pose({...freestylePose(run),...wind(this.pivot,run),helmet:mode===1,reduced:this.reduced,time,turn:run.edge??turn,tuck:run.tuck,brake:run.brakeAmount??+brake,air,bank:this.tilt?.roll,
       airTime:run.hop?undefined:run.airTime,loadAtTakeoff:run.loadAtTakeoff,
       grab:grip,grabDir,trickDir,crash:Math.min(1,crash*3),speed,gait:run.gait,stride:run.stride,cadence:run.cadence});
   }

@@ -55,7 +55,7 @@ export function snapshot(run,resort,name,said=null){
   if(!run?.free)return {n:name,r:null,...shout};
   const lift=run.ride?run.course.lifts.indexOf(run.ride.lift):-1;
   const look=cleanLook(run.look);
-  return {n:name,r:resort,b:run.board?1:0,j:look.jacket??-1,p:look.pants??-1,h:look.helmet??-1,d:look.deck??-1,
+  return {n:name,r:resort,b:run.board?1:0,j:look.jacket??-1,p:look.pants??-1,h:look.helmet??-1,d:look.deck??-1,ha:look.hat??-1,sc:look.scarf??-1,
     x:round(run.x),z:round(run.z),alt:round(run.altitude),yaw:round(run.yaw,1000),heading:round(run.heading??run.yaw,1000),
     speed:round(run.speed),edge:round(run.edge??run.turn),tuck:round(run.tuck),brake:round(run.brakeAmount??+run.brake),
     air:round(run.air),spin:round(run.spin,1000),flip:round(run.flip,1000),cork:round(run.cork||0,1000),grip:round(run.grip||0),
@@ -199,7 +199,7 @@ export class Crew {
     rider.name=name;
     rider.board=!!data.b;
     // Their own jacket if they picked one from the list, else a colour from their id.
-    const look=cleanLook({jacket:data.j,pants:data.p,helmet:data.h,deck:data.d});
+    const look=cleanLook({jacket:data.j,pants:data.p,helmet:data.h,deck:data.d,hat:data.ha,scarf:data.sc});
     rider.color=look.jacket!==undefined?JACKETS[look.jacket]:this.color(id);
     rider.outfit={...outfit(rider.board,look),jacket:rider.color};
     rider.resort=typeof data.r==='string'?data.r:null;

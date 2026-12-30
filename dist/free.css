@@ -125,19 +125,22 @@ body:not(.free) :is(#where,#mini,#prompts),.free #stats,.on-lift :is(#speedomete
 .swatches{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 14px}
 .swatch{width:36px;height:36px;border-radius:50%;border:3px solid #fffc;box-shadow:0 0 0 2px #cdd1ce}
 .swatch[aria-pressed=true]{box-shadow:0 0 0 3px var(--ink)}
+.swatch.bare{background:linear-gradient(135deg,#fff 46%,#c23b2a 46% 54%,#fff 54%)}
 dialog:has(.outfit){width:min(700px,94vw);padding:clamp(18px,3vw,34px)}
 dialog:has(.outfit) h2{margin-bottom:8px}
 .outfit{display:grid;grid-template-columns:37% 1fr;align-items:center;gap:12px}
 .outfit #rider-preview{margin:0;height:238px}
 .outfit .sport{margin:6px 0}
-.outfit~.caption{margin-bottom:5px}
-.outfit~.swatches{gap:12px;margin:0 0 12px}
-.outfit~.swatches .swatch{width:clamp(26px,4.7vw,34px);height:auto;aspect-ratio:1}
+.wardrobe .caption{margin-bottom:5px}
+.wardrobe{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}
+.wardrobe .swatches{gap:8px;margin:0 0 12px}
+.wardrobe .swatch{width:26px;height:auto;aspect-ratio:1}
 dialog #rider-done{margin-top:16px}
 @media(max-width:600px){
   .outfit{display:block}
-  .outfit~.swatches{gap:clamp(4px,1.9vw,8px);margin-bottom:10px}
-  .outfit~.swatches .swatch{width:min(32px,7vw)}
+  .wardrobe{display:block}
+  .wardrobe .swatches{gap:clamp(4px,1.9vw,8px);margin-bottom:10px}
+  .wardrobe .swatch{width:min(32px,7vw)}
   dialog:has(.outfit) h2{font-size:30px}
   .outfit #rider-preview{height:clamp(110px,calc(85dvh - 517px),155px)}
   .outfit .secondary{min-height:37px}
