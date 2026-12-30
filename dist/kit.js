@@ -2,6 +2,7 @@
 // models/README.md explains how to rebuild them. Everything here is optional:
 // until loadKit() finishes, or if it fails, the game draws its built-in shapes.
 import * as T from './vendor/three.module.js';
+import { windy } from './clothes.js';
 
 export const kit={ready:false,meshes:{},joints:{},maps:{},materials:{}};
 
@@ -51,10 +52,10 @@ export function readGLB(buffer){
   return {meshes,joints:doc.skins?.[0].joints.map(i=>doc.nodes[i].name)};
 }
 
-const files=['rider_ski','rider_board','trees','rocks','buildings','lifts','park','landmarks'];
-const colors=['rider_ski_color','rider_board_color','rocks_color','buildings_color','conifer_branches','conifer_far',
+const files=['rider_ski','rider_board','rider_wear','trees','rocks','buildings','lifts','park','landmarks'];
+const colors=['rider_ski_color','rider_board_color','rider_wear_color','rocks_color','buildings_color','conifer_branches','conifer_far',
   'panorama','cliff_color','spray_fan','spray_puff'];
-const data=['rider_ski_normal','rider_ski_orm','rider_ski_tint','rider_board_normal','rider_board_orm','rider_board_tint','rocks_normal','buildings_normal',
+const data=['rider_ski_normal','rider_ski_orm','rider_ski_tint','rider_board_normal','rider_board_orm','rider_board_tint','rider_wear_normal','rocks_normal','buildings_normal',
   'snow_groomed_normal','snow_powder_normal','snow_cuts','snow_banks','cliff_normal','buildings_color_alpha','conifer_branches_alpha',
   'conifer_far_alpha','panorama_alpha','spray_fan_alpha','spray_puff_alpha'];
 
@@ -114,9 +115,10 @@ function makeMaterials(m){
   for(const kind of ['ski','board']){
     const p='rider_'+kind, make=()=>new T.MeshStandardMaterial({map:m[p+'_color'],normalMap:m[p+'_normal'],normalScale:relief(1),
       roughnessMap:m[p+'_orm'],metalnessMap:m[p+'_orm'],roughness:1,metalness:1,envMapIntensity:1.04});
-    all[p]=make();
+    all[p]=windy(make());
     all[p+'_jacket']=make();
   }
+  all.rider_wear=new T.MeshStandardMaterial({map:m.rider_wear_color,normalMap:m.rider_wear_normal,normalScale:relief(1),roughness:.9,envMapIntensity:.8});
   for(const material of Object.values(all))material.userData.kit=true;
   return all;
 }

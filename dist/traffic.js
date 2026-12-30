@@ -1,6 +1,6 @@
 import * as T from './vendor/three.module.js';
 import { clamp, randomSeed } from './course.js';
-import { createRider, snowContact, dress } from './rider.js';
+import { createRider, snowContact, dress, LOOKS } from './rider.js';
 import { kit } from './kit.js';
 
 export const maxRiders=32;
@@ -234,6 +234,12 @@ export function slopeTraffic(world){
   };
 }
 
+// Two thirds of the crowd wear a hat and half a scarf, always the same on one rider.
+const crowdWear=r=>{
+  const k=Math.floor((r.phase||0)*977+r.size*331);
+  return {hat:k%3?LOOKS.hat[k%8]:-1,scarf:k%4<2?LOOKS.scarf[(k>>2)%8]:-1};
+};
+
 // A single articulated model per sport supplies the transforms for every
 // instance. Draw calls depend on the number of moving parts, not the crowd.
 export function createTraffic(world,scene){
@@ -280,8 +286,9 @@ export function createTraffic(world,scene){
       group.position.set(x,h(x,z)+.05,z);
       group.rotation.set(pitch,-yaw,roll,'YXZ');
       group.scale.setScalar(r.size);
-      pose({time:run.time+r.phase,speed,turn,bank:roll,crash:min(1,r.crash*3),fallSide:r.fallSide,
-        tuck:clamp((speed-11)/9,0,.7)});
+      const state={time:run.time+r.phase,speed,turn,bank:roll,crash:min(1,r.crash*3),fallSide:r.fallSide,
+        tuck:clamp((speed-11)/9,0,.7)};
+      pose(state);
       group.updateMatrixWorld(true);
       color.setHex(r.jacket);
       for(const {mesh,part} of parts){
@@ -294,7 +301,8 @@ export function createTraffic(world,scene){
       b.group.matrix.copy(group.matrix);
       b.paint(r.jacket);
       b.lod(hypot(x-run.x,z-run.z)+4);
-      b.update(model.rig);
+      b.wear(crowdWear(r));
+      b.update(model.rig,state);
     }
     for(const model of models)for(const {mesh} of model.parts){
       mesh.instanceMatrix.needsUpdate=true;

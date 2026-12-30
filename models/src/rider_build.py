@@ -26,6 +26,7 @@ def wj(v):
     for s in S:
         d=(v-hip[s])@unit(knee[s]-hip[s])
         hem=.12*sst(.065,-.08,q[:,1])+.77*sst(-.07,.10,d)*sst(.036,-.10,q[:,1])
+        hem*=1-.72*sst(-.02,.13,q[:,2])      # the long back panel hangs from the waist
         k=hem*sst(-.070,.070,q[:,0]*sg[s])*belt
         w[:,I['thigh'+s]]+=k; w[:,0]-=k
     return np.clip(w,0,1)
@@ -61,12 +62,11 @@ def cutHem(v):
     # to clear bent knees and longer over the seat. The easing curve is
     # monotone, so the placket never folds back through the zip.
     q=xf(v,T)
-    u=np.clip((.104-q[:,1])/.253,0,1)
+    u=np.clip((.104-q[:,1])/(.104-HEM),0,1)
     lower=u*u*(2-u)
     front=sst(.14,-.095,q[:,2])
-    v+=T[:3,1]*((.017+.103*front)*lower)[:,None]
-    v[:,2]-=(.038+.014*sst(-.094,-.14,q[:,1]))*lower*sst(.040,.180,q[:,2])
-    v[:,0]*=1+(.05*front-.035)*lower
+    v+=T[:3,1]*(.160*front*lower)[:,None]
+    v[:,0]*=1+.03*front*lower
     return v
 
 def shoulderPanels(o):
@@ -88,10 +88,38 @@ def shoulderPanels(o):
     bmesh.ops.triangulate(bm,faces=[f for f in bm.faces if len(f.verts)>3])
     bm.to_mesh(o.data); bm.free(); o.data.update()
 
+def openHem(o):
+    # The simulated shell is sealed. Cut its base away so the skirt is hollow,
+    # and even out the cut edge. Runs before cutHem shapes the hem line.
+    up=T[:3,1]; bm=bmesh.new(); bm.from_mesh(o.data)
+    # Everything below a level cut goes, with the rim that curls underneath.
+    bmesh.ops.bisect_plane(bm,geom=bm.verts[:]+bm.edges[:]+bm.faces[:],plane_co=G2B(T[:3,3]+up*(HEM+.034)),plane_no=G2B(up),clear_inner=True)
+    loose=[w for w in bm.verts if not w.link_faces]; bmesh.ops.delete(bm,geom=loose,context='VERTS')
+    for w in bm.verts:
+        if w.is_boundary: p=B2G(np.array(w.co)); w.co=Vector(G2B(p+up*(HEM+.010-xf(p,T)[1])))
+    bm.to_mesh(o.data); bm.free(); o.data.update()
+def lining(o):
+    # The inside of the skirt, a few millimetres in, meeting the shell at the hem.
+    v=coords(o); n=normals(o); q=xf(v,T); u=q[:,1]+.250-.160*sst(.14,-.095,q[:,2])
+    edges={}
+    for f in o.data.polygons:
+        for e in f.edge_keys: edges[e]=edges.get(e,0)+1
+    hem=np.zeros(len(v),bool); hem[[i for e,k in edges.items() if k==1 for i in e]]=True
+    w=v-n*(.009*sst(0,.014,u)*~hem)[:,None]
+    keep=[tuple(f.vertices)[::-1] for f in o.data.polygons if q[list(f.vertices),1].max()<.05]
+    ids=np.unique(np.concatenate([np.array(f) for f in keep])); at={int(k):i for i,k in enumerate(ids)}
+    l=bpy.data.meshes.new('lining'); l.from_pydata(G2B(w[ids]).tolist(),[],[[at[int(i)] for i in f] for f in keep]); l.update()
+    l.polygons.foreach_set('use_smooth',[True]*len(l.polygons))
+    ob=bpy.data.objects.new('lining',l); bpy.context.collection.objects.link(ob); return ob
+def pouch(q):
+    # Bellows pockets on the front of the skirt. Negative inside.
+    x=np.abs(q[:,0]); e=np.maximum(np.abs(x-.112-.10*(q[:,1]+.0))-.050,np.abs(q[:,1]-.006)-.052)
+    return np.where(q[:,2]<-.02,e,9.)
 def reg(n,ob,target,wf):
     hi[n]=ob; l=dup(ob,n+'_lo'); decimate(l,target) if target else None; lo[n]=l; W[n]=wf
-for n,t,wf in(('jacket',6600,wj),('pants',5600,wp)):
+for n,t,wf in(('jacket',9000,wj),('pants',7600,wp)):
     z=np.load(out('blend','hi_'+n+'.npz')); ob=mesh(n,z['v'],z['f'])
+    if n=='jacket': openHem(ob)
     v=coords(ob); q=xf(v,T); y,zq=q[:,1],q[:,2]
     # Narrow the bib above the hip sockets. The simulated leg capsules
     # would otherwise poke up through the belt on a high knee lift.
@@ -126,9 +154,13 @@ for n,t,wf in(('jacket',6600,wj),('pants',5600,wp)):
             folds+=.0055*np.sin(96*u-28*d[:,2])*sst(.12,.25,u)*(1-sst(.32,.44,u))*(v[:,0]*sg[k]>0)
     if n=='jacket':
         cutHem(v)
-        folds+=.0045*np.sin(90*y+22*zq)*sst(.12,.02,y)*sst(-.137,-.076,y)
+        folds+=.0040*np.sin(74*y+22*zq)*sst(.12,.02,y)*sst(-.20,-.10,y)
+        # Vertical gathers fall from the drawcord at the waist.
+        turn=np.arctan2(q[:,0],zq); folds+=.0050*np.sin(17*turn+2.2*vnoise(v*9,3))*sst(.05,-.12,y)*sst(HEM,HEM+.03,y)
+        p=pouch(xf(v,T)); folds+=(.0085+.004*sst(.022,.034,xf(v,T)[:,1]))*sst(.006,-.007,p)
     setcoords(ob,v+normals(ob)*folds[:,None]); reg(n,ob,t,wf)
-    if n=='jacket': shoulderPanels(lo[n])
+    if n=='jacket':
+        shoulderPanels(lo[n]); inside=lining(lo[n]); reg('lining',inside,0,wj)
 bone=lambda n:'head' if n in('helmet','face','frame','lens','gstrap','buff') else 'torso' if n in('pack','straps','webbing','hood') else 'hand'+n[-1] if n.startswith('glove') else 'gearL' if n.startswith('sbind') else 'gear'+n[-1]     # both snowboard bindings stay on the deck when the back boot steps out
 for n,d in P.items():
     if n.startswith(('sboot','sbind'))!=bd and n.startswith(('boot','bind','sboot','sbind')): continue
@@ -154,7 +186,8 @@ for o in L: o.data.materials.clear(); o.data.materials.append(mt)
 bk=sc.render.bake; bk.margin=5; bk.margin_type='EXTEND'; bk.use_clear=False
 for o in hi.values(): o.hide_render=True
 arr=lambda im:np.array(im.pixels[:],dtype=np.float32).reshape(R,R,4)
-ids,posn=uvraster([lo[n] for n in names],R); print('raster',round(time.time()-T0,1),flush=True)
+ids,posn=uvraster([lo[n] for n in names],R); atlas=ids.copy(); print('raster',round(time.time()-T0,1),flush=True)
+worn=('helmet','gstrap','buff','pack','webbing','straps')
 cache=out('blend',f'bake_{kind}.npz'); key=np.concatenate([coords(o)[:40].ravel() for o in L]+[np.array([tris(o) for o in L])])
 if os.path.exists(cache) and (z:=np.load(cache))['key'].shape==key.shape and np.allclose(z['key'],key): nrm,ao=z['nrm'],z['ao']
 else:
@@ -162,13 +195,19 @@ else:
     for n in names:
         h=hi[n]; h.hide_render=False; bpy.ops.object.select_all(action='DESELECT'); h.select_set(True); lo[n].select_set(True); bpy.context.view_layer.objects.active=lo[n]
         ex=.022 if n in('jacket','pants') else .008
-        if n.startswith(('ski','pole','deck')): h.hide_render=True; continue
+        if n.startswith(('ski','pole','deck','lining')): h.hide_render=True; continue
         for o in L: o.hide_render=o is not lo[n]
         bpy.ops.object.bake(type='NORMAL',use_selected_to_active=True,cage_extrusion=ex,max_ray_distance=ex*2,normal_space='TANGENT'); h.hide_render=True
     for o in L: o.hide_render=False
     nrm=arr(imgs['nrm'])[...,:3]; print('nrm',round(time.time()-T0,1),flush=True)
     tn.image=imgs['ao']; sc.cycles.samples=24; sc.world.light_settings.distance=.16
-    active(*L); bpy.ops.object.bake(type='AO'); ao=arr(imgs['ao'])[...,0]
+    # The game can take these off, so they leave no shade on what is beneath.
+    off=[lo[n] for n in names if n in worn]
+    for group in (off,[o for o in L if o not in off]):
+        for o in off: o.hide_render=group is not off
+        active(*group); bpy.ops.object.bake(type='AO')
+    for o in off: o.hide_render=False
+    ao=arr(imgs['ao'])[...,0]
     np.savez(cache,key=key,nrm=nrm.astype(np.float16),ao=ao.astype(np.float16)); print('ao',round(time.time()-T0,1),flush=True)
 
 # ---- paint every texel from its position on the rider
@@ -234,10 +273,19 @@ for i,n in enumerate(names):
         side=(x>.123)&~arm
         c[side&(d<0)]*=.61
         c,h=seam(c,h,np.where(side,d,9))
-        lower=y+.108-.099*sst(.14,-.095,zq)
+        lower=y-HEM-.030-.155*sst(.14,-.095,zq)
         c,h=seam(c,h,np.where(~arm,lower,9))
         c[~arm&(lower<0)]=.14
+        # Flap pockets with a pull tab, and a drawcord channel round the waist.
+        rimline=pouch(q); flap=y-.026
+        c[(rimline<0)&(flap>0)]*=.80
+        c,h=seam(c,h,np.where(~arm,rimline,9)); c,h=seam(c,h,np.where((rimline<0)&~arm,flap,9),.004)
+        c[(rimline<-.004)&(np.abs(flap)<.009)&(np.abs(x-.112)<.008)]=.05
+        c,h=seam(c,h,np.where(~arm,np.abs(y-.076)-.010,9),dark=.35)
         r[c[:,0]<.10]=.78
+    elif n=='lining':
+        c[:]=.20; r[:]=.62
+        a=np.arctan2(q[:,0],q[:,2])*.2; c,h=seam(c,h,(q[:,1]+a)%.05-.025,dark=.35); c,h=seam(c,h,(q[:,1]-a)%.05-.025,dark=.35)
     elif n=='hood':
         y,zq=q[:,1],q[:,2]
         edge=y-hoodLid(q)
@@ -290,7 +338,15 @@ for i,n in enumerate(names):
         c[vent&(Z-.7*Y>-.023)&(Z-.7*Y<-.010)]=orange
         c[vent&(Z-.7*Y<-.027)&(Z-.7*Y>-.046)]=navy
         h-=.0010*line(edge,.0014); own[:,1]=(c==cream).all(1)
-    elif b=='face': c[:]=C(0xc98f70); r[:]=.6
+    elif b=='face':
+        q=xf(p,H); X,Y,Z=np.abs(q[:,0]),q[:,1],q[:,2]
+        c[:]=C(0xcf9879); r[:]=.56
+        cold=np.maximum(sst(.030,.006,np.hypot(X-.040,np.hypot(Y+.030,Z+.080))),sst(.020,.004,np.linalg.norm(q-[0,-.028,-.116],axis=1)))
+        c=mixc(c,C(0xc9614f),.55*np.maximum(cold,.8*sst(.078,.090,X)))     # wind-chilled cheeks, nose and ears
+        c=mixc(c,C(0xa84a47),sst(.0095,.0050,np.abs(Y+.061))*sst(.026,.018,X)*(Z<-.080))
+        c[(np.abs(Y+.0608)<.0012)&(X<.021)&(Z<-.075)]=C(0x5a2222)
+        c=mixc(c,C(0x3a2114),.85*sst(.006,.003,np.abs(Y-.024+.10*np.maximum(X-.030,0)))*sst(.048,.042,X)*sst(.008,.013,X)*(Z<-.06))
+        c=mixc(c,C(0x5b3a2a),.30*sst(-.055,-.085,Y)*sst(.0,-.05,Z)*(.5+.5*vnoise(p*700,3)))
     elif b=='frame': c[:]=C(0x14171c); r[:]=.45; 
     elif b=='lens':
         q=xf(p,H); X,Y=q[:,0],q[:,1]
@@ -573,8 +629,26 @@ def finalmat(name,tint=None):
     m=texmat(name,a,nm,tint=tint); t=m.node_tree; b=t.nodes['Principled BSDF']; n=t.nodes.new('ShaderNodeTexImage'); n.image=bpy.data.images.load(orm,check_existing=True); n.image.colorspace_settings.name='Non-Color'
     k=t.nodes.new('ShaderNodeSeparateColor'); t.links.new(n.outputs[0],k.inputs[0]); t.links.new(k.outputs[1],b.inputs['Roughness']); t.links.new(k.outputs[2],b.inputs['Metallic']); return m
 mj=finalmat('Jacket',0x008698 if bd else 0xff3914); mr=finalmat('Rider')
+# The game shows or hides these: a helmet, a buff and a pack.
+mh,mb,mp=finalmat('Helmet'),finalmat('Buff'),finalmat('Pack')
+worn=dict(zip(worn,(mh,mh,mb,mp,mp,mp)))
+def wind(n,v):
+    """Red: how freely the wind moves this cloth. Blue: an inside face, whose normal points the other way."""
+    q=xf(v,T); y,z=q[:,1],q[:,2]; a=np.zeros(len(v))
+    if n in('jacket','lining'):
+        trunk=.20*sst(.47,.34,y)*sst(-.02,.08,z)+.08*sst(.44,.30,y)
+        a=np.maximum(trunk,sst(.075,HEM,y+.05*sst(.05,-.1,z)))
+        for k in S:
+            u=(v-sho[k])@unit(elb[k]-sho[k]); g=(v-elb[k])@fore[k]
+            s=sst(.02,.05,cone(v,sho[k],elb[k],.02,.02)); sleeve=(q[:,0]*sg[k]>.20)*sst(.06,.17,u)*sst(.19,.09,g); a=np.where(q[:,0]*sg[k]>.20,.42*sleeve,a)
+    elif n=='pants':
+        for k in S:
+            u=(v-hip[k])@unit(knee[k]-hip[k]); g=(v-knee[k])@unit(ank[k]-knee[k])
+            leg=sst(.10,.26,u)*sst(.0,.0001,q[:,0]*sg[k]); back=.5+.5*sst(-.03,.07,(v-knee[k])[:,2]); a=np.maximum(a,.62*leg*back*sst(.40,.30,g))
+    elif n=='hood': a=.25*sst(.02,.14,z)
+    return a
 for n,o in lo.items():
-    o.data.materials.clear(); o.data.materials.append(mj if n in ('jacket','hood') else mr)
+    o.data.materials.clear(); o.data.materials.append(mj if n in ('jacket','hood','lining') else worn.get(n,mr))
     if n=='jacket':
         o.data.materials.append(mr)
         centers=B2G([poly.center for poly in o.data.polygons])
@@ -583,7 +657,9 @@ for n,o in lo.items():
             u=(centers-sho[k])@unit(elb[k]-sho[k])
             mask|=(centers[:,0]*sg[k]>.229)&(u>.063)&(u<.155)
         o.data.polygons.foreach_set('material_index',mask.astype(np.int32))
-    w=W[n](coords(o)); w/=w.sum(1,keepdims=True)
+    co=coords(o); col=np.zeros((len(co),4),np.float32); col[:,0]=wind(n,co); col[:,2]=n=='lining'; col[:,3]=1
+    o.data.color_attributes.new('Color','FLOAT_COLOR','POINT').data.foreach_set('color',col.ravel())
+    w=W[n](co); w/=w.sum(1,keepdims=True)
     for b in np.nonzero(w.max(0)>0)[0]:
         g=o.vertex_groups.new(name=BONES[b])
         for v in np.nonzero(w[:,b]>.002)[0]: g.add([int(v)],float(w[v,b]),'REPLACE')
@@ -596,7 +672,21 @@ for s in S: ends.update({'arm'+s:(sho[s],elb[s]),'fore'+s:(elb[s],wrist[s]),'han
 for b in BONES: e=am.edit_bones.new(b); e.head,e.tail=[Vector(G2B(np.array(v))) for v in ends[b]]
 bpy.ops.object.mode_set(mode='OBJECT')
 lods=[ob]
-for i,t in enumerate((6000,1500)): o=dup(ob,f'{pre}_lod{i+1}'); decimate(o,t); lods.append(o)
+def keepInside(o):
+    # A simplified triangle can cut a corner in the texture and pick up another
+    # part's colours. Shrink its share of the texture until it stays at home.
+    me=o.data; bm=bmesh.new(); bm.from_mesh(me); bmesh.ops.triangulate(bm,faces=bm.faces); bm.to_mesh(me); bm.free(); n=len(me.loops); uv=np.empty(n*2,np.float32); layer=me.uv_layers.active.data; layer.foreach_get('uv',uv)
+    tri=uv.reshape(-1,3,2).astype(float); part=lambda q:atlas[tuple(np.clip((q*R).astype(int),0,R-1)[...,k] for k in(1,0))]
+    w=np.random.default_rng(2).dirichlet((1,1,1),48)
+    home=np.array([np.bincount(a+1).argmax()-1 for a in part(tri@np.eye(2))]); mid=tri.mean(1); area=np.linalg.norm(np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0])[...,None],axis=-1)
+    stray=lambda v:(part(np.einsum('sk,fkd->fsd',w,v))!=home[:,None]).mean(1)
+    # Shrink towards whichever corner or centre is safely inside.
+    first=stray(tri); best,least=tri.copy(),first.copy()
+    for k in(.7,.4,.15,.02):
+        for c in(mid,tri[:,0]*.8+mid*.2,tri[:,1]*.8+mid*.2,tri[:,2]*.8+mid*.2):
+            v=c[:,None]+(tri-c[:,None])*k; s=stray(v); m=(least>.02)&(s<least-.01); best[m]=v[m]; least[m]=s[m]
+    layer.foreach_set('uv',best.astype(np.float32).ravel()); print(o.name,'triangles reading another part:',int((first>.02).sum()),'->',int((least>.02).sum()),'of',len(tri),flush=True)
+for i,t in enumerate((7600,1900)): o=dup(ob,f'{pre}_lod{i+1}'); decimate(o,t); keepInside(o); lods.append(o)
 for o in lods:
     o.data.validate(clean_customdata=False)    # remove coincident faces left by decimation
     o.parent=rig

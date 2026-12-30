@@ -17,21 +17,26 @@ function layer(out,clip,phase,weight){
   for(let k=0;k<out.length;k++)out[k]+=mix(clip[i+k],clip[j+k],frame%1)*.001*weight;
 }
 
-// Colours a rider can pick for each part; the first pants, helmet and deck
-// entries are the defaults. Only indices travel to friends, so a peer can
+// Colours a rider can pick for each part; the first pants, helmet, deck, hat and
+// scarf entries are the defaults, and `bare` goes without. Only indices travel to friends, so a peer can
 // never paint someone with anything off these lists.
+const bare = -1;
 export const LOOKS = {
   jacket: [0xff3914, 0x008698, 0xf2b705, 0x1f6fff, 0x7d3cff, 0x00a86b, 0xe83e8c, 0x1c2433, 0xf1ede2],
   pants:  [navy, 0x15171c, 0x5d6672, 0xe6e2d6, 0xb8321e, 0x00727f, 0x56652c, 0x4b2d8c],
   helmet: [white, 0x16191f, 0xe8452c, 0xf2b705, 0x1f6fff, 0xe83e8c, 0x00a86b, 0x7b8592],
-  deck:   [cyan, orange, 0xf2d33a, 0xe83e8c, 0x00a86b, 0x7d3cff, white, 0x16191f]
+  deck:   [cyan, orange, 0xf2d33a, 0xe83e8c, 0x00a86b, 0x7d3cff, white, 0x16191f],
+  hat:    [0xf7a30a, 0xe8452c, 0x1f6fff, 0x00a86b, 0xe83e8c, 0xf1ede2, 0x3a4354, 0x7d3cff, bare],
+  scarf:  [0xf7a30a, 0xd8322b, 0xf1ede2, 0x1f6fff, 0x00a86b, 0xe83e8c, 0x3a4354, 0x7d3cff, bare]
 };
 export const JACKETS = LOOKS.jacket;
 export const jacketColor = (board, pick) => JACKETS[pick] ?? (board ? 0x008698 : 0xff3914);
 // A look of picked indices as colours, with the defaults for anything unpicked.
 export function outfit(board, look = {}) {
   return {jacket: jacketColor(board, look.jacket), pants: LOOKS.pants[look.pants] ?? navy,
-    helmet: LOOKS.helmet[look.helmet] ?? white, deck: LOOKS.deck[look.deck] ?? cyan};
+    helmet: LOOKS.helmet[look.helmet] ?? white, deck: LOOKS.deck[look.deck] ?? cyan,
+    // Someone who picked a helmet colour wears the helmet until they pick a hat.
+    hat: LOOKS.hat[look.hat] ?? (LOOKS.helmet[look.helmet] === undefined ? LOOKS.hat[0] : bare), scarf: LOOKS.scarf[look.scarf] ?? LOOKS.scarf[0]};
 }
 // Keep only indices that exist, so a bad value from anywhere falls back to the default.
 export function cleanLook(look) {
@@ -166,7 +171,7 @@ function span(mesh, from, to) {
 
 // `simple` riders are bare rigs for crowds. Others wear the sculpted body once
 // it has loaded, and the rig's own shapes stay hidden.
-export function createRider(board = false, jacket = 0xfa4124, {pants = navy, helmet = white, deck: tip = cyan, simple = false} = {}, weather) {
+export function createRider(board = false, jacket = 0xfa4124, {pants = navy, helmet = white, deck: tip = cyan, hat, scarf, simple = false} = {}, weather) {
   const sculpted = kit.ready && !simple;
   if(sculpted)simple = true;
   const group = new THREE.Group();
@@ -735,7 +740,7 @@ export function createRider(board = false, jacket = 0xfa4124, {pants = navy, hel
   const rig = {torso,head,limbs,pelvis};
   if (!sculpted) return {group, pose, equipment, rig, lod(){},
     show(body,gear){ for(const part of group.children)part.visible=body||gear&&part!==torso; }};
-  const body = dress(rig,board,{jacket,pants,helmet,deck:tip},weather);
+  const body = dress(rig,board,{jacket,pants,helmet,deck:tip,hat,scarf},weather);
   for (const part of group.children) part.visible = false;
   group.add(body.group);
   body.update(rig);
@@ -765,7 +770,7 @@ export function jacketSleeves(group,jacket){
 export function dress(rig,board,look,weather) {
   if (!hasRest()) setRest(board ? createRider(false,look.jacket,{simple:true}).rig : rig);
   // The models already wear the default pants, helmet and deck.
-  const picked = {jacket:look.jacket};
+  const picked = {jacket:look.jacket,hat:look.hat,scarf:look.scarf};
   for (const part of ['pants','helmet','deck']) if (look[part] !== LOOKS[part][0]) picked[part] = look[part];
   return createBody(board,picked,weather);
 }

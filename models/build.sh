@@ -18,6 +18,7 @@ if want riders; then
   node src/dump_poses.mjs
   run rider_geo jacket; run rider_geo pants
   run rider_build ski; run rider_build board
+  run rider_wear
 fi
 if want rocks; then
   for rock in rock_a rock_b rock_c crag_a crag_b; do run rocks $rock; done

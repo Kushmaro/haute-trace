@@ -86,7 +86,7 @@ for(const [id,x,z,yaw] of [
   });
 
   if(id==='tignes')test('Double M · holding Jump over a short roller keeps the hands loaded until release',()=>{
-    const run=new FreeRide(world,true),rider=createRider(true),view={rider};
+    const run=new FreeRide(world,true),rider=createRider(true),view={rider,pivot:rider.group};
     run.place(x,z,yaw);
     run.speed=6.5;
     let previous,hops=0;

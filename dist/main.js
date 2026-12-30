@@ -663,13 +663,13 @@ async function meet(){
   }
 }
 // Your rider: skis or a board (mid-ride in a free ride) and colours for the
-// jacket, pants, helmet and skis or board, with a turning preview. Everything
+// jacket, pants, headwear, scarf and skis or board, with a turning preview. Everything
 // applies at once, and friends see the new rider with their next message.
 const myLook=()=>cleanLook(prefs.look);
 function riderMenu(){
   const swap=!run||run.free||!paused();
   const hex=c=>'#'+c.toString(16).padStart(6,'0');
-  const parts=[['jacket','Jacket'],['pants','Pants'],['helmet','Helmet'],['deck','']];
+  const parts=[['jacket','Jacket'],['pants','Pants'],['hat','Beanie'],['helmet','Helmet'],['scarf','Scarf'],['deck','']];
   modal('Your rider','<div class="outfit"><canvas id="rider-preview" aria-hidden="true"></canvas><div>'+
     (swap?'<div class="sport"><button id="rider-skis" class="secondary">Skier</button><button id="rider-board" class="secondary">Snowboarder</button></div>':
       '<p class="caption">You can switch between skis and a board in a free ride.</p>')+
@@ -678,14 +678,15 @@ function riderMenu(){
     '<div class="sport shapes" role="group" aria-label="Snowboard type">'+
     Object.entries(boards).map(([id,d])=>'<button data-shape="'+id+'">'+d.name+'</button>').join('')+
     '</div><p id="board-feel"></p></div></div></div>'+
-    parts.map(([part,name])=>'<p class="caption" id="label-'+part+'">'+name+'</p><div class="swatches">'+LOOKS[part].map((c,i)=>
-      '<button class="swatch" data-part="'+part+'" data-pick="'+i+'" aria-label="'+(name||'Deck')+' colour '+(i+1)+'" style="background:'+hex(c)+'"></button>').join('')+'</div>').join('')+
+    '<div class="wardrobe">'+parts.map(([part,name])=>'<div><p class="caption" id="label-'+part+'">'+name+'</p><div class="swatches">'+LOOKS[part].map((c,i)=>
+      c<0?part==='hat'?'':'<button class="swatch bare" data-part="'+part+'" data-pick="'+i+'" aria-label="No '+part+'"></button>':
+      '<button class="swatch" data-part="'+part+'" data-pick="'+i+'" aria-label="'+(name||'Deck')+' colour '+(i+1)+'" style="background:'+hex(c)+'"></button>').join('')+'</div></div>').join('')+'</div>'+
     action('rider-done',paused()?'Back to riding':'Done'),()=>{close();(paused()?pauseMenu:dismiss)();},swap);
   const preview=riderPreview($('rider-preview'));
   function close(){preview.stop();}
   const mark=()=>{
     const look=outfit(board,myLook());
-    for(const b of panel.querySelectorAll('[data-part]'))b.setAttribute('aria-pressed',LOOKS[b.dataset.part][+b.dataset.pick]===look[b.dataset.part]);
+    for(const b of panel.querySelectorAll('[data-part]'))b.setAttribute('aria-pressed',LOOKS[b.dataset.part][+b.dataset.pick]===look[b.dataset.part]&&(b.dataset.part!=='helmet'||look.hat<0));
     $('label-deck').textContent=board?'Board':'Skis';
     if(swap){$('rider-skis').setAttribute('aria-pressed',!board);$('rider-board').setAttribute('aria-pressed',board);}
     $('board-setup').hidden=!board||!swap;
@@ -721,7 +722,10 @@ function riderMenu(){
   for(const b of panel.querySelectorAll('[data-foot]'))b.onclick=()=>{prefs.goofy=b.dataset.foot==='right';apply();};
   for(const b of panel.querySelectorAll('[data-shape]'))b.onclick=()=>{prefs.boardType=b.dataset.shape;apply();};
   for(const b of panel.querySelectorAll('[data-part]'))b.onclick=()=>{
-    prefs.look={...myLook(),[b.dataset.part]:+b.dataset.pick};apply();
+    prefs.look={...myLook(),[b.dataset.part]:+b.dataset.pick};
+    // A helmet colour puts the helmet on in place of the beanie.
+    if(b.dataset.part==='helmet')prefs.look.hat=LOOKS.hat.indexOf(-1);
+    apply();
   };
   $('rider-done').onclick=()=>{close();(paused()?resume:dismiss)();};
   panel.addEventListener('close',close,{once:true});
