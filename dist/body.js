@@ -608,7 +608,7 @@ export function createBody(board,look,weather){
     group,
     wear:put,
     update:(rig,state={})=>skin(rig,bones,board,state,dressed()&&wear),
-    paint(color){const m=jacketMaterial(kind,color);for(const mesh of levels)mesh.material=[m,rest];},
+    paint(color,suit={}){const worn=[jacketMaterial(kind,color),outfitMaterial(kind,suit)];for(const mesh of levels)mesh.material=worn;},
     lod(distance){
       const next=distance<13?0:distance<42?1:2;
       if(next===level)return;

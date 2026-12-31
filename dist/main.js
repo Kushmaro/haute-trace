@@ -991,7 +991,17 @@ function finish() {
 }
 // Phones buzz on impacts. Android only; other browsers have no vibrate().
 const buzz={land:18,trick:[20,40,30],crash:[70,40,90]};
+// Stamp a trick's name on screen as the rider lands. The grade follows, and points count up in size.
+function slam(impact){
+  const hit=(id,from,delay,duration)=>$(id).animate([{scale:from,opacity:0},{scale:.96,opacity:1,offset:.62},{scale:1,opacity:1}],
+    {duration,delay,fill:'backwards',easing:'cubic-bezier(.3,.7,.3,1)'});
+  hit('callout',1.35+.4*Math.min(1,impact),0,260);
+  hit('sub',1.5,130,240);
+  $('combo').animate([{scale:1},{scale:1.22,offset:.35},{scale:1}],{duration:340,delay:90,easing:'ease-out'});
+}
 function signal(name,text='',sub=''){
+  // Only a scored landing arrives without its own second line.
+  const landed=name==='trick'&&!sub;
   if(text==='Summit'&&sub==='Tovière')sub='Creux → Val d’Isère';
   if(text==='Summit'&&sub==='Tommeuses')sub='Henri → Val Claret';
   if(name==='crash'&&canPractice())sub=usingController?'Hold D-pad up to rewind':touchUI()?'Hold the rewind arrow to retry':'Hold Backspace to rewind';
@@ -1008,6 +1018,7 @@ function signal(name,text='',sub=''){
   $('messages').classList.toggle('long',text.length>22);
   $('callout').textContent=text;
   $('sub').textContent=sub;
+  if(landed&&!reduceMotion.matches)slam(run.impact||0);
   noticeUntil=run.time+(name==='trick'?1.65:.96);
 }
 function changeCamera(){

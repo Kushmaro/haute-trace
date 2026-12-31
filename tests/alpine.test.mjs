@@ -151,3 +151,27 @@ for (const [resort, sun, x, z] of [
     assert.equal(disposed,1);
   });
 }
+test('the snow shader defines every helper it calls when the detailed models fail to load',t=>{
+  const ready=kit.ready;
+  t.after(()=>{kit.ready=ready;});
+  kit.ready=false;
+  const noise=snowNoise(new Vector3(-64,34,-32),false),material=alpineSnow(noise,{});
+  const shader={...ShaderLib.lambert,uniforms:{}};
+  material.onBeforeCompile(shader);
+  assert.ok(!material.defines?.SCULPTED);
+  // Drop the blocks the compiler skips without the SCULPTED define.
+  const live=[],stack=[];
+  for(const line of shader.fragmentShader.split('\n')){
+    const word=line.trim();
+    if(/^#if/.test(word))stack.push(word!=='#ifdef SCULPTED');
+    else if(/^#else/.test(word)&&!stack.at(-1))stack[stack.length-1]=true;
+    else if(/^#endif/.test(word))stack.pop();
+    else if(stack.every(Boolean))live.push(line);
+  }
+  const code=live.join('\n');
+  for(const name of ['facets','bend','readSurface','cutHeight','gradients']){
+    assert.ok(!code.includes(name+'(')||new RegExp('(float|vec3|mat2) '+name+'\\(').test(code),name);
+  }
+  material.dispose();
+  noise.dispose();
+});

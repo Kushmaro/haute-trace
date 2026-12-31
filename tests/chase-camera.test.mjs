@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Group, HemisphereLight, Matrix4, PerspectiveCamera, Vector3, Vector4 } from '../dist/vendor/three.module.js';
-import { View, orientRider } from '../dist/view.js';
+import { View, landingJolt, orientRider } from '../dist/view.js';
 import { FreeRide } from '../dist/resort.js';
+import { Run, makeCourse } from '../dist/course.js';
 import { createRider } from '../dist/rider.js';
 
 // Exercise the real follow rig, including projection, without a WebGL context.
@@ -265,6 +266,101 @@ test('the chase camera absorbs a heavy landing without snapping its pitch at tou
   assert.ok(peak>6);
   assert.equal(run.landingGrade,'Heavy landing');
   assert.equal(run.air,0);
+});
+
+test('a big jump drops the lens and opens it out, then returns before touchdown',()=>{
+  const fly=(v,options={},mode=0)=>{
+    const {run,draw,camera}=scene(options);
+    for(let i=0;i<60;i++)draw(mode);
+    const frame=()=>({fov:camera.fov,above:camera.position.y-2200-run.air,back:Math.abs(camera.position.z-run.z)});
+    const ground=frame();
+    run.launch(v,0);
+    let middle,last=ground;
+    while(run.air>0){
+      run.step(1/60,{});
+      draw(mode);
+      if(!middle&&run.vy<0)middle=frame();
+      if(run.air>0)last=frame();
+    }
+    return {ground,middle,last};
+  };
+  const big=fly(11),hop=fly(3),still=fly(11,{reduced:true}),plain=fly(3,{reduced:true});
+  assert.ok(big.middle.fov>big.ground.fov+5&&big.middle.back>big.ground.back+1.3,JSON.stringify(big));
+  assert.ok(big.middle.above<big.ground.above-1.2);
+  assert.ok(big.last.fov<big.ground.fov+3.5,JSON.stringify(big));
+  assert.ok(hop.middle.fov<hop.ground.fov+1.5);
+  assert.ok(Math.abs(still.middle.fov-still.ground.fov)<.01&&Math.abs(plain.middle.fov-plain.ground.fov)<.01);
+});
+
+test('on a steep slope or an arcade course a small hop leaves the big jump view alone',()=>{
+  for(const grade of [.3,.7,1.2]){
+    const {run,draw,view}=scene({ground:(x,z)=>2200+grade*z});
+    run.speed=24;
+    draw();
+    // Leave the slope with only enough lift for a small roll.
+    run.launch(3,0,grade);
+    let peak=0;
+    for(let i=0;i<240&&run.air>0;i++){
+      const y=run.course.ground(run.x,run.z);
+      run.z-=run.flightSpeed/60;
+      run.inAir(1/60,{},0,run.course.ground(run.x,run.z)-y);
+      draw();
+      peak=Math.max(peak,view.loft);
+    }
+    assert.ok(peak<.1,grade+': '+peak);
+  }
+  const course=makeCourse(0),run=new Run(course,true),{view}=scene();
+  run.s=200;run.speed=24;run.launch(6+24*.11,0);
+  view.sky={style:{}};
+  let last=0;
+  for(let i=0;i<240&&run.air>0;i++){
+    run.s+=24/60;
+    run.inAir(1/60,{},0);
+    view.follow(run,1/60,0,course.ground(run.x,run.s),Math.atan((course.ground(run.x,run.s+10)-course.ground(run.x,run.s-10))/20),0);
+    if(run.air>0)last=view.loft;
+  }
+  assert.ok(last<.35,'arcade: '+last);
+});
+
+test('a landing jolts the lens in proportion to the impact, then settles, and rewinds exactly',()=>{
+  const ages=Array.from({length:60},(_,i)=>i/100), peak=hit=>Math.max(...ages.map(t=>landingJolt(t,hit)));
+  assert.equal(landingJolt(0,1),0);
+  assert.equal(landingJolt(-1,1),0);
+  assert.equal(landingJolt(.1),0);
+  assert.ok(peak(1)>.08&&peak(1)<.15);
+  assert.ok(Math.abs(peak(.4)-.4*peak(1))<1e-9);
+  assert.ok(ages.filter(t=>t>.45).every(t=>Math.abs(landingJolt(t,1))<.006));
+  assert.equal(landingJolt(.6,1),0);
+});
+
+test('jumping again straight after a hard landing does not snap the lens back up',()=>{
+  // Compare with the same hop and no impact, which leaves only the jolt.
+  const lens=impact=>{
+    const {run,draw,camera}=scene(), out=[];
+    draw();
+    Object.assign(run,{time:5,touchdown:5,impact});
+    for(let i=0;i<30;i++){
+      run.time+=1/60;
+      if(i===5)run.air=.14;
+      draw();
+      out.push(camera.position.y);
+    }
+    return out;
+  };
+  const still=lens(0), jolts=lens(1).map((y,i)=>still[i]-y);
+  assert.ok(Math.max(...jolts)>.08);
+  for(let i=1;i<jolts.length;i++)assert.ok(Math.abs(jolts[i]-jolts[i-1])<.05,jolts.join());
+});
+
+test('a loaded carve rolls the horizon further than a gentle one, up to a few degrees',()=>{
+  const roll=edge=>{
+    const {run,draw,camera}=scene();
+    run.speed=30;
+    for(let i=0;i<180;i++){run.edge=edge;run.heading+=edge*.42/60;draw();}
+    return Math.abs(camera.rotation.z);
+  };
+  const soft=roll(.3), hard=roll(1);
+  assert.ok(hard>2.5*soft&&hard>.05&&hard<.125,[soft,hard].join());
 });
 
 test('a grazing wall eases the boom over the open shoulder before a projecting balcony',()=>{

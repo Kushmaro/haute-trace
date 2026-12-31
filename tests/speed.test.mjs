@@ -82,7 +82,7 @@ function cameraPass(tier,float=true){
   },dispose(){pass.dispose();noise.dispose();}};
 }
 
-test('one ACES fit at every quality with smooth exposure recovery and a non-float fallback',()=>{
+test('one tone fit at every quality with smooth exposure recovery and a non-float fallback',()=>{
   for(const [tier,float] of [[0,false],[1,true],[2,false],[2,true],[3,true]]){
     const graph=cameraPass(tier,float);
     graph.pass.adaptLight(1,0,true);

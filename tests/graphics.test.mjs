@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as T from '../dist/vendor/three.module.js';
 import { Graphics } from '../dist/graphics.js';
 import { View } from '../dist/view.js';
-import { snowfall, spindrift } from '../dist/weather.js';
+import { groundDrift, snowfall, spindrift } from '../dist/weather.js';
 import { snowNoise } from '../dist/alpine.js';
 import { speedPass } from '../dist/speed.js';
 import { terraceMix } from '../dist/venues.js';
@@ -125,10 +125,17 @@ test('camera-following shadows stay aligned with the texel grid on both sun bear
 
 test('fresh snow is reversible, and blowing snow only comes from high convex ridges',()=>{
   const scene=new T.Scene(),update=snowfall(scene,false,true);
-  const [snow]=scene.children;
-  update(9,844,true);
+  const [snow]=scene.children, eye=new T.Vector3(), {ride}=snow.material.uniforms;
+  update(9,844,true,eye);
   assert.ok(snow.visible);
-  update(1,844,false);
+  // Flakes streak with the lens, the same on rewind at double speed, but not across a cut.
+  update(9.02,844,true,eye.set(0,0,-.5));
+  assert.ok(Math.abs(ride.value.z+25)<1e-6);
+  update(8.98,844,true,eye.set(0,0,.5));
+  assert.ok(Math.abs(ride.value.z+25)<1e-6);
+  update(9,844,true,eye.set(0,0,-90));
+  assert.equal(ride.value.length(),0);
+  update(1,844,false,eye);
   assert.equal(snow.visible,false);
   assert.equal(snow.material.uniforms.time.value,1);
   const world={east:-8500,ground:(x,z)=>z<0?1500:2900-Math.abs(x+8790)*.62};
@@ -149,4 +156,22 @@ test('terrace stereo follows the listener, centres close to the source and uses 
   assert.equal(mix(Math.PI/2).behind,0);
   assert.deepEqual(terraceMix(world,30,0,0),{party:1,partyPan:0,behind:0});
   assert.equal(terraceMix(world,400,0,0).party,0);
+});
+
+test('loose snow blows along the slope only at speed, and a rewind draws the same grains',()=>{
+  const scene=new T.Scene(),drift=groundDrift(scene,false,false),phone=new T.Scene();
+  groundDrift(phone,false,true);
+  const [grains]=scene.children,{uniforms}=grains.material;
+  assert.ok(phone.children[0].geometry.attributes.position.count<.5*grains.geometry.attributes.position.count);
+  const course=(x,z)=>2000+.2*x-.4*z, eye=(z)=>new T.Vector3(3,2003,z);
+  drift(1,900,0,eye(0),course);
+  assert.equal(grains.visible,false);
+  drift(1.1,900,14,eye(-1.4),course);
+  assert.ok(grains.visible&&uniforms.strength.value>.5);
+  assert.ok(Math.abs(uniforms.ride.value.z+14)<1e-6);
+  assert.ok(uniforms.slope.value.distanceTo(new T.Vector3(.2,-.4,2000+.6+.56))<1e-6);
+  drift(1,900,14,eye(0),course);
+  assert.ok(Math.abs(uniforms.ride.value.z+14)<1e-6);
+  drift(1.1,900,14,eye(500),course);
+  assert.equal(uniforms.ride.value.length(),0);
 });
