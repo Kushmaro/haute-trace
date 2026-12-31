@@ -149,7 +149,7 @@ export function slopeTraffic(world){
       const next=line(world,r,s+3);
       if(world.ground(next.x,next.z)>world.ground(x,z)+.45)continue;
       serial++;
-      riders.push({...r,x,z,yaw:atan2(next.x-x,z-next.z),turn:0,pace:r.speed,crash:0});
+      riders.push({...r,x,z,yaw:atan2(next.x-x,z-next.z),turn:0,brake:0,pace:r.speed,crash:0});
       return true;
     }
     return false;
@@ -207,7 +207,9 @@ export function slopeTraffic(world){
       const next=line(world,r,r.s+5);
       const grade=(world.ground(r.x,r.z)-world.ground(next.x,next.z))/5;
       const target=clamp(min(r.pace+grade*10,limit,Math.sqrt(12*(r.path.length-r.s))),1,18);
-      r.speed+=clamp(target-r.speed,-8*dt,2.4*dt);
+      const change=clamp(target-r.speed,-8*dt,2.4*dt);
+      r.speed+=change;
+      r.brake+=(clamp(-change/dt/5-.1,0,.8)-r.brake)*(1-Math.exp(-6*dt));
       const s=min(r.path.length,r.s+r.speed*dt/hypot(1,grade));
       const p=line(world,r,s);
       const d=hypot(p.x-r.x,p.z-r.z);
@@ -220,8 +222,10 @@ export function slopeTraffic(world){
       }
       const yaw=atan2(next.x-x,z-next.z);
       const delta=atan2(sin(yaw-r.yaw),cos(yaw-r.yaw));
-      r.yaw+=clamp(delta,-1.7*dt,1.7*dt);
-      r.turn+=(clamp(delta*4,-.78,.78)-r.turn)*(1-Math.exp(-7*dt));
+      const swing=clamp(delta,-1.7*dt,1.7*dt);
+      r.yaw+=swing;
+      // Lean until gravity balances the pull of the turn.
+      r.turn+=(clamp(1.25*atan(r.speed*swing/(9.81*dt)),-.85,.85)-r.turn)*(1-Math.exp(-5*dt));
       r.x=x;r.z=z;r.s=s;r.stopped=false;
     }
     if(dt)contacts(world,riders,run,from,dt);
@@ -239,6 +243,16 @@ const crowdWear=r=>{
   const k=Math.floor((r.phase||0)*977+r.size*331);
   return {hat:k%3?LOOKS.hat[k%8]:-1,scarf:k%4<2?LOOKS.scarf[(k>>2)%8]:-1};
 };
+
+// A handful of outfits, so the crowd shares its materials. Riders in the first wear the defaults.
+const suits=[[0,0,0],[1,1,1],[2,0,3],[5,4,6],[3,1,5],[4,7,2],[7,5,4]].map(([pants,helmet,deck])=>{
+  const suit={};
+  if(pants)suit.pants=LOOKS.pants[pants];
+  if(helmet)suit.helmet=LOOKS.helmet[helmet];
+  if(deck)suit.deck=LOOKS.deck[deck];
+  return suit;
+});
+const crowdSuit=r=>suits[Math.floor((r.phase||0)*613+r.size*457)%suits.length];
 
 // A single articulated model per sport supplies the transforms for every
 // instance. Draw calls depend on the number of moving parts, not the crowd.
@@ -262,7 +276,7 @@ export function createTraffic(world,scene){
       if(!crowd[i]){
         const b=crowd[i]=dress(model.rig,board,{jacket:0xffffff});
         b.group.matrixAutoUpdate=false;
-        b.group.traverse(o=>{ if(o.isMesh)o.castShadow=true; });
+        b.group.traverse(o=>{ if(o.isMesh)o.castShadow=o.receiveShadow=true; });
         scene.add(b.group);
       }
       return crowd[i];
@@ -287,7 +301,8 @@ export function createTraffic(world,scene){
       group.rotation.set(pitch,-yaw,roll,'YXZ');
       group.scale.setScalar(r.size);
       const state={time:run.time+r.phase,speed,turn,bank:roll,crash:min(1,r.crash*3),fallSide:r.fallSide,
-        tuck:clamp((speed-11)/9,0,.7)};
+        tuck:clamp((speed-11)/9,0,.7)*(1-min(1,1.4*Math.abs(turn))),brake:r.brake||0,
+        steer:turn,flex:min(1,1.3*Math.abs(turn))};
       pose(state);
       group.updateMatrixWorld(true);
       color.setHex(r.jacket);
@@ -299,7 +314,7 @@ export function createTraffic(world,scene){
       const b=model.body(model.used++);
       b.group.visible=true;
       b.group.matrix.copy(group.matrix);
-      b.paint(r.jacket);
+      b.paint(r.jacket,crowdSuit(r));
       b.lod(hypot(x-run.x,z-run.z)+4);
       b.wear(crowdWear(r));
       b.update(model.rig,state);

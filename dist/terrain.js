@@ -276,7 +276,7 @@ function* buildTile(world,shadeAt,left,top,step,edge){
 }
 
 function markers(world,scene){
-  const points=[];
+  const points=[],stakes=[];
   const hotels=[],signs=signView(world,scene);
   for(const [name,,[x,z]] of residences[world.id]||[]){
     const house=world.houses.find(h=>wallDistance(h,x,z)===0);
@@ -288,10 +288,11 @@ function markers(world,scene){
   }
   for(const piste of world.pistes){
     const {points:line,width}=piste;
-    let s=0,next=23;
+    let s=0,next=23,mark=0;
     for(let i=1;i<line.length;i++){
       const [x,z]=line[i-1],[a,b]=line[i], len=hypot(a-x,b-z);
-      for(;next<s+len;next+=31){
+      // Slim bamboo stakes fill the gaps between the poles.
+      for(;next<s+len;next+=31/4,mark++){
         if(world.sparkEntrance?.piste===piste&&next<30)continue;
         const t=(next-s)/len, yaw=Math.atan2(a-x,z-b);
         for(const side of [-1,1]){
@@ -300,7 +301,12 @@ function markers(world,scene){
           if(edge<2)continue;
           const u=px+dx*edge,v=pz+dz*edge;
           if(world.parkAt(u,v)||signs.occupied(u,v))continue;
-          points.push({x:u,z:v,y:world.surface(u,v),piste,right:side===1});
+          // Where runs merge, don't fence off the middle of the other one.
+          if(mark%4){
+            const other=world.nearest(u,v,32);
+            if(other&&other.piste!==piste&&other.distance<world.pisteWidth(other,u,v)-1)continue;
+          }
+          (mark%4?stakes:points).push({x:u,z:v,y:world.surface(u,v),piste,right:side===1});
         }
       }
       s+=len;
@@ -310,9 +316,13 @@ function markers(world,scene){
   const bands=new T.InstancedMesh(new T.CylinderGeometry(.049,.05,.22,8),new T.MeshLambertMaterial({color:0xffffff}),points.length);
   // French marking: the poles on the right-hand edge, looking downhill, have an orange top.
   const caps=new T.InstancedMesh(new T.CylinderGeometry(.048,.049,.32,8),new T.MeshLambertMaterial({color:0xff6a00}),points.length);
-  poles.frustumCulled=bands.frustumCulled=caps.frustumCulled=false;
+  // Only the nearest stakes are ever drawn, so upload no more than that.
+  const near=Math.min(stakes.length,512);
+  const canes=new T.InstancedMesh(new T.CylinderGeometry(.014,.018,1.35,5),new T.MeshLambertMaterial({color:0xc79b52}),near);
+  const tips=new T.InstancedMesh(new T.CylinderGeometry(.021,.021,.2,6),new T.MeshLambertMaterial(),near);
+  poles.frustumCulled=bands.frustumCulled=caps.frustumCulled=canes.frustumCulled=tips.frustumCulled=false;
   poles.castShadow=true;
-  scene.add(poles,bands,caps);
+  scene.add(poles,bands,caps,canes,tips);
   const matrix=new T.Matrix4(), tint=new T.Color();
   let cx=Infinity,cz=Infinity;
   return ({x,z})=>{
@@ -330,6 +340,16 @@ function markers(world,scene){
       if(p.right)caps.setMatrixAt(m++,matrix.makeTranslation(p.x,p.y+1.99,p.z));
     }
     poles.count=bands.count=n;caps.count=m;
+    let k=0;
+    for(const p of stakes){
+      if((p.x-x)**2+(p.z-z)**2>130**2||k===near)continue;
+      canes.setMatrixAt(k,matrix.makeTranslation(p.x,p.y+.5,p.z));
+      tips.setColorAt(k,tint.set(colors[p.piste.level]));
+      tips.setMatrixAt(k++,matrix.makeTranslation(p.x,p.y+1.08,p.z));
+    }
+    canes.count=tips.count=k;
+    if(k)tips.instanceColor.needsUpdate=true;
+    canes.instanceMatrix.needsUpdate=tips.instanceMatrix.needsUpdate=true;
     if(n)poles.instanceColor.needsUpdate=true;
     poles.instanceMatrix.needsUpdate=bands.instanceMatrix.needsUpdate=caps.instanceMatrix.needsUpdate=true;
   };

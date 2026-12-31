@@ -1,13 +1,13 @@
 """Stage 4: beanie, hair and scarf, shared by the skier and the snowboarder. Usage: rider_wear.py
 The cloth is pale so the game can multiply in the picked colours. The scarf tails hang straight down in
 their own space from TOP, and dist/clothes.js bends them. Vertex colours say how the wind moves each
-point: red for ripples and billow, green for how far it streams back."""
+point: red for ripples and billow, green for how far it streams back, or how far down a scarf tail it is."""
 import sys,os; sys.path.insert(0,os.path.dirname(__file__))
 import lib
 sys.argv=[sys.argv[0],'--','ski']
 from rider_parts import *
 lib.fresh(1,(64,64))
-R=1024; TOP=1.3; TAILS={'A':(.98,8),'B':(.76,7)}      # length in metres and segments; repeated in dist/clothes.js
+R=1024; TOP=1.3; TAILS={'A':(.88,8),'B':(.66,7)}      # length in metres and segments; repeated in dist/clothes.js
 BONES=['torso','head','pom']+[f'tail{k}{i}' for k,(_,n) in TAILS.items() for i in range(n+1)]
 C=lambda h:srgb(h).astype(np.float32)
 stack=lambda x,y,z:np.stack([x,y,z],-1)
@@ -59,7 +59,8 @@ HT=np.linalg.inv(T)@H; NECK=HT[:3,3]; KNOT=NECK+[-.048,-.150,.128]
 print('NECK in chest space',NECK.round(3),'KNOT',KNOT.round(3))
 def stitches(u,v,p=.0125,s=.0105):
     c=(u/p)%1-.5; return np.sqrt(np.abs(np.cos(np.pi*c)))*(.55+.45*np.cos(2*np.pi*(v/s+1.1*np.abs(c))))
-half=lambda s:.030+.047*sst(0,.20,s)                    # gathered at the knot
+half=lambda s:.027+.023*sst(0,.20,s)                    # gathered at the knot
+def crease(u,s,ph): return .0095*sst(.05,.24,s)*np.sin(1.9*u/half(s)+.9*np.sin(4.6*s+ph)+ph)     # a soft fold down its length
 def tail(L,nu,nv,hi):
     """A flat knitted strip with rolled edges, front and back joined in a loop round each row."""
     V=[];F=[]; ring=2*nu
@@ -67,7 +68,7 @@ def tail(L,nu,nv,hi):
         s=L*j/nv
         t=np.arange(ring)/ring*2*np.pi; cs,sn=np.cos(t),np.sin(t)
         u=np.sign(cs)*np.abs(cs)**.8*half(s); th=(.0066+.0035*np.exp(-((np.abs(u)-half(s))/.012)**2))
-        w=np.sign(sn)*np.abs(sn)**.45*th+(1-sst(0,.22,s))*.011*np.cos(u*190)   # pleats near the knot
+        w=np.sign(sn)*np.abs(sn)**.45*th+(1-sst(0,.22,s))*.009*np.cos(u*260)+crease(u,s,9*L)   # pleats near the knot
         if hi: w=w+np.sign(sn)*.0026*(stitches(u,s)-.5)*sst(0,.2,np.abs(sn))
         V.append(stack(u,np.full(ring,TOP-s),w))
     for j in range(nv):
@@ -77,10 +78,10 @@ def tail(L,nu,nv,hi):
 def fringe(L,sides,rows):
     V=[];F=[]; rng=np.random.default_rng(9)
     for m in range(10):
-        x=(m-4.5)*.0152; l=.074+.014*rng.random(); lean=rng.normal(0,.004,2); base=len(V)*0+sum(len(v) for v in V)
-        prof=[(-.006,.0030),(.004,.0068),(.012,.0040),(.030,.0062),(.055,.0056),(l,.0012)] if rows>3 else [(-.004,.004),(.020,.0066),(l,.002)]
+        x=(m-4.5)*.0100; l=.066+.014*rng.random(); lean=rng.normal(0,.004,2); z=crease(x,L,9*L); base=len(V)*0+sum(len(v) for v in V)
+        prof=[(-.006,.0026),(.004,.0056),(.012,.0034),(.030,.0052),(.050,.0046),(l,.0011)] if rows>3 else [(-.004,.0034),(.020,.0054),(l,.0018)]
         for y,r in prof:
-            a=np.arange(sides)/sides*2*np.pi; V.append(stack(x+lean[0]*y/l+r*np.cos(a),np.full(sides,TOP-L-y),lean[1]*y/l+r*np.sin(a)))
+            a=np.arange(sides)/sides*2*np.pi; V.append(stack(x+lean[0]*y/l+r*np.cos(a),np.full(sides,TOP-L-y),z+lean[1]*y/l+r*np.sin(a)))
         for j in range(len(prof)-1):
             for i in range(sides): k=(i+1)%sides; F.append((base+j*sides+i,base+j*sides+k,base+(j+1)*sides+k,base+(j+1)*sides+i))
         F.append(tuple(base+(len(prof)-1)*sides+i for i in range(sides)))
@@ -102,8 +103,8 @@ hv=coords(parts[-1][2]); q=xf(hv,T)-NECK; a=np.arctan2(q[:,0],-q[:,2]); setcoord
 for k,(L,n) in TAILS.items():
     def chain(v,q,k=k,L=L,n=n):
         s=np.clip((TOP-v[:,1])/L*n,0,n); return {f'tail{k}{i}':np.clip(1-np.abs(s-i),0,1) for i in range(n+1)}
-    for m,(h,l) in {'tail':(tail(L,60,int(L*560),True),tail(L,6,int(L*42),False)),'fringe':(fringe(L,12,6),fringe(L,5,6))}.items():
-        h,l=mesh(m+k+'_hi',*h),mesh(m+k,*l); parts.append((m+k,'Scarf',h,l,chain,lambda v,q:(.0*v[:,1],.0*v[:,1]),np.eye(4))); print(m+k,tris(h),'->',tris(l),flush=True)
+    for m,(h,l) in {'tail':(tail(L,60,int(L*560),True),tail(L,8,int(L*46),False)),'fringe':(fringe(L,12,6),fringe(L,5,6))}.items():
+        h,l=mesh(m+k+'_hi',*h),mesh(m+k,*l); parts.append((m+k,'Scarf',h,l,chain,lambda v,q,L=L:(.0*v[:,1],np.clip((TOP-v[:,1])/L,0,1)),np.eye(4))); print(m+k,tris(h),'->',tris(l),flush=True)
 def paint(i,p):
     n,_,_,_,_,_,M_=parts[i]; q=xf(p,M_); x,y,z=q.T; N=len(p); f=vnoise(p*60,i)*.6+vnoise(p*190,i+4)*.4; r=np.full(N,.93)
     if n=='beanie':

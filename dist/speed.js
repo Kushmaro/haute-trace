@@ -104,9 +104,11 @@ export function speedPass(renderer,light,tier,noise){
           if(dot(span,span)>.00000036){
             vec3 sum=color.rgb;
             float total=1.;
+            // Stagger the samples, or a bright grain leaves a row of dots.
+            float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
             for(int i=-3;i<=3;i++){
               if(i==0)continue;
-              vec4 tap=texture2D(colorMap,coord+span*(float(i)/6.));
+              vec4 tap=texture2D(colorMap,coord+span*((float(i)+jitter)/6.));
               float w=clamp(2.-tap.a,0.,1.);
               sum+=tap.rgb*w;
               total+=w;
@@ -115,7 +117,10 @@ export function speedPass(renderer,light,tier,noise){
           }
         }
         float wearer=clamp(color.a-1.,0.,1.);
-        color.a=min(1.,color.a);
+        // Falling flakes lower alpha by their own cover. They write no
+        // depth, so without this the mist behind would hide them too.
+        float flake=storm?clamp(1.-color.a,0.,1.):0.;
+        color.a=storm?1.:min(1.,color.a);
         #ifdef CONTACT
         if(depth<260.){
           float r=clamp(.0025*depth,.02,.28);
@@ -177,19 +182,29 @@ export function speedPass(renderer,light,tier,noise){
         // Visibility drops through successive layers of airborne crystals.
         if(storm){
           float mist=1.-exp(-.0017*depth);
-          vec3 diffuse=vec3(.54,.65,.79)+.13*max(0.,coord.y-.36);
-          color.rgb=mix(color.rgb,diffuse,mist*.91);
+          // The cloud is brightest near the snow it hangs over.
+          vec3 diffuse=mix(vec3(.54,.64,.77),vec3(.30,.37,.47),smoothstep(.42,1.,coord.y));
+          color.rgb=mix(color.rgb,diffuse,mist*.91*(1.-flake));
         }
         vec2 lens=coord-.5;
         color.rgb*=1.-.42*dot(lens,lens);
-        // One scene-linear ACES fit, after aerial perspective and bloom.
-        // Keep texture in the dark kit and separate the warm alpenglow
-        // from the cooler shadows without grading the HUD or piste map.
+        // One scene-linear fit, after aerial perspective and bloom. Daylight
+        // keeps sunlit snow near white and rolls off only the glints. The
+        // evening keeps the softer ACES shoulder for its alpenglow.
         vec3 radiance=max(color.rgb,vec3(0.));
         radiance+=vec3(.005,.007,.010)*(1.-smoothstep(.0,.11,dot(radiance,vec3(.21,.72,.07))));
-        color.rgb=ACESFilmicToneMapping(radiance);
-        float luma=dot(color.rgb,vec3(.2126,.7152,.0722));
         float dusk=storm?0.:evening;
+        float soft=storm?1.:mix(.45,1.,evening);
+        color.rgb=mix(NeutralToneMapping(radiance*1.40),
+          ACESFilmicToneMapping(radiance*(storm?1.12:mix(1.65,1.,evening))),soft);
+        float luma=dot(color.rgb,vec3(.2126,.7152,.0722));
+        // Sunlight is warm, but the brightest snow should still read white.
+        // Leave strong colours alone, or a yellow jacket would bleach in the sun.
+        if(!storm){
+          float high=max(color.r,max(color.g,color.b)),low=min(color.r,min(color.g,color.b));
+          float pale=1.-smoothstep(.12,.35,(high-low)/max(high,.001));
+          color.rgb=mix(color.rgb,vec3(luma)*vec3(1.012,1.,.982),(1.-evening)*.62*pale*smoothstep(.58,.86,luma));
+        }
         color.rgb=mix(vec3(luma),color.rgb,1.015+.092*smoothstep(.45,.87,luma));
         color.rgb+=luma*(1.-luma)*mix(vec3(-.018,.006,.020),vec3(.038,.002,-.019),dusk);
         color.rgb+=vec3(.002,.003,.006)*(1.-smoothstep(.0,.09,luma));
@@ -265,7 +280,7 @@ export function speedPass(renderer,light,tier,noise){
       const continuous=ready&&dt>0&&dt<.1&&frame.width===size.x&&frame.height===size.y&&
         uniforms.helmet.value===helmet&&uniforms.storm.value===storm;
       frame.setSize(size.x,size.y);
-      uniforms.shutter.value=continuous?.0105*smooth(pace,0,.68)/dt:0;
+      uniforms.shutter.value=continuous?.0105*smooth(pace,0,.36)/dt:0;
       uniforms.helmet.value=helmet;
       uniforms.storm.value=storm;
       uniforms.clip.value.set(1/eye.near,1/eye.far);

@@ -1,4 +1,4 @@
-import { snowfall } from './weather.js';
+import { groundDrift, snowfall } from './weather.js';
 import { cloudShadow } from './atmosphere.js';
 import { snowPickup } from './snow-coat.js';
 import { Graphics } from './graphics.js';
@@ -159,6 +159,12 @@ const breath=()=>new Promise(done=>{
   setTimeout(done,120);
 });
 
+// A touchdown drops the lens, then springs it back once, in metres. It follows
+// from the time since landing, so a rewind passes through the same jolt.
+export function landingJolt(age,impact=0){
+  return age>=0&&age<.6?.21*impact*Math.exp(-age*8)*Math.sin(age*17):0;
+}
+
 export class View {
   constructor(canvas,sky,quality) {
     this.graphics=new Graphics(quality,phone);
@@ -238,7 +244,7 @@ export class View {
     // At the menu, child nodes still point to their parent scene and
     // the snow effects hold terrain samplers. Release both references.
     this.sun=this.pivot=this.rider=this.arms=this.contact=null;
-    this.pass=this.noise=this.weather=this.snowfall=this.spray=this.trail=this.fun=null;
+    this.pass=this.noise=this.weather=this.snowfall=this.blowing=this.spray=this.trail=this.fun=null;
   }
 
   environment(evening,storm){
@@ -264,6 +270,7 @@ export class View {
     this.noise.userData.sky.whiteout={value:Number(storm)};
     if(c.free)this.noise.userData.sight={value:new T.Vector4(0,0,0,0)};
     this.snowfall=c.free?snowfall(scene,c.forest,phone):null;
+    this.blowing=c.free?groundDrift(scene,c.forest,phone):null;
     this.mountain=c.free?buildTerrain(c,scene,this.noise,this.lightOffset):buildMountain(c,scene,this.noise);
     this.pass=speedPass(this.renderer,this.lightOffset,this.graphics.tier,this.noise);
     const sun=this.sun=new T.DirectionalLight(c.forest?0xffb869:0xffe3bd,c.forest?7.3:4.65);
@@ -277,7 +284,7 @@ export class View {
     this.pivot=new T.Group();
     this.dress(board,look);
     scene.add(this.pivot);
-    this.spray=snowSpray(scene,this.lightOffset,c.forest,phone,this.weather?.sunlit,this.mountain?.wear);
+    this.spray=snowSpray(scene,this.lightOffset,c.forest,phone,this.weather?.sunlit,this.mountain?.wear,this.reduced);
     this.trail=c.free?tracks(scene,this.mountain.driftAt,this.mountain.snowTopAt,this.lightOffset,this.mountain.wear):null;
     this.fun=c.free?funProps(c,scene):null;
     this.sky.classList.toggle('forest',!!c.forest);
@@ -371,7 +378,7 @@ export class View {
 
   reset() {
     this.graphics.reset();
-    this.camYaw=0; this.lean=0; this.pace=0; this.camJump=0;
+    this.camYaw=0; this.lean=0; this.pace=0; this.camJump=0; this.loft=this.lofting=0;
     this.camPitch=0; this.camX=null; this.tilt=null;
   }
 
@@ -424,6 +431,7 @@ export class View {
     let {back:desired,rise,fov}=lens(ride&&!helmet?0:mode,strength,camera.aspect<.87);
     // Read the surveyed slope ahead in the direction of travel. Individual
     // bumps and jump lips belong under the board, not in the horizon.
+    const plane=Math.tan(refPitch);
     if(run.free&&!ride){
       const span=9+min(21,speed*.78);
       const ahead=c.ground(x+span*sin(heading),z-span*cos(heading));
@@ -459,6 +467,18 @@ export class View {
       this.shoulder=init?stance:ease(this.shoulder,stance,4.6,dt);
       const flight=this.reduced?0:smoothstep(air,.12,2.6);
       this.camJump=init?flight:ease(this.camJump,flight,6,dt);
+      // A real jump drops the lens and opens it out, setting the rider
+      // against the sky. Come back in good time to spot the landing.
+      let loft=0;
+      if(air>0&&!this.reduced&&mode!==3){
+        const climb=run.free?run.vy-plane*(run.flightSpeed??speed):run.vy, gravity=run.free?9.81:12;
+        const peak=air+max(0,climb)**2/(2*gravity);
+        const left=(climb+Math.sqrt(climb*climb+2*gravity*air))/gravity;
+        loft=smoothstep(peak,1.1,3.2)*smoothstep(left,.45,1.2);
+      }
+      // Two stages, so neither the lip nor the landing starts with a jerk.
+      this.lofting=init?loft:ease(this.lofting,loft,3.5,dt);
+      this.loft=init?loft:ease(this.loft,this.lofting,3.5,dt);
       let side=mode===0?travel*(.16+.84*wide)*(.335*this.shoulder+.035*this.arc)*
         (1-.58*this.camJump):0;
       // Timber balconies project beyond the surveyed walls. Ease to the
@@ -480,8 +500,8 @@ export class View {
         desired*=1-.10*close;
         rise*=1-.059*close;
       }
-      desired+=.32*this.camJump;
-      fov+=1.1*this.camJump;
+      desired+=.32*this.camJump+2.2*this.loft;
+      fov+=1.1*this.camJump+7*this.loft;
       const clearance=run.free?c.clearDistance(x,z,dx,dz,desired,kit.ready?1.3:.4):desired;
       const back=this.back=init?clearance:min(clearance,ease(this.back,desired,7,dt));
       const px=x+dx*back,pz=z+dz*back;
@@ -490,7 +510,9 @@ export class View {
         const portal=c.sparkEntrance.portal;
         rise-=1.6*(1-T.MathUtils.smoothstep(Math.hypot(px-portal.x,pz-portal.z),5,17));
       }
-      this.lean=init?0:ease(this.lean,this.arc*(.036+.014*strength),6,dt);
+      // Roll further only once a fast carve is fully loaded.
+      const bank=this.arc*(.036+.014*strength), loaded=this.reduced?0:.042*strength*this.arc*Math.abs(this.arc);
+      this.lean=init?0:ease(this.lean,bank+loaded,6,dt);
       const dip=this.reduced?0:run.chargePose*.105+run.tuck*.085+.17*run.landing-.043*run.rebound;
       // Carry the camera along the fall line and ease out vertical errors.
       // In flight, tracking world altitude prevents the lip, knuckle and
@@ -503,14 +525,14 @@ export class View {
       // Recover the higher sight line for spotting an airborne landing.
       const skyline=run.free?smoothstep(-this.camPitch,.14,.475):0;
       const lower=mode===0 ? .077*skyline*(1-this.camJump) : 0;
-      let py=this.camY+rise-(slope+lower)*back-dip;
+      let py=this.camY+rise-(slope+lower)*back-dip-1.2*this.loft;
       // Round off the ground constraint over 20 cm. A hard clamp kicks
       // the horizon on the far side of a roller at high speed.
       const lift=ground+.94-py;
       py+=.5*(lift+Math.sqrt(lift*lift+.04));
       // Keep the shovel clear of the controls on flat run-outs and short climbs.
       const frame=mode===0&&run.free&&!this.reduced ? .224*travel*wide*smoothstep(this.camPitch,-.25,.12) : 0;
-      const aim=this.camY-frame+.14*this.camJump+rise*.63-dip+back*(.123*skyline+(run.free?.06:.026));
+      const aim=this.camY-frame+.14*this.camJump-1.05*this.loft+rise*.63-dip+back*(.123*skyline+(run.free?.06:.026));
       let pitch=atan2(aim-py,back);
       // Frame tall village landmarks on arrival. Blend back to the normal
       // chase view as soon as the rider turns away or pushes off.
@@ -522,8 +544,10 @@ export class View {
         pitch+=(min(.275,atan2(spot.target-py,Math.hypot(a-px,b-pz)))-pitch)*weight;
         fov+=weight*12;
       }
-      camera.position.set(px,py,pz);
-      const lead=mode===0?(.32+1.18*wide)*this.lean:0;
+      const jolt=this.reduced?0:landingJolt(run.time-run.touchdown,run.impact);
+      fov+=30*Math.abs(jolt);
+      camera.position.set(px,max(py-jolt,ground+.94),pz);
+      const lead=mode===0?(.32+1.18*wide)*clamp(this.lean,-.05,.05):0;
       const bias=(this.orbit*(.20+.14*wide)-lead)*min(1,back/3);
       camera.rotation.set(pitch,-bearing+bias,-this.lean,'YXZ');
     }
@@ -554,7 +578,9 @@ export class View {
     }
     const time=this.reduced?0:run.time;
     this.noise.userData.elapsed.value=time;
-    this.snowfall?.(time,this.renderer.domElement.height,storm&&!this.reduced);
+    this.snowfall?.(time,this.renderer.domElement.height,storm&&!this.reduced,camera.position);
+    this.blowing?.(time,this.renderer.domElement.height,ride||this.reduced?0:speed,camera.position,
+      (x,z)=>c.surface(x,z)+this.mountain.driftAt(x,z));
     const cut=init||run.rewinding||mode!==this.lastMode||run.snowSession!==this.lastSnow;
     this.lastMode=mode;
     this.lastSnow=run.snowSession;

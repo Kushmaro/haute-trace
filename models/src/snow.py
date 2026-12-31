@@ -59,17 +59,17 @@ def groomed():
     gap = abs((phase+.5) % 1-.5)
     rib = 1-sst(.055, .42+.073*np.tanh(tooth), gap)
     crust = sst(-.95, .96, n(.112, .184)+.51*n(.031, .060))
-    worn = sst(-.24, 1.45, tooth+.43*pull+.49*n(.019, .042))
-    comb = (.014-.0104*crust)*(1-.92*worn)*(rib-.47)
-    ice = sst(.31, 1.43, n(.045, .117, .16)+.45*n(.015, .034))*crust
+    worn = .55*sst(.45, 2.3, tooth+.43*pull+.49*n(.019, .042))
+    comb = (.0135-.0045*crust)*(1-.92*worn)*(rib-.47)
+    ice = .5*sst(1.35, 2.5, n(.045, .117, .16)+.45*n(.015, .034))*crust
     comb = comb*(1-.94*ice)-.0029*ice
 
     # Crumbling plates and kernels of corn snow catch between teeth.
     # Carry the loose fines along the rut until the next obstruction.
     cracks = n(.0034, .0057)
     apron = sst(-.38, .82, n(.064, .104)+.34*n(.018, .029)+.45*worn)
-    plates = sst(.43, 1.45, n(.026, .035)+.20*n(.008, .010)+.038*cracks)
-    grains = sst(.39, 1.82, n(.0074, .009)+.22*cracks)
+    plates = sst(1.62, 2.7, n(.026, .035)+.20*n(.008, .010)+.038*cracks)
+    grains = .6*sst(1.05, 2.5, n(.0074, .009)+.22*cracks)
     wake = carry(plates, 32, 0, 1)-plates
     spill = (.10+.90*apron)*(.014*plates+.0074*grains+.0062*wake)
     surface = smax(comb, -.0057+spill, .0028)+.20*spill

@@ -271,7 +271,10 @@ function wake(run,y){
   // the same volume accelerates up the outside wall of the turn.
   const lift=run.powder?T.MathUtils.smoothstep(edge,.05,.68):1;
   const force=Math.min(1.66,(edge+cloud*(.32+.68*lift))*pack);
-  return {x,z,y,u,v,fx,fz,dx,dz,edge,side,skid,cloud,lift,force};
+  // On packed snow only speed and a set edge can tear out a standing wall
+  // of snow. It hangs behind the turn where powder would roll away.
+  const tail=run.powder?0:T.MathUtils.smoothstep(edge,.24,.74)*T.MathUtils.smoothstep(speed,6,17);
+  return {x,z,y,u,v,fx,fz,dx,dz,edge,side,skid,cloud,lift,force,tail};
 }
 
 // Fine crystals and billows drift in the same eastward wind.
@@ -321,7 +324,7 @@ function plumes(scene,lighting,count,wear,focus){
     geo.setAttribute(name,a);
     return a;
   };
-  const centre=attr('centre'),shape=attr('shape'),slope=attr('slope'),powder=attr('powder',1);
+  const centre=attr('centre'),shape=attr('shape'),slope=attr('slope'),powder=attr('powder',2);
   const material=new T.ShaderMaterial({
     transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
     defines:{...(kit.ready?{FLIPBOOK:1}:{}),...(wear?{MIST_SHADE:1}:{})},
@@ -332,9 +335,10 @@ function plumes(scene,lighting,count,wear,focus){
     vertexShader:`
       ${sprayLight}
       attribute vec4 centre,shape,slope;
-      attribute float powder;
+      // How far a billow curls, and how much of the packed base is in it.
+      attribute vec2 powder;
       varying vec2 coord;
-      varying float frame,fade,clearance,shimmer;
+      varying float frame,fade,clearance,shimmer,packed;
       varying vec3 lane;
       uniform vec3 focus;
       #ifdef MIST_SHADE
@@ -389,18 +393,21 @@ function plumes(scene,lighting,count,wear,focus){
         // A compact blue foot gives way to a sunlit, translucent crest.
         // Only direct light makes the airborne crystals flash.
         float cap=smoothstep(.02,.58,clearance/shape.x);
-        fill*=mix(vec3(1.),vec3(.76,.87,.96),powder*(1.-cap));
-        shimmer+=powder*cap*(.14+.52*forward);
+        fill*=mix(vec3(1.),vec3(.76,.87,.96),powder.x*(1.-cap));
+        shimmer+=powder.x*cap*(.14+.52*forward);
+        packed=powder.y;
         fade=shape.y*smoothstep(.86,2.7,-mv.z);
         // The airborne billows provide volume when a fan is edge-on.
         // Fade out the sheet before it collapses into a bright line.
         if(sheet)fade*=smoothstep(.20,.64,abs(dot(vec2(-slope.w,slope.z),toEye.xz)));
         coord=vec2(st.x,1.-st.y);
-        frame=sheet?-(1.65+t*12.35):1.25+t*12.75;
+        // Hold the dense, torn frames for longer in a packed wall of snow.
+        float page=mix(t,t*(.34+.42*t),packed);
+        frame=sheet?-(1.65+page*12.35):1.25+page*12.75;
       }`,
     fragmentShader:`
       varying vec2 coord;
-      varying float frame,fade,clearance,shimmer;
+      varying float frame,fade,clearance,shimmer,packed;
       varying vec3 lane;
       varying vec3 beam,fill;
       #ifdef FLIPBOOK
@@ -416,6 +423,11 @@ function plumes(scene,lighting,count,wear,focus){
         vec2 offset=lane.xy*gl_FragCoord.w*vec2(1.,.67)-vec2(0.,.105);
         opacity*=1.-.79*lane.z*(1.-smoothstep(.025,.56,dot(offset,offset)));
         if(opacity<.003)discard;
+        // Stretched tall, a sheet would show the straight sides of its frame.
+        if(frame<0.){
+          float torn=.10*sin(coord.y*17.+coord.x*9.+frame)*coord.y;
+          opacity*=mix(1.,smoothstep(.02,.26,coord.x+torn)*smoothstep(.0,.13,1.-coord.x+torn)*smoothstep(.0,.16,1.-coord.y),packed);
+        }
         #ifdef FLIPBOOK
         float key=abs(frame),f=floor(key);
         vec4 c=mix(sampleFrame(f),sampleFrame(f+1.),key-f);
@@ -430,7 +442,12 @@ function plumes(scene,lighting,count,wear,focus){
         // Thin crests transmit a bright rim, even when the fan is fading.
         float rim=shimmer*(1.-.86*density)*(.27+.66*brightness);
         vec3 snow=fill*(.84+.43*brightness)+beam*(.12+.92*brightness+rim);
-        gl_FragColor=vec4(snow,opacity*density);
+        // White spray over white snow shows only by its shade. Let the thick
+        // of the sheet hold back the sun, and light the torn edge.
+        float core=packed*smoothstep(.12,.62,density)*(1.-.72*brightness);
+        snow*=1.-core*vec3(.68,.50,.24);
+        snow+=beam*packed*.42*smoothstep(.45,.85,brightness);
+        gl_FragColor=vec4(snow,min(1.,opacity*density*(1.+.8*packed)));
         #include <colorspace_fragment>
       }`
   });
@@ -494,6 +511,35 @@ function plumes(scene,lighting,count,wear,focus){
         p.curl*=1+1.6*p.roll;
       }
     }
+    p.packed=w.calm?0:impact&&!run.powder?Math.min(1,impact):w.tail;
+    if(p.packed){
+      const k=p.packed;
+      if(impact){
+        // The base slaps flat, so packed snow leaves in a ring. The last
+        // of it is carried on down the line of travel and hangs there.
+        const turn=Math.random()*2*Math.PI,c=Math.cos(turn),s=Math.sin(turn);
+        p.u=c;p.v=s;
+        const throwOut=fan?1.6+2.6*k*Math.random():1.1+3.4*k*Math.random(),on=run.speed*(fan?.42:.3+.5*Math.random());
+        p.vx=c*throwOut+w.fx*on;p.vz=s*throwOut+w.fz*on;
+        p.size=fan?1+1.1*k*Math.random():.7+.8*k;
+        p.life=fan?.42+.3*Math.random():.8+1.05*k*Math.random();
+        p.height=fan?.26+.24*k*Math.random():0;
+        p.density=fan?1:.5;
+      }else if(fan){
+        p.size*=1+.52*k;
+        // The baked sheet only fills the foot of its frame.
+        p.height*=1+k*(1.25+1.35*Math.random());
+        p.life+=k*(.20+.16*Math.random());
+      }else{
+        // Fines shaken out of the wall stay over the cut as it moves on.
+        const still=1-.62*k;
+        p.vx=p.u*out*.7+w.fx*forward*still;p.vz=p.v*out*.7+w.fz*forward*still;
+        p.vy*=1+1.1*k;
+        p.size*=1+.38*k;
+        p.life+=k*(.45+.6*Math.random());
+        p.density*=1-.30*k;
+      }
+    }
     p.age=impact?p.life*.07:0;
     p.rise=fan?0:.09;
   }
@@ -535,13 +581,13 @@ function plumes(scene,lighting,count,wear,focus){
           const mid=p.fan?spread*height*.69:rise;
           const cast=mid/incidence;
           wear.shadow(x+p.u*spread-light.x*cast,z+p.v*spread-light.z*cast,
-            .17+radius*.32+.29*mid,alpha*sunlit.value*(1-t)*(p.fan?.23:.18));
+            .17+radius*.32+.29*mid,alpha*sunlit.value*(1-t)*(p.fan?.23:.18)*(1+.9*p.packed));
         }
       }
       centre.setXYZW(active,x,y+rise,z,t);
       shape.setXYZW(active,radius,alpha,height,p.curl*(.5+t));
       slope.setXYZW(active,p.dx,p.dz,p.fan?p.u:rise,p.v);
-      powder.setX(active,p.roll);
+      powder.setXY(active,p.roll,p.packed);
       active++;
     }
     mesh.visible=!!active;
@@ -644,7 +690,9 @@ function crystals(scene,lighting,local){
     p.wind=w.dx*windX+w.dz*windZ;
     // Larger fragments of packed snow tumble in a short arc under the
     // fine crystals. Encode the two profiles in one point batch.
-    if(w.cloud>.22&&p.size>.023){
+    const crumb=!w.calm&&!run.powder&&Math.random()<(impact?.3:.10*w.tail);
+    if(crumb)p.size=.0232+.011*Math.random();
+    if(w.cloud>.22&&p.size>.023||crumb){
       p.size=-(.025+4.4*(p.size-.023));
       p.vy*=.48;
       p.vx*=.68;p.vz*=.68;p.slope*=.68;
@@ -683,10 +731,10 @@ function crystals(scene,lighting,local){
   return {emit,advance};
 }
 
-export function snowSpray(scene,sun,evening,small,sunlit={value:1},wear){
+export function snowSpray(scene,sun,evening,small,sunlit={value:1},wear,reduced=false){
   const focus=new T.Vector3();
   const lighting={sunlit,sun:{value:sun.clone().normalize()},scatter:{value:evening?.215:.25}};
-  const mist=plumes(scene,lighting,small?100:208,wear,focus);
+  const mist=plumes(scene,lighting,small?132:320,wear,focus);
   const chips=crystals(scene,lighting,small?360:800);
   let puffs=0,sheets=0,flakes=0,airborne=0,crashed=false,time=0;
   const spray=(run,y,dt)=>{
@@ -703,22 +751,27 @@ export function snowSpray(scene,sun,evening,small,sunlit={value:1},wear){
       crashed=run.crash>0;
       if(!run.ride&&!run.rail&&!run.air&&(impact||!crashed&&run.speed>2)){
         const w=wake(run,y),step=dt*(small?.62:1);
+        // Reduced motion keeps to the light veil.
+        if(reduced)w.tail=0;
+        w.calm=reduced;
         flakes+=Math.min(1700,run.speed*(6+w.force*83))*step;
         const dust=Math.min(42,run.speed*(w.cloud*1.34+w.edge*.85+w.skid*1.02));
         const fan=!kit.ready||w.edge<.1&&w.cloud<.47?0:Math.min(35,10+(w.edge+w.cloud*.6)*run.speed*1.54);
         // Keep a thin, continuous veil on groomers. Divide the same snow
         // among more particles per metre to avoid separated bursts at speed.
         const spacing=run.powder?0:Math.min(55,run.speed*2.9);
-        const dustRate=Math.max(dust,.73*spacing),fanRate=Math.max(fan,spacing);
+        const thin=1-.6*w.tail;
+        const dustRate=Math.max(dust,.73*spacing*thin),fanRate=Math.max(fan*thin,spacing*thin);
         puffs=dust?puffs+dustRate*step:0;
         sheets=fan?sheets+fanRate*step:0;
         for(;flakes>=1;flakes--)chips.emit(run,w,0);
-        for(;puffs>=1;puffs--)mist.emit(run,w,false,0,dust/dustRate);
-        for(;sheets>=1;sheets--)mist.emit(run,w,true,0,fan/fanRate);
+        for(;puffs>=1;puffs--)mist.emit(run,w,false,0,Math.min(1,dust/dustRate));
+        for(;sheets>=1;sheets--)mist.emit(run,w,true,0,Math.min(1,fan/fanRate));
         if(impact){
           const kick=impact*(.83+.47*w.cloud-.37*(run.snow?.firm||0));
-          for(let i=0;i<kick*13;i++)mist.emit(run,w,kit.ready&&i%3===0,kick);
-          for(let i=0;i<kick*115;i++)chips.emit(run,w,kick);
+          const plain=run.powder||reduced,burst=plain?1:small?1.5:2.6;
+          for(let i=0;i<kick*13*burst;i++)mist.emit(run,w,kit.ready&&i%3===0,kick);
+          for(let i=0;i<kick*115*(plain?1:1.7);i++)chips.emit(run,w,kick);
         }
       }
     }
@@ -729,6 +782,7 @@ export function snowSpray(scene,sun,evening,small,sunlit={value:1},wear){
   // while a quick, loaded turn drives a sheet off the outside edge.
   spray.crossing=(rider,y)=>{
     const w=wake(rider,y);
+    w.tail*=reduced?0:.55;w.calm=reduced;
     // Even on a flat base the tails shed a few crystals as speed builds.
     const wakeStrength=Math.max(w.force,.13*Math.min(1,rider.speed/11)*(1-rider.snow.firm));
     if(wakeStrength<.065)return;

@@ -5,11 +5,11 @@ import { snowWear } from '../dist/snow-wear.js';
 import { snowSpray } from '../dist/snow-contact.js';
 import { kit } from '../dist/kit.js';
 
-function wake({sun=-1,sunlit=1,phone=false,powder=true,firm=0}={}){
+function wake({sun=-1,sunlit=1,phone=false,powder=true,firm=0,reduced=false}={}){
   const scene=new Scene(),wear=snowWear(),light=new Vector3(sun,1,0);
   const run={time:0,x:0,z:0,board:true,yaw:0,heading:0,edge:1,slip:.18,speed:14,free:true,
     altitude:2600,course:{surface:()=>2600},powder,snow:{loose:powder?.85:0,firm}};
-  const spray=snowSpray(scene,light,false,phone,{value:sunlit},wear);
+  const spray=snowSpray(scene,light,false,phone,{value:sunlit},wear,reduced);
   function draw(change={}){
     Object.assign(run,change);
     run.time+=1/60;
@@ -96,4 +96,27 @@ test('on takeoff the airborne fraction drifts in the wind after the heavier frag
   assert.ok(fog.attributes.centre.getX(0)>at);
   for(let i=0;i<80;i++)draw();
   assert.equal(fog.instanceCount,0);
+});
+
+test('a hard carve on a groomed piste raises a standing wall of snow, a gentle one does not',t=>{
+  t.mock.method(Math,'random',()=>.5);
+  const wall=(edge,phone,reduced)=>{
+    const {draw,fog,shadow}=wake({powder:false,firm:.3,phone,reduced});
+    draw({edge,speed:19,yaw:edge*.3,slip:0});
+    for(let i=0;i<150;i++)draw();
+    const {centre,powder}=fog.attributes;
+    let packed=0;
+    for(let i=0;i<fog.instanceCount;i++){
+      packed=Math.max(packed,powder.getY(i));
+      assert.ok(Number.isFinite(centre.getX(i)+centre.getY(i)));
+    }
+    return {packed,count:fog.instanceCount,shade:shadow().mass};
+  };
+  for(const phone of [false,true]){
+    const hard=wall(1,phone),soft=wall(.1,phone);
+    assert.ok(hard.packed>.4&&soft.packed===0,JSON.stringify([hard,soft]));
+    assert.ok(hard.count>=soft.count);
+    assert.ok(hard.shade>2*soft.shade);
+    assert.equal(wall(1,phone,true).packed,0,'reduced motion');
+  }
 });

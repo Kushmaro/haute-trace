@@ -3,7 +3,7 @@
 import * as T from './vendor/three.module.js';
 
 // The scarf tails: length in metres and segments, as in models/src/rider_wear.py.
-export const tails={A:{length:.98,segments:8},B:{length:.76,segments:7}};
+export const tails={A:{length:.88,segments:8},B:{length:.66,segments:7}};
 const top=1.3, knot=new T.Vector3(-.048,.522,.096);
 
 const V=()=>new T.Vector3();
@@ -25,15 +25,26 @@ export function airflow(out,state,mirror=1){
 // flat and runs ripples downwind. `drape` holds how loose the cloth is, how far it
 // streams back, which part it is (1 lining, 2 hat, 3 scarf) and the joint that
 // carries this rider's wind: direction and strength in its last column, time beside them.
-// `puff` is the way it billows.
+// `puff` is the way it billows. On a scarf tail the second value is the distance down it.
 const fabric=`
 attribute vec4 drape;
 attribute vec3 puff;
-vec3 gust(vec3 p,vec3 out_,inout vec3 n){
+vec3 gust(vec3 p,vec3 out_,mat3 axes,inout vec3 n){
   mat4 air=getBoneMatrix(drape.w);
   vec3 wind=air[3].xyz;
   float pace=length(wind),t=air[0].w,loose=drape.x*pace;
   if(pace<.001||drape.x+drape.y<.002)return vec3(0.);
+  if(drape.z>2.5&&drape.y>0.){
+    // A tail bends as one sheet, so both faces move along its flat side.
+    // Waves run down it and grow towards the free end, whose edges curl.
+    float u=position.x/.05,s=1.3-position.y,free=pace*drape.y*(.3+.7*drape.y);
+    float b1=16.*s-14.3*t+.9*u,b2=33.*s-25.1*t-1.5*u,cup=sin(5.*s-6.7*t);
+    float h=free*(.024*sin(b1)+.010*sin(b2)+.013*(u*u-.4)*cup);
+    float across=free*20.*(.0216*cos(b1)-.015*cos(b2)+.026*u*cup);
+    float down=free*(.384*cos(b1)+.33*cos(b2)+.065*(u*u-.4)*cos(5.*s-6.7*t));
+    n=normalize(n-dot(n,axes[2])*(axes[0]*across-axes[1]*down));
+    return axes[2]*h;
+  }
   vec3 to=wind/pace,side=normalize(cross(to,vec3(.13,1.,.07)));
   float face=drape.z>.5&&drape.z<1.5?-1.:1.;
   float lee=dot(out_,to);
@@ -96,7 +107,7 @@ function blow(shader){
     #ifdef USE_SKINNING
       mat4 worn=${skinned};
       vec3 clothNormal=${n};
-      vec3 blown=gust((worn*vec4(position,1.)).xyz,normalize(mat3(worn)*puff),clothNormal);
+      vec3 blown=gust((worn*vec4(position,1.)).xyz,normalize(mat3(worn)*puff),mat3(worn),clothNormal);
     #endif`;
   shader.vertexShader=lit?
     shader.vertexShader.replace('#include <skinnormal_vertex>',`#include <skinnormal_vertex>${bend('normalize(objectNormal)')}

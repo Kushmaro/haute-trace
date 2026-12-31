@@ -33,6 +33,19 @@ for(const id of ['tignes','les-arcs']){
     assert.equal(run.falls,0);
   });
 
+  test(id+' · riders lean into their turns by the same amount at any frame rate',()=>{
+    const lean=fps=>{
+      const update=slopeTraffic(world), run=new FreeRide(world,false), all=[];
+      for(let i=0;i<12*fps;i++)for(const r of update(run,i?1/fps:0,16))if(i>2*fps&&!r.stopped){
+        assert.ok(Math.abs(r.turn)<=.85&&r.brake>=0&&r.brake<=.8);
+        all.push(Math.abs(r.turn));
+      }
+      return all.sort((a,b)=>a-b)[all.length>>1];
+    };
+    const slow=lean(30), fast=lean(120);
+    assert.ok(slow>.1&&Math.abs(slow-fast)<.05,[slow,fast].join());
+  });
+
   test(id+' · moving to a village repopulates nearby runs without entering walls or water',()=>{
     const update=slopeTraffic(world), run=new FreeRide(world,true);
     const original=new Set(update(run,0,12));
